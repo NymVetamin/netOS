@@ -573,6 +573,10 @@ func (c *Controller) record(ctx context.Context, wan config.WAN, iface string, s
 
 func (c *Controller) defaultRoute(ctx context.Context, iface string) (string, error) {
 	out, err := c.Runner.Run(ctx, "ip", "-4", "route", "show", "default", "dev", iface)
+	if missingDevice(err) {
+		// Сессия PPP ещё не поднята: интерфейса нет, значит нет и маршрута.
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -750,6 +754,16 @@ func missingFIBTable(err error) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "fib table does not exist")
+}
+
+// missingDevice распознаёт ответ iproute2 об отсутствующем интерфейсе.
+func missingDevice(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "cannot find device") ||
+		(strings.Contains(text, "device \"") && strings.Contains(text, "does not exist"))
 }
 
 func (c *Controller) restoreBalance(ctx context.Context, kernel []balanceKernelSnapshot, ownedPath string, owned balanceOwnedSnapshot) error {
@@ -1103,7 +1117,7 @@ func (c *Controller) ensureBalanceTable(ctx context.Context, wan config.WAN, rou
 	}
 	if iface != "" {
 		addresses, err := c.Runner.Run(ctx, "ip", "-o", "-4", "addr", "show", "dev", iface)
-		if err != nil {
+		if err != nil && !missingDevice(err) {
 			return err
 		}
 		fields := strings.Fields(addresses)

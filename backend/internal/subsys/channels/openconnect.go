@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/system"
 )
@@ -196,16 +198,15 @@ func (s *Subsystem) applyOpenConnect(ctx context.Context, ch config.Channel, was
 			return false, fmt.Errorf("запуск OpenConnect: %w", err)
 		}
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for !s.openConnectReady(ctx, InterfaceName(ch)) {
-		if !time.Now().Before(deadline) {
-			return false, fmt.Errorf("OpenConnect не подготовил интерфейс %s (UP и IPv4-адрес)", InterfaceName(ch))
-		}
-		select {
-		case <-ctx.Done():
+	if err := s.waitTunnel(ctx, ch, 20*time.Second); err != nil {
+		if ctx.Err() != nil {
 			return false, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
 		}
+		err = fmt.Errorf("OpenConnect не подготовил интерфейс %s (UP и IPv4-адрес)", InterfaceName(ch))
+		if apply.Tolerate(apply.ForLink(ctx, apply.ChannelKey(ch.ID)), err) {
+			return !existedBefore && s.linkExists(InterfaceName(ch)), s.holdChannel(ctx, ch, disableIPv6)
+		}
+		return false, err
 	}
 	created = !existedBefore
 	if disableIPv6 {
@@ -220,6 +221,116 @@ func (s *Subsystem) applyOpenConnect(ctx context.Context, ch config.Channel, was
 		return created, err
 	}
 	return created, nil
+}
+
+// startTunnelUnit запускает службу туннеля. Службы с IPsec считаются
+// запущенными только после ответа сервера, поэтому там, где сервер вправе не
+// отвечать, systemd их не ждёт и не перезапускает уже идущую попытку.
+func (s *Subsystem) startTunnelUnit(ctx context.Context, ch config.Channel, unit string, changed bool) error {
+	out, _ := s.Runner.Run(ctx, "systemctl", "is-active", unit)
+	state := strings.TrimSpace(out)
+	if !changed && state == "active" {
+		return nil
+	}
+	args := []string{"restart", unit}
+	if apply.Tolerable(apply.ForLink(ctx, apply.ChannelKey(ch.ID))) {
+		if !changed && state == "activating" {
+			return nil
+		}
+		args = []string{"restart", "--no-block", unit}
+	}
+	_, err := s.Runner.Run(ctx, "systemctl", args...)
+	return err
+}
+
+// waitTunnel ждёт, пока удалённая сторона выдаст каналу адрес.
+func (s *Subsystem) waitTunnel(ctx context.Context, ch config.Channel, timeout time.Duration) error {
+	deadline := time.Now().Add(apply.WaitTimeout(apply.ForLink(ctx, apply.ChannelKey(ch.ID)), timeout))
+	for !s.openConnectReady(ctx, InterfaceName(ch)) {
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("канал %s не подключился", ch.Name)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// holdChannel закрывает трафик неподключённого канала: правило направляет его
+// в таблицу канала, где до появления туннеля есть только blackhole. Маршрут
+// через туннель добавит монитор канала.
+func (s *Subsystem) holdChannel(ctx context.Context, ch config.Channel, disableIPv6 bool) error {
+	if disableIPv6 {
+		if err := s.suppressIPv6(InterfaceName(ch)); err != nil {
+			return err
+		}
+	}
+	if _, err := s.Runner.Run(ctx, "ip", "-4", "route", "replace", "blackhole", "default",
+		"metric", "1000", "table", fmt.Sprint(TableNumber(ch)), "proto", fmt.Sprint(config.RouteProto)); err != nil {
+		return fmt.Errorf("kill-switch канала: %w", err)
+	}
+	return s.ensureRule(ctx, ch)
+}
+
+// Unready перечисляет каналы, которым удалённая сторона сейчас не выдала
+// адрес, и каналы WireGuard, чей сервер не определяется по имени.
+func (s *Subsystem) Unready(ctx context.Context, cfg *config.Config) map[string]bool {
+	out := map[string]bool{}
+	for _, ch := range enabledChannels(cfg) {
+		ready := true
+		switch ch.Type {
+		case "openconnect", "l2tp":
+			ready = s.openConnectReady(ctx, InterfaceName(ch))
+		case "ikev2":
+			ready = s.openConnectReady(ctx, InterfaceName(ch)) && s.ikev2Established(ctx, ch)
+		case "wireguard":
+			if ch.WireGuardPeer == nil {
+				wg, err := ch.WireGuardConfig()
+				ready = err != nil || endpointResolves(ctx, wg.Endpoint)
+			}
+		}
+		if !ready {
+			out[apply.ChannelKey(ch.ID)] = true
+		}
+	}
+	return out
+}
+
+func (s *Subsystem) ikev2Established(ctx context.Context, ch config.Channel) bool {
+	sa, err := s.Runner.Run(ctx, "/usr/sbin/swanctl", "--list-sas", "--uri", ikev2ClientVICI(ch))
+	return err == nil && strings.Contains(sa, "ESTABLISHED") && strings.Contains(sa, "INSTALLED")
+}
+
+// endpointResolves не обращается к DNS, когда сервер задан адресом.
+func endpointResolves(ctx context.Context, endpoint string) bool {
+	host, _, err := net.SplitHostPort(endpoint)
+	if err != nil || net.ParseIP(host) != nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err = net.DefaultResolver.LookupHost(ctx, host)
+	return err == nil
+}
+
+// waitEndpoint ждёт имя сервера WireGuard: wg syncconf отвергает весь файл,
+// когда оно не определяется, и сам повторяет запрос больше минуты.
+func waitEndpoint(ctx context.Context, ch config.Channel, endpoint string) error {
+	deadline := time.Now().Add(apply.WaitTimeout(ctx, 10*time.Second))
+	for !endpointResolves(ctx, endpoint) {
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("канал %s: имя сервера %s не определяется", ch.Name, endpoint)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return nil
 }
 
 // OpenConnect creates the TUN before its connect script brings it up and

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/system"
 )
@@ -246,22 +246,18 @@ func (s *Subsystem) applyIKEv2(ctx context.Context, ch config.Channel, wasOwned,
 	if err := s.ensureUnitEnabled(ctx, ikev2UnitName(ch)); err != nil {
 		return created, err
 	}
-	active, _ := s.Runner.Run(ctx, "systemctl", "is-active", ikev2UnitName(ch))
-	if restart || strings.TrimSpace(active) != "active" {
-		if _, err := s.Runner.Run(ctx, "systemctl", "restart", ikev2UnitName(ch)); err != nil {
-			return created, fmt.Errorf("запуск IKEv2: %w", err)
-		}
+	if err := s.startTunnelUnit(ctx, ch, ikev2UnitName(ch), restart); err != nil {
+		return created, fmt.Errorf("запуск IKEv2: %w", err)
 	}
-	deadline := time.Now().Add(35 * time.Second)
-	for !s.openConnectReady(ctx, InterfaceName(ch)) {
-		if !time.Now().Before(deadline) {
-			return created, fmt.Errorf("IKEv2 не получил виртуальный IPv4-адрес на %s", InterfaceName(ch))
-		}
-		select {
-		case <-ctx.Done():
+	if err := s.waitTunnel(ctx, ch, 35*time.Second); err != nil {
+		if ctx.Err() != nil {
 			return created, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
 		}
+		err = fmt.Errorf("IKEv2 не получил виртуальный IPv4-адрес на %s", InterfaceName(ch))
+		if apply.Tolerate(apply.ForLink(ctx, apply.ChannelKey(ch.ID)), err) {
+			return created, s.holdChannel(ctx, ch, disableIPv6)
+		}
+		return created, err
 	}
 	if disableIPv6 {
 		if err := s.suppressIPv6(InterfaceName(ch)); err != nil {

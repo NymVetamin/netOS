@@ -459,6 +459,7 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) (retErr error
 	}
 	var nextOwned []ownedChannel
 	var created []ownedChannel
+	var failures []error
 	for _, ch := range wanted {
 		name := InterfaceName(ch)
 		var createdNow bool
@@ -487,6 +488,15 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) (retErr error
 			unit = ikev2UnitName(ch)
 			createdNow, err = s.applyIKEv2(ctx, ch, retained[name], cfg.IPv6.Mode == "off")
 		}
+		if err != nil && apply.Tolerable(apply.ForLink(ctx, apply.ChannelKey(ch.ID))) {
+			// Сломанный канал не должен оставить остальные без туннеля, а
+			// собственный трафик — без kill-switch.
+			failures = append(failures, fmt.Errorf("канал %s: %w", ch.Name, err), s.holdChannel(ctx, ch, false))
+			if retained[name] {
+				nextOwned = append(nextOwned, ownedChannel{Name: name, Index: ch.Index, Type: ownedType(ch), Unit: unit})
+			}
+			continue
+		}
 		if err != nil {
 			for _, provisional := range created {
 				_ = s.removeChannel(ctx, provisional)
@@ -506,6 +516,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) (retErr error
 	}
 	s.states = map[string]*channelState{}
 	s.pausedUntil = time.Now().Add(15 * time.Second)
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
 	if !hasIKE && hadIKE {
 		return RemoveIKEv2ChannelAppArmor(ctx, s.AppArmorDir, s.AppArmorProfiles, s.Runner.Run)
 	}
@@ -727,8 +740,17 @@ func (s *Subsystem) applyWireGuardInner(ctx context.Context, ch config.Channel, 
 			return fmt.Errorf("создание интерфейса: %w", err)
 		}
 	}
-	if err := s.syncWireGuard(ctx, tool, name, confPath); err != nil {
-		return fmt.Errorf("настройка WireGuard: %w", err)
+	// Без имени сервера интерфейс остаётся без пира и ничего не пропускает.
+	linkCtx := apply.ForLink(ctx, apply.ChannelKey(ch.ID))
+	resolved := true
+	if apply.Tolerable(linkCtx) {
+		err := waitEndpoint(linkCtx, ch, wg.Endpoint)
+		resolved = !apply.Tolerate(linkCtx, err)
+	}
+	if resolved {
+		if err := s.syncWireGuard(ctx, tool, name, confPath); err != nil {
+			return fmt.Errorf("настройка WireGuard: %w", err)
+		}
 	}
 	if err := s.ensureAddress(ctx, name, wg.Address); err != nil {
 		return err
@@ -949,160 +971,165 @@ func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 	for _, ch := range channels {
-		name := InterfaceName(ch)
-		if !s.linkExists(name) {
-			return fmt.Errorf("интерфейс %s отсутствует", name)
+		linkCtx := apply.ForLink(ctx, apply.ChannelKey(ch.ID))
+		if err := s.healthChannel(ctx, cfg, ch, rulesByPriority); err != nil && !apply.Tolerate(linkCtx, err) {
+			return err
 		}
-		if ch.Type == "wireguard" && ch.WireGuardPeer == nil {
-			_, tool := wireGuardKind(ch.IsAmneziaWG())
-			if _, err := s.Runner.Run(ctx, tool, "show", name); err != nil {
-				return fmt.Errorf("интерфейс %s не принят %s: %w", name, tool, err)
-			}
-			wg, err := ch.WireGuardConfig()
-			if err != nil {
-				return err
-			}
-			addrs, err := s.Runner.Run(ctx, "ip", "-o", "-4", "addr", "show", "dev", name)
-			if err != nil || !hasExactAddress(addrs, wg.Address) {
-				return fmt.Errorf("на %s нет адреса %s", name, wg.Address)
-			}
-			conf, err := RenderWireGuard(ch)
-			if err != nil {
-				return err
-			}
-			if err := healthyChannelFile(filepath.Join(s.StateDir, name+".conf"), []byte(conf), 0o600); err != nil {
-				return err
-			}
-		} else if ch.Type == "openconnect" || ch.Type == "xray" || ch.Type == "l2tp" || ch.Type == "ikev2" {
-			unit := openConnectUnitName(ch)
-			if ch.Type == "xray" {
-				unit = xrayUnitName(ch)
-			} else if ch.Type == "l2tp" {
-				unit = l2tpUnitName(ch)
-			} else if ch.Type == "ikev2" {
-				unit = ikev2UnitName(ch)
-			}
-			if err := s.unitActiveEnabled(ctx, unit); err != nil {
-				return fmt.Errorf("служба канала %s: %w", ch.Name, err)
-			}
-			if ch.Type == "ikev2" && !s.openConnectReady(ctx, name) {
-				return fmt.Errorf("канал %s не получил виртуальный IPv4-адрес IKEv2", ch.Name)
-			}
-			if ch.Type == "ikev2" {
-				sa, err := s.Runner.Run(ctx, "/usr/sbin/swanctl", "--list-sas", "--uri", ikev2ClientVICI(ch))
-				if err != nil || !strings.Contains(sa, "ESTABLISHED") || !strings.Contains(sa, "INSTALLED") {
-					return fmt.Errorf("канал %s не имеет установленной IKE_SA/CHILD_SA", ch.Name)
-				}
-			}
-			if ch.Type == "openconnect" {
-				oc, err := ch.OpenConnectConfig()
-				if err != nil {
-					return err
-				}
-				conf, password, script, unitPath := s.openConnectPaths(ch)
-				certificate, err := oc.CertificateBytes()
-				if err != nil {
-					return err
-				}
-				certificatePath := openConnectCertificatePath(script)
-				if len(certificate) > 0 {
-					if err := healthyChannelFile(certificatePath, certificate, 0o600); err != nil {
-						return err
-					}
-				} else if _, err := os.Stat(certificatePath); !os.IsNotExist(err) {
-					return fmt.Errorf("лишний файл сертификата OpenConnect")
-				}
+	}
+	return nil
+}
 
-				files := []struct {
-					path string
-					data []byte
-					mode os.FileMode
-				}{
-					{conf, []byte(renderOpenConnect(ch, oc, script, cfg.IPv6.Mode == "off")), 0o600},
-					{password, []byte(oc.Password + "\n"), 0o600},
-					{script, []byte(renderOpenConnectScript(oc.MTU)), 0o700},
-					{unitPath, []byte(renderOpenConnectUnit(ch, conf, password)), 0o644},
-				}
-				for _, file := range files {
-					if err := healthyChannelFile(file.path, file.data, file.mode); err != nil {
-						return err
-					}
-				}
-			} else if ch.Type == "xray" {
-				conf, unitPath := s.xrayPaths(ch)
-				data, err := RenderXray(ch)
-				if err != nil {
+func (s *Subsystem) healthChannel(ctx context.Context, cfg *config.Config, ch config.Channel, rulesByPriority map[string][]string) error {
+	name := InterfaceName(ch)
+	if !s.linkExists(name) {
+		return fmt.Errorf("интерфейс %s отсутствует", name)
+	}
+	if ch.Type == "wireguard" && ch.WireGuardPeer == nil {
+		_, tool := wireGuardKind(ch.IsAmneziaWG())
+		if _, err := s.Runner.Run(ctx, tool, "show", name); err != nil {
+			return fmt.Errorf("интерфейс %s не принят %s: %w", name, tool, err)
+		}
+		wg, err := ch.WireGuardConfig()
+		if err != nil {
+			return err
+		}
+		addrs, err := s.Runner.Run(ctx, "ip", "-o", "-4", "addr", "show", "dev", name)
+		if err != nil || !hasExactAddress(addrs, wg.Address) {
+			return fmt.Errorf("на %s нет адреса %s", name, wg.Address)
+		}
+		conf, err := RenderWireGuard(ch)
+		if err != nil {
+			return err
+		}
+		if err := healthyChannelFile(filepath.Join(s.StateDir, name+".conf"), []byte(conf), 0o600); err != nil {
+			return err
+		}
+	} else if ch.Type == "openconnect" || ch.Type == "xray" || ch.Type == "l2tp" || ch.Type == "ikev2" {
+		unit := openConnectUnitName(ch)
+		if ch.Type == "xray" {
+			unit = xrayUnitName(ch)
+		} else if ch.Type == "l2tp" {
+			unit = l2tpUnitName(ch)
+		} else if ch.Type == "ikev2" {
+			unit = ikev2UnitName(ch)
+		}
+		if err := s.unitActiveEnabled(ctx, unit); err != nil {
+			return fmt.Errorf("служба канала %s: %w", ch.Name, err)
+		}
+		if ch.Type == "ikev2" && !s.openConnectReady(ctx, name) {
+			return fmt.Errorf("канал %s не получил виртуальный IPv4-адрес IKEv2", ch.Name)
+		}
+		if ch.Type == "ikev2" && !s.ikev2Established(ctx, ch) {
+			return fmt.Errorf("канал %s не имеет установленной IKE_SA/CHILD_SA", ch.Name)
+		}
+		if ch.Type == "openconnect" {
+			oc, err := ch.OpenConnectConfig()
+			if err != nil {
+				return err
+			}
+			conf, password, script, unitPath := s.openConnectPaths(ch)
+			certificate, err := oc.CertificateBytes()
+			if err != nil {
+				return err
+			}
+			certificatePath := openConnectCertificatePath(script)
+			if len(certificate) > 0 {
+				if err := healthyChannelFile(certificatePath, certificate, 0o600); err != nil {
 					return err
 				}
-				if err := healthyChannelFile(conf, data, 0o600); err != nil {
+			} else if _, err := os.Stat(certificatePath); !os.IsNotExist(err) {
+				return fmt.Errorf("лишний файл сертификата OpenConnect")
+			}
+
+			files := []struct {
+				path string
+				data []byte
+				mode os.FileMode
+			}{
+				{conf, []byte(renderOpenConnect(ch, oc, script, cfg.IPv6.Mode == "off")), 0o600},
+				{password, []byte(oc.Password + "\n"), 0o600},
+				{script, []byte(renderOpenConnectScript(oc.MTU)), 0o700},
+				{unitPath, []byte(renderOpenConnectUnit(ch, conf, password)), 0o644},
+			}
+			for _, file := range files {
+				if err := healthyChannelFile(file.path, file.data, file.mode); err != nil {
 					return err
 				}
-				if err := healthyChannelFile(unitPath, []byte(renderXrayUnit(ch, conf)), 0o644); err != nil {
+			}
+		} else if ch.Type == "xray" {
+			conf, unitPath := s.xrayPaths(ch)
+			data, err := RenderXray(ch)
+			if err != nil {
+				return err
+			}
+			if err := healthyChannelFile(conf, data, 0o600); err != nil {
+				return err
+			}
+			if err := healthyChannelFile(unitPath, []byte(renderXrayUnit(ch, conf)), 0o644); err != nil {
+				return err
+			}
+		} else if ch.Type == "l2tp" {
+			l2tp, err := ch.L2TPConfig()
+			if err != nil {
+				return err
+			}
+			if err := s.healthL2TPIPsec(ctx, ch, l2tp); err != nil {
+				return err
+			}
+			conf, ppp, unitPath := s.l2tpPaths(ch)
+			for _, file := range []struct {
+				path string
+				data []byte
+				mode os.FileMode
+			}{
+				{conf, []byte(renderL2TPConf(ch, l2tp, ppp)), 0o600},
+				{ppp, []byte(renderL2TPPPP(ch, l2tp)), 0o600},
+				{unitPath, []byte(renderL2TPUnit(ch, conf)), 0o644},
+			} {
+				if err := healthyChannelFile(file.path, file.data, file.mode); err != nil {
 					return err
 				}
-			} else if ch.Type == "l2tp" {
-				l2tp, err := ch.L2TPConfig()
-				if err != nil {
+			}
+		} else {
+			ike, err := ch.IKEv2Config()
+			if err != nil {
+				return err
+			}
+			p := s.ikev2Paths(ch)
+			for _, file := range []struct {
+				path string
+				data []byte
+				mode os.FileMode
+			}{
+				{p.conf, renderIKEv2Client(ch, ike), 0o600},
+				{p.daemon, renderIKEv2ClientDaemon(ch), 0o600},
+				{p.ca, []byte(ike.CACert), 0o644},
+				{p.unit, renderIKEv2ClientUnit(ch, p), 0o644},
+				{filepath.Join(p.root, "dns-update"), renderIKEv2DNSUpdate(ch), 0o700},
+			} {
+				if err := healthyChannelFile(file.path, file.data, file.mode); err != nil {
 					return err
-				}
-				if err := s.healthL2TPIPsec(ctx, ch, l2tp); err != nil {
-					return err
-				}
-				conf, ppp, unitPath := s.l2tpPaths(ch)
-				for _, file := range []struct {
-					path string
-					data []byte
-					mode os.FileMode
-				}{
-					{conf, []byte(renderL2TPConf(ch, l2tp, ppp)), 0o600},
-					{ppp, []byte(renderL2TPPPP(ch, l2tp)), 0o600},
-					{unitPath, []byte(renderL2TPUnit(ch, conf)), 0o644},
-				} {
-					if err := healthyChannelFile(file.path, file.data, file.mode); err != nil {
-						return err
-					}
-				}
-			} else {
-				ike, err := ch.IKEv2Config()
-				if err != nil {
-					return err
-				}
-				p := s.ikev2Paths(ch)
-				for _, file := range []struct {
-					path string
-					data []byte
-					mode os.FileMode
-				}{
-					{p.conf, renderIKEv2Client(ch, ike), 0o600},
-					{p.daemon, renderIKEv2ClientDaemon(ch), 0o600},
-					{p.ca, []byte(ike.CACert), 0o644},
-					{p.unit, renderIKEv2ClientUnit(ch, p), 0o644},
-					{filepath.Join(p.root, "dns-update"), renderIKEv2DNSUpdate(ch), 0o700},
-				} {
-					if err := healthyChannelFile(file.path, file.data, file.mode); err != nil {
-						return err
-					}
 				}
 			}
 		}
-		routes, err := s.Runner.Run(ctx, "ip", "-4", "route", "show", "table", fmt.Sprint(TableNumber(ch)))
-		if err != nil || !hasDefaultRoute(routes, name) || !hasBlackholeDefault(routes) {
-			return fmt.Errorf("таблица канала %s неполна", ch.Name)
+	}
+	routes, err := s.Runner.Run(ctx, "ip", "-4", "route", "show", "table", fmt.Sprint(TableNumber(ch)))
+	if err != nil || !hasDefaultRoute(routes, name) || !hasBlackholeDefault(routes) {
+		return fmt.Errorf("таблица канала %s неполна", ch.Name)
+	}
+	priority := fmt.Sprint(Priority(ch))
+	mark := fmt.Sprintf("0x%x", Mark(ch))
+	table := fmt.Sprint(TableNumber(ch))
+	tableName := "netos-ch" + fmt.Sprint(ch.Index)
+	found := false
+	for _, line := range rulesByPriority[priority] {
+		if hasChannelRuleLine(line, priority, mark, table, tableName) {
+			found = true
+			break
 		}
-		priority := fmt.Sprint(Priority(ch))
-		mark := fmt.Sprintf("0x%x", Mark(ch))
-		table := fmt.Sprint(TableNumber(ch))
-		tableName := "netos-ch" + fmt.Sprint(ch.Index)
-		found := false
-		for _, line := range rulesByPriority[priority] {
-			if hasChannelRuleLine(line, priority, mark, table, tableName) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("правило fwmark канала %s отсутствует", ch.Name)
-		}
+	}
+	if !found {
+		return fmt.Errorf("правило fwmark канала %s отсутствует", ch.Name)
 	}
 	return nil
 }

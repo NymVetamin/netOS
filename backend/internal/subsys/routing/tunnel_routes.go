@@ -70,7 +70,11 @@ func (t *TunnelRoutes) Health(ctx context.Context, cfg *config.Config) error {
 	}
 	for _, r := range routes {
 		if !staticRouteAlreadyApplied(live[routeFamily(r)][staticRouteKey(r)], r) {
-			return fmt.Errorf("маршрут %s через %s не соответствует конфигурации", r.Destination, r.Interface)
+			err := fmt.Errorf("маршрут %s через %s не соответствует конфигурации", r.Destination, r.Interface)
+			if apply.Tolerate(apply.ForLink(ctx, routeLinkKey(r)), err) {
+				continue
+			}
+			return err
 		}
 	}
 	return nil

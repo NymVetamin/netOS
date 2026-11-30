@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -265,16 +266,31 @@ func main() {
 		}
 		transitioned = true
 	}
-	if _, err := engine.Apply(ctx, cfg, revID, false); err != nil {
-		if transitioned {
+	if transitioned {
+		if _, err := engine.Apply(ctx, cfg, revID, false); err != nil {
 			_ = st.SetRevisionState(revID, store.StateRolledBack)
+			log.Fatalf("применение не удалось: %v", err)
 		}
-		log.Fatalf("применение не удалось: %v", err)
+		if err := st.MarkActive(revID); err != nil {
+			logger.Warnf("не удалось пометить ревизию активной: %v", err)
+		}
+		logger.Infof("конфигурация применена")
+	} else {
+		// Эту ревизию уже подтвердили. Недоступный провайдер, VPN-сервер или
+		// вынутый адаптер не повод оставить роутер без панели.
+		degraded, err := engine.ApplyStartup(ctx, cfg)
+		if err == nil && *applyNow {
+			err = degraded
+		}
+		if err != nil {
+			log.Fatalf("применение не удалось: %v", err)
+		}
+		if degraded != nil {
+			logger.Errorf("конфигурация применена не полностью: %v", degraded)
+		} else {
+			logger.Infof("конфигурация применена")
+		}
 	}
-	if err := st.MarkActive(revID); err != nil {
-		logger.Warnf("не удалось пометить ревизию активной: %v", err)
-	}
-	logger.Infof("конфигурация применена")
 	if *applyNow {
 		printSummary(cfg)
 		return
@@ -376,10 +392,34 @@ func main() {
 	panel.NetworkConflicts = netconf.New(runner, logger)
 	if daemonMode {
 		panel.EnableLocalControl = true
+		// Маркер подтверждает полностью применённую конфигурацию: по нему
+		// обновление решает, оставить ли новый бинарник.
+		var readyMu sync.Mutex
+		panelUp, marked := false, false
+		markReady := func() error {
+			readyMu.Lock()
+			defer readyMu.Unlock()
+			if !panelUp || marked || engine.Degraded() {
+				return nil
+			}
+			if err := system.WriteFileAtomic(readyPath, []byte(strconv.FormatInt(revID, 10)+"\n"), 0o644); err != nil {
+				return err
+			}
+			marked = true
+			return nil
+		}
 		panel.Ready = func() error {
-			return system.WriteFileAtomic(readyPath, []byte(strconv.FormatInt(revID, 10)+"\n"), 0o644)
+			readyMu.Lock()
+			panelUp = true
+			readyMu.Unlock()
+			return markReady()
 		}
 		defer os.Remove(readyPath)
+		go engine.Converge(ctx, func() {
+			if err := markReady(); err != nil {
+				logger.Warnf("маркер готовности панели: %v", err)
+			}
+		})
 	}
 
 	sig := make(chan os.Signal, 1)

@@ -247,10 +247,35 @@ func (s *Subsystem) installRoutes(ctx context.Context, routes []config.StaticRou
 		args = append(args, "proto", "static")
 
 		if _, err := s.Runner.Run(ctx, "ip", args...); err != nil {
-			return fmt.Errorf("маршрут %s: %w", r.Destination, err)
+			err = fmt.Errorf("маршрут %s: %w", r.Destination, err)
+			if apply.Tolerate(apply.ForLink(ctx, routeLinkKey(r)), err) {
+				continue
+			}
+			return err
 		}
 	}
 	return nil
+}
+
+func routeLinkKey(r config.StaticRoute) string {
+	return fmt.Sprintf("route:%+v", staticRouteKey(r))
+}
+
+// Unready перечисляет статические маршруты, которых сейчас нет в ядре: их
+// шлюз или интерфейс может принадлежать ещё не поднявшемуся подключению.
+func (s *Subsystem) Unready(ctx context.Context, cfg *config.Config) map[string]bool {
+	routes := enabledRoutes(cfg)
+	live, err := (&TunnelRoutes{Runner: s.Runner}).snapshot(ctx, routes)
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, r := range routes {
+		if !staticRouteAlreadyApplied(live[routeFamily(r)][staticRouteKey(r)], r) {
+			out[routeLinkKey(r)] = true
+		}
+	}
+	return out
 }
 
 func routeFamily(r config.StaticRoute) string {

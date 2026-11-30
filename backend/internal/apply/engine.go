@@ -207,6 +207,14 @@ type Engine struct {
 	pending *pendingCommit
 	log     Logger
 	dryRun  bool
+
+	// problems — внешние подключения, без которых применена текущая
+	// конфигурация; failed — подсистемы, не применённые при запуске.
+	problems map[string]string
+	failed   []string
+	// startup переносит итог раннего восстановления в ApplyStartup, чтобы один
+	// недоступный аплинк не ждали дважды. Защищён opMu.
+	startup *tolerance
 }
 
 type pendingCommit struct {
@@ -294,6 +302,8 @@ func (e *Engine) RecoverStartupConnectivity(ctx context.Context, cfg *config.Con
 	e.opMu.Lock()
 	defer e.opMu.Unlock()
 	cfg = cfg.RuntimeNetworkConfig()
+	e.startup = e.newTolerance(ctx, nil, nil, true)
+	ctx = withTolerance(ctx, e.startup)
 	var failures []string
 	for _, name := range startupConnectivityOrder {
 		s, ok := e.subsystems[name]
@@ -459,27 +469,31 @@ func (e *Engine) ApplyWithCommit(ctx context.Context, cfg *config.Config, revisi
 		return nil, err
 	}
 
+	tolerated := e.newTolerance(ctx, oldRuntime, nextRuntime, false)
+	ctx = withTolerance(ctx, tolerated)
 	if err := e.runRuntime(ctx, nextRuntime); err != nil {
 		// Применение упало на середине — система в промежуточном состоянии,
 		// немедленно возвращаемся к предыдущему конфигу.
 		e.log.Errorf("применение не удалось: %v", err)
-		return nil, e.restoreAfterFailure(oldRuntime, err)
+		return nil, e.restoreAfterFailure(nextRuntime, oldRuntime, err)
 	}
 
 	if err := e.healthRuntime(ctx, nextRuntime); err != nil {
 		e.log.Errorf("проверка после применения не прошла: %v", err)
-		return nil, e.restoreAfterFailure(oldRuntime, fmt.Errorf("проверка после применения не прошла: %w", err))
+		return nil, e.restoreAfterFailure(nextRuntime, oldRuntime, fmt.Errorf("проверка после применения не прошла: %w", err))
 	}
 
 	waitForConfirm := needConfirm && previous != nil && NeedsConfirmation(actions)
 	if !waitForConfirm && commit != nil {
 		if err := commit(revision); err != nil {
-			return nil, e.restoreAfterFailure(oldRuntime, fmt.Errorf("фиксация ревизии %d: %w", revision, err))
+			return nil, e.restoreAfterFailure(nextRuntime, oldRuntime, fmt.Errorf("фиксация ревизии %d: %w", revision, err))
 		}
 	}
 
+	e.reportProblems(tolerated)
 	e.mu.Lock()
 	e.current = cfg
+	e.failed = nil
 	res := &Result{Applied: actions, Revision: revision}
 
 	if waitForConfirm {
@@ -598,9 +612,10 @@ func (e *Engine) doRollback(ctx context.Context, p *pendingCommit, reason, detai
 		return errRollbackObsolete
 	}
 	p.rollbackStarted = true
+	failing := e.current
 	e.mu.Unlock()
 
-	if err := e.restoreRuntime(ctx, p.previous.RuntimeNetworkConfig()); err != nil {
+	if err := e.restoreRuntime(ctx, failing.RuntimeNetworkConfig(), p.previous.RuntimeNetworkConfig()); err != nil {
 		return err
 	}
 
@@ -627,23 +642,28 @@ func (e *Engine) doRollback(ctx context.Context, p *pendingCommit, reason, detai
 	return nil
 }
 
-func (e *Engine) restoreRuntime(ctx context.Context, cfg *config.Config) error {
+// restoreRuntime возвращает cfg вместо failing. Возврат прежних настроек не
+// должен зависеть от того, отвечает ли сейчас провайдер или VPN-сервер.
+func (e *Engine) restoreRuntime(ctx context.Context, failing, cfg *config.Config) error {
+	t := e.newTolerance(ctx, failing, cfg, true)
+	ctx = withTolerance(ctx, t)
 	if err := e.runRuntime(ctx, cfg); err != nil {
 		return err
 	}
 	if err := e.healthRuntime(ctx, cfg); err != nil {
 		return fmt.Errorf("проверка после отката: %w", err)
 	}
+	e.reportProblems(t)
 	return nil
 }
 
-func (e *Engine) restoreAfterFailure(previousRuntime *config.Config, cause error) error {
+func (e *Engine) restoreAfterFailure(failing, previousRuntime *config.Config, cause error) error {
 	if previousRuntime == nil {
 		return cause
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := e.restoreRuntime(ctx, previousRuntime); err != nil {
+	if err := e.restoreRuntime(ctx, failing, previousRuntime); err != nil {
 		return fmt.Errorf("%w; откат не удался: %v", cause, err)
 	}
 	e.log.Warnf("выполнен откат к предыдущей конфигурации")

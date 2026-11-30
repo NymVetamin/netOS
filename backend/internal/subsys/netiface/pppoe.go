@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/system"
 )
@@ -276,13 +277,9 @@ func (s *WAN) waitPPPoE(ctx context.Context, w config.WAN) error {
 		interval = time.Second
 	}
 
-	iface := PPPoEInterface(w.ID)
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(apply.WaitTimeout(ctx, timeout))
 	for {
-		// pppd sets the address before bringing the link up (ipcp_up: sifaddr,
-		// ip-pre-up, sifup). A default route added in between fails with
-		// "Device for nexthop is not up", so "up" is part of readiness.
-		if out, err := s.Runner.Run(ctx, "ip", "-4", "-o", "addr", "show", "dev", iface, "up"); err == nil && strings.Contains(out, " inet ") {
+		if s.pppReady(ctx, w.ID) {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -297,6 +294,14 @@ func (s *WAN) waitPPPoE(ctx context.Context, w config.WAN) error {
 	return fmt.Errorf(
 		"аплинк %s не поднялся за %s: проверьте логин, пароль и то, что кабель провайдера включён в нужный порт",
 		w.Name, timeout)
+}
+
+// pppReady: pppd sets the address before bringing the link up (ipcp_up: sifaddr,
+// ip-pre-up, sifup). A default route added in between fails with
+// "Device for nexthop is not up", so "up" is part of readiness.
+func (s *WAN) pppReady(ctx context.Context, id string) bool {
+	out, err := s.Runner.Run(ctx, "ip", "-4", "-o", "addr", "show", "dev", PPPoEInterface(id), "up")
+	return err == nil && strings.Contains(out, " inet ")
 }
 
 // RenderPPP собирает для `netos render` файлы аплинков PPPoE и L2TP.

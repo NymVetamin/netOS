@@ -1325,7 +1325,10 @@ func (s *WAN) Apply(ctx context.Context, cfg *config.Config) error {
 			return fmt.Errorf("аплинк %s: не выбран физический интерфейс", w.Name)
 		}
 		if !linkExists(name) {
-			return fmt.Errorf("аплинк %s: интерфейс %s отсутствует", w.Name, name)
+			err := fmt.Errorf("аплинк %s: интерфейс %s отсутствует", w.Name, name)
+			if !apply.Tolerate(apply.ForLink(ctx, apply.WANKey(w.ID)), err) {
+				return err
+			}
 		}
 	}
 	wantedAddresses := make([]ownedWANAddress, 0, len(cfg.WANs))
@@ -1458,11 +1461,15 @@ func (s *WAN) Apply(ctx context.Context, cfg *config.Config) error {
 	// use a gateway until the lease is present in the kernel. Check after
 	// removing former static addresses, which can also affect connected routes.
 	for _, w := range cfg.WANs {
-		if !w.Enabled {
+		if !w.Enabled || !linkExists(ifaceName[w.Interface]) {
 			continue
 		}
+		linkCtx := apply.ForLink(ctx, apply.WANKey(w.ID))
 		if w.Proto == "dhcp" || (w.Proto == "l2tp" && w.Underlay != "static") {
-			if err := s.waitDHCP(ctx, ifaceName[w.Interface], w.Name); err != nil {
+			if err := s.waitDHCP(linkCtx, ifaceName[w.Interface], w.Name); err != nil {
+				if apply.Tolerate(linkCtx, err) {
+					continue
+				}
 				return err
 			}
 		}
@@ -1470,7 +1477,10 @@ func (s *WAN) Apply(ctx context.Context, cfg *config.Config) error {
 		// started. Multi-WAN and routing run immediately after WAN.Apply and
 		// require the PPP interface to exist, so expose no half-created uplink.
 		if w.Proto == "pppoe" || w.Proto == "l2tp" {
-			if err := s.waitPPPoE(ctx, w); err != nil {
+			if err := s.waitPPPoE(linkCtx, w); err != nil {
+				if apply.Tolerate(linkCtx, err) {
+					continue
+				}
 				return err
 			}
 			if !cfg.MultiWAN.Enabled {
@@ -1901,78 +1911,112 @@ func (s *WAN) Health(ctx context.Context, cfg *config.Config) error {
 		if physical == "" {
 			return fmt.Errorf("аплинк %s: не выбран физический интерфейс", w.Name)
 		}
-		if !linkExists(physical) {
-			return fmt.Errorf("аплинк %s: интерфейс %s отсутствует", w.Name, physical)
+		linkCtx := apply.ForLink(ctx, apply.WANKey(w.ID))
+		if err := s.healthWAN(linkCtx, cfg, w, physical); err != nil && !apply.Tolerate(linkCtx, err) {
+			return err
 		}
+	}
+	return nil
+}
 
-		switch w.Proto {
-		case "static":
+// Unready перечисляет аплинки, у которых прямо сейчас нет аренды, сессии или
+// самого порта.
+func (s *WAN) Unready(ctx context.Context, cfg *config.Config) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range cfg.WANs {
+		if !w.Enabled {
+			continue
+		}
+		iface := cfg.InterfaceName(w.Interface)
+		ready := linkExists(iface)
+		if ready && (w.Proto == "dhcp" || (w.Proto == "l2tp" && w.Underlay != "static")) {
+			ready = s.leaseReady(ctx, iface)
+		}
+		if ready && (w.Proto == "pppoe" || w.Proto == "l2tp") {
+			if ready = s.pppReady(ctx, w.ID); !ready && w.Proto == "l2tp" && !s.lnsReachable(ctx, w, iface) {
+				out[apply.WANSetupKey(w.ID)] = true
+			}
+		} else if !ready && w.Proto == "l2tp" {
+			out[apply.WANSetupKey(w.ID)] = true
+		}
+		if !ready {
+			out[apply.WANKey(w.ID)] = true
+		}
+	}
+	return out
+}
+
+func (s *WAN) healthWAN(ctx context.Context, cfg *config.Config, w config.WAN, physical string) error {
+	if !linkExists(physical) {
+		return fmt.Errorf("аплинк %s: интерфейс %s отсутствует", w.Name, physical)
+	}
+	switch w.Proto {
+	case "static":
+		if err := s.healthAddress(ctx, physical, w.Address, w.Name); err != nil {
+			return err
+		}
+		if !cfg.MultiWAN.Enabled && !s.defaultRouteHealthy(ctx, physical, w.Gateway, w.Metric) {
+			return fmt.Errorf("аплинк %s: нет точного default-маршрута через %s dev %s metric %d", w.Name, w.Gateway, physical, w.Metric)
+		}
+	case "dhcp":
+		if !s.unitActive(ctx, "netos-dhcp-"+physical+".service") {
+			return fmt.Errorf("аплинк %s: DHCP-клиент на %s не активен", w.Name, physical)
+		}
+		if !s.unitEnabled(ctx, "netos-dhcp-"+physical+".service") {
+			return fmt.Errorf("аплинк %s: DHCP-клиент на %s не включён для автозапуска", w.Name, physical)
+		}
+		if err := s.waitDHCP(ctx, physical, w.Name); err != nil {
+			return err
+		}
+		if !cfg.MultiWAN.Enabled && !s.defaultRouteHealthy(ctx, physical, "", w.Metric) {
+			return fmt.Errorf("аплинк %s: нет DHCP default-маршрута dev %s metric %d", w.Name, physical, w.Metric)
+		}
+	case "pppoe":
+		if !s.unitActive(ctx, pppoeUnitName(w.ID)) {
+			return fmt.Errorf("аплинк %s: служба PPPoE не активна", w.Name)
+		}
+		if !s.unitEnabled(ctx, pppoeUnitName(w.ID)) {
+			return fmt.Errorf("аплинк %s: служба PPPoE не включена для автозапуска", w.Name)
+		}
+		if err := s.waitPPPoE(ctx, w); err != nil {
+			return err
+		}
+		if !cfg.MultiWAN.Enabled && !s.waitDefaultRoute(ctx, PPPoEInterface(w.ID), "", w.Metric) {
+			return fmt.Errorf("аплинк %s: нет default-маршрута через %s metric %d", w.Name, PPPoEInterface(w.ID), w.Metric)
+		}
+	case "l2tp":
+		if w.Underlay == "static" {
 			if err := s.healthAddress(ctx, physical, w.Address, w.Name); err != nil {
 				return err
 			}
-			if !cfg.MultiWAN.Enabled && !s.defaultRouteHealthy(ctx, physical, w.Gateway, w.Metric) {
-				return fmt.Errorf("аплинк %s: нет точного default-маршрута через %s dev %s metric %d", w.Name, w.Gateway, physical, w.Metric)
-			}
-		case "dhcp":
+		} else {
 			if !s.unitActive(ctx, "netos-dhcp-"+physical+".service") {
-				return fmt.Errorf("аплинк %s: DHCP-клиент на %s не активен", w.Name, physical)
+				return fmt.Errorf("аплинк %s: DHCP подложки на %s не активен", w.Name, physical)
 			}
 			if !s.unitEnabled(ctx, "netos-dhcp-"+physical+".service") {
-				return fmt.Errorf("аплинк %s: DHCP-клиент на %s не включён для автозапуска", w.Name, physical)
+				return fmt.Errorf("аплинк %s: DHCP подложки на %s не включён для автозапуска", w.Name, physical)
 			}
 			if err := s.waitDHCP(ctx, physical, w.Name); err != nil {
 				return err
 			}
-			if !cfg.MultiWAN.Enabled && !s.defaultRouteHealthy(ctx, physical, "", w.Metric) {
-				return fmt.Errorf("аплинк %s: нет DHCP default-маршрута dev %s metric %d", w.Name, physical, w.Metric)
-			}
-		case "pppoe":
-			if !s.unitActive(ctx, pppoeUnitName(w.ID)) {
-				return fmt.Errorf("аплинк %s: служба PPPoE не активна", w.Name)
-			}
-			if !s.unitEnabled(ctx, pppoeUnitName(w.ID)) {
-				return fmt.Errorf("аплинк %s: служба PPPoE не включена для автозапуска", w.Name)
-			}
-			if err := s.waitPPPoE(ctx, w); err != nil {
-				return err
-			}
-			if !cfg.MultiWAN.Enabled && !s.waitDefaultRoute(ctx, PPPoEInterface(w.ID), "", w.Metric) {
-				return fmt.Errorf("аплинк %s: нет default-маршрута через %s metric %d", w.Name, PPPoEInterface(w.ID), w.Metric)
-			}
-		case "l2tp":
-			if w.Underlay == "static" {
-				if err := s.healthAddress(ctx, physical, w.Address, w.Name); err != nil {
-					return err
-				}
-			} else {
-				if !s.unitActive(ctx, "netos-dhcp-"+physical+".service") {
-					return fmt.Errorf("аплинк %s: DHCP подложки на %s не активен", w.Name, physical)
-				}
-				if !s.unitEnabled(ctx, "netos-dhcp-"+physical+".service") {
-					return fmt.Errorf("аплинк %s: DHCP подложки на %s не включён для автозапуска", w.Name, physical)
-				}
-				if err := s.waitDHCP(ctx, physical, w.Name); err != nil {
-					return err
-				}
-			}
-			if err := s.healthLNSRoutes(ctx, w, physical); err != nil {
-				return err
-			}
-			if !s.unitActive(ctx, l2tpUnitName(w.ID)) {
-				return fmt.Errorf("аплинк %s: служба L2TP не активна", w.Name)
-			}
-			if !s.unitEnabled(ctx, l2tpUnitName(w.ID)) {
-				return fmt.Errorf("аплинк %s: служба L2TP не включена для автозапуска", w.Name)
-			}
-			if err := s.waitPPPoE(ctx, w); err != nil {
-				return err
-			}
-			if !cfg.MultiWAN.Enabled && !s.waitDefaultRoute(ctx, L2TPInterface(w.ID), "", w.Metric) {
-				return fmt.Errorf("аплинк %s: нет default-маршрута через %s metric %d", w.Name, L2TPInterface(w.ID), w.Metric)
-			}
-		default:
-			return fmt.Errorf("аплинк %s: неизвестный тип подключения %q", w.Name, w.Proto)
 		}
+		if err := s.healthLNSRoutes(ctx, w, physical); err != nil {
+			return err
+		}
+		if !s.unitActive(ctx, l2tpUnitName(w.ID)) {
+			return fmt.Errorf("аплинк %s: служба L2TP не активна", w.Name)
+		}
+		if !s.unitEnabled(ctx, l2tpUnitName(w.ID)) {
+			return fmt.Errorf("аплинк %s: служба L2TP не включена для автозапуска", w.Name)
+		}
+		if err := s.waitPPPoE(ctx, w); err != nil {
+			return err
+		}
+		if !cfg.MultiWAN.Enabled && !s.waitDefaultRoute(ctx, L2TPInterface(w.ID), "", w.Metric) {
+			return fmt.Errorf("аплинк %s: нет default-маршрута через %s metric %d", w.Name, L2TPInterface(w.ID), w.Metric)
+		}
+	default:
+		return fmt.Errorf("аплинк %s: неизвестный тип подключения %q", w.Name, w.Proto)
 	}
 	return nil
 }
@@ -1986,15 +2030,10 @@ func (s *WAN) waitDHCP(ctx context.Context, iface, wanName string) error {
 	if interval <= 0 {
 		interval = 250 * time.Millisecond
 	}
-	statePath := filepath.Join(dhcpRuntimeDir, "netos-dhcp-"+iface+".address")
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(apply.WaitTimeout(ctx, timeout))
 	for {
-		data, readErr := os.ReadFile(statePath)
-		lease := strings.TrimSpace(string(data))
-		if readErr == nil && lease != "" {
-			if addresses, err := addressesOf(ctx, s.Runner, iface); err == nil && addresses[lease] {
-				return nil
-			}
+		if s.leaseReady(ctx, iface) {
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("аплинк %s: DHCP на %s не получил адрес за %s", wanName, iface, timeout)
@@ -2005,6 +2044,16 @@ func (s *WAN) waitDHCP(ctx context.Context, iface, wanName string) error {
 		case <-time.After(interval):
 		}
 	}
+}
+
+func (s *WAN) leaseReady(ctx context.Context, iface string) bool {
+	data, err := os.ReadFile(filepath.Join(dhcpRuntimeDir, "netos-dhcp-"+iface+".address"))
+	lease := strings.TrimSpace(string(data))
+	if err != nil || lease == "" {
+		return false
+	}
+	addresses, err := addressesOf(ctx, s.Runner, iface)
+	return err == nil && addresses[lease]
 }
 
 // waitDefaultRoute ждёт появления маршрута по умолчанию.

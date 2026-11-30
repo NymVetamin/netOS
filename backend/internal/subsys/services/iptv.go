@@ -156,7 +156,11 @@ func (p *IPTVPreparation) Apply(ctx context.Context, c *config.Config) error {
 }
 
 func (s *IPTV) Apply(ctx context.Context, c *config.Config) error {
-	return s.apply(ctx, c, nil)
+	err := s.apply(ctx, c, nil)
+	if apply.Tolerate(apply.ForLink(ctx, apply.WANKey(c.IPTV.Upstream)), err) {
+		return nil // Reconcile запустит прокси, когда аплинк получит адрес.
+	}
+	return err
 }
 
 func (s *IPTV) apply(ctx context.Context, c *config.Config, links []iptvLink) error {
@@ -253,7 +257,11 @@ func (s *IPTV) Health(ctx context.Context, c *config.Config) error {
 	if !c.IPTV.Enabled {
 		return nil
 	}
-	return s.health(ctx, configuredIPTVLinks(c))
+	err := s.health(ctx, configuredIPTVLinks(c))
+	if apply.Tolerate(apply.ForLink(ctx, apply.WANKey(c.IPTV.Upstream)), err) {
+		return nil
+	}
+	return err
 }
 
 func (s *IPTV) health(ctx context.Context, links []iptvLink) error {

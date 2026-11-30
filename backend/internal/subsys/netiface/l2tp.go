@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/system"
 )
@@ -161,8 +162,13 @@ func (s *WAN) ensureL2TP(ctx context.Context, w config.WAN, iface string, underl
 	// Маршрут до концентратора обязан идти мимо туннеля. Как только pppd
 	// поставит маршрут по умолчанию через ppp, пакеты самого туннеля пошли бы
 	// в него же — соединение схлопнулось бы на первом же переподключении.
-	if err := s.routeToLNS(ctx, w, iface, underlayMetric); err != nil {
-		return err
+	if err := s.routeToLNS(apply.ForLink(ctx, apply.WANKey(w.ID)), w, iface, underlayMetric); err != nil {
+		if !apply.Tolerate(apply.ForLink(ctx, apply.WANSetupKey(w.ID)), err) {
+			return err
+		}
+		// Без шлюза или адреса концентратора туннель не настроить. Прежние
+		// маршруты до него остаются: повтор уточнит их, когда появится сеть.
+		return s.keepLNSRoutes(iface)
 	}
 
 	ppp := []byte(renderL2TPPPP(w))
@@ -206,6 +212,32 @@ func (s *WAN) ensureL2TP(ctx context.Context, w config.WAN, iface string, underl
 		return fmt.Errorf("запуск L2TP до %s: %w", w.Server, err)
 	}
 	return nil
+}
+
+func (s *WAN) keepLNSRoutes(iface string) error {
+	owned, err := s.readOwnedLNSRoutes()
+	if err != nil {
+		return err
+	}
+	for _, item := range owned {
+		if item.Interface == iface {
+			s.lnsRouteWanted[lnsRouteKey(item)] = item
+		}
+	}
+	return nil
+}
+
+// lnsReachable: есть шлюз сети провайдера и адрес концентратора.
+func (s *WAN) lnsReachable(ctx context.Context, w config.WAN, iface string) bool {
+	if w.Underlay != "static" {
+		if gateway, err := s.underlayGateway(ctx, iface); err != nil || gateway == "" {
+			return false
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupHost(ctx, w.Server)
+	return err == nil && len(addrs) > 0
 }
 
 // routeToLNS прокладывает маршрут до концентратора через сеть провайдера.
@@ -452,7 +484,7 @@ func (s *WAN) waitUnderlayGateway(ctx context.Context, iface string) (string, er
 	if interval <= 0 {
 		interval = 250 * time.Millisecond
 	}
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(apply.WaitTimeout(ctx, timeout))
 	for {
 		gateway, err := s.underlayGateway(ctx, iface)
 		if err != nil {

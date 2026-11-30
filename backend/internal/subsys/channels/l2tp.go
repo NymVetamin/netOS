@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/system"
 )
@@ -173,22 +174,18 @@ func (s *Subsystem) applyL2TP(ctx context.Context, ch config.Channel, wasOwned, 
 	if err := s.ensureUnitEnabled(ctx, unitName); err != nil {
 		return false, err
 	}
-	active, _ := s.Runner.Run(ctx, "systemctl", "is-active", unitName)
-	if restart || strings.TrimSpace(active) != "active" {
-		if _, err := s.Runner.Run(ctx, "systemctl", "restart", unitName); err != nil {
-			return false, fmt.Errorf("запуск L2TP: %w", err)
-		}
+	if err := s.startTunnelUnit(ctx, ch, unitName, restart); err != nil {
+		return false, fmt.Errorf("запуск L2TP: %w", err)
 	}
-	deadline := time.Now().Add(45 * time.Second)
-	for !s.openConnectReady(ctx, name) {
-		if !time.Now().Before(deadline) {
-			return false, fmt.Errorf("L2TP не подготовил интерфейс %s (UP и IPv4-адрес)", name)
-		}
-		select {
-		case <-ctx.Done():
+	if err := s.waitTunnel(ctx, ch, 45*time.Second); err != nil {
+		if ctx.Err() != nil {
 			return false, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
 		}
+		err = fmt.Errorf("L2TP не подготовил интерфейс %s (UP и IPv4-адрес)", name)
+		if apply.Tolerate(apply.ForLink(ctx, apply.ChannelKey(ch.ID)), err) {
+			return !existedBefore && s.linkExists(name), s.holdChannel(ctx, ch, disableIPv6)
+		}
+		return false, err
 	}
 	created = !existedBefore
 	if disableIPv6 {

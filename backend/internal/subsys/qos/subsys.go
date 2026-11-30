@@ -182,8 +182,13 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 	// решалось по записи, netosd после каждой такой перезагрузки уходил в
 	// цикл перезапусков на «устройство не найдено», унося с собой панель.
 	existingIFB := map[string]bool{}
+	absent := map[string]bool{}
 	for _, item := range wanted {
 		if _, err := s.Runner.Run(ctx, "ip", "link", "show", "dev", item.Interface); err != nil {
+			if apply.Tolerate(apply.ForLink(ctx, apply.WANKey(item.WAN)), err) {
+				absent[item.WAN] = true
+				continue
+			}
 			return fmt.Errorf("интерфейс %s для %s недоступен: %w", item.Interface, item.WAN, err)
 		}
 		if _, err := s.Runner.Run(ctx, "ip", "link", "show", "dev", item.IFB); err == nil {
@@ -212,6 +217,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 	}
 	var created []ownedLink
 	for _, item := range wanted {
+		if absent[item.WAN] {
+			continue
+		}
 		added, err := s.applyLink(ctx, item, settings[item.WAN], existingIFB[item.IFB])
 		if added {
 			created = append(created, item)
@@ -342,6 +350,9 @@ func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 			profile = "diffserv4"
 		}
 		out, err := s.Runner.Run(ctx, "tc", "qdisc", "show", "dev", item.Interface)
+		if err != nil && apply.Tolerate(apply.ForLink(ctx, apply.WANKey(item.WAN)), err) {
+			continue
+		}
 		if err != nil || !lineHasTokens(out, "qdisc", "cake", "root", fmt.Sprintf("%dkbit", setting.UploadKbit), profile, "nat") || !lineHasTokens(out, "qdisc", "ingress") {
 			return fmt.Errorf("исходящая очередь CAKE или ingress на %s не соответствует конфигурации", item.Interface)
 		}
