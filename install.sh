@@ -472,7 +472,7 @@ if [ "${NETOS_FROM_SOURCE:-0}" = "1" ]; then
     SRC=$(mktemp -d /var/tmp/netos-source.XXXXXX)
     install -d -m 0700 "$SRC/tmp"
     fetch_release_source "$SRC/netos"
-    GO_VERSION="1.27.0"
+    GO_VERSION="1.27.4"
     GO_ARCHIVE="$SRC/go.tar.gz"
     GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-${GOARCH}.tar.gz"
     info "загружаю Go $GO_VERSION"
