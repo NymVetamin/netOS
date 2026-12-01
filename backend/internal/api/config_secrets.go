@@ -90,7 +90,21 @@ func secretConfigField(path, key string) bool {
 	if key == "id" {
 		return path == "outbound.settings" || strings.HasSuffix(path, ".users")
 	}
+	if strings.HasSuffix(path, ".headers") && secretHeader(key) {
+		return true
+	}
 	return key == "pass" || key == "auth"
+}
+
+// Host and similar transport headers stay visible and editable.
+func secretHeader(name string) bool {
+	normalized := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+	for _, part := range []string{"authorization", "cookie", "api-key", "apikey", "auth-key"} {
+		if strings.Contains(normalized, part) {
+			return true
+		}
+	}
+	return false
 }
 
 // Empty secret fields in an edited, redacted tree mean "keep the current
