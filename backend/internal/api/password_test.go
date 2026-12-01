@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -215,5 +216,48 @@ func TestGeneratePasswordIsUniform(t *testing.T) {
 	tailShare := float64(tail) / float64(len(alphabet)-256%len(alphabet))
 	if ratio := headShare / tailShare; ratio > 1.05 || ratio < 0.95 {
 		t.Fatalf("biased alphabet: head/tail frequency ratio %.3f", ratio)
+	}
+}
+
+// Сброс пароля во время проверки Argon2 не должен оставить сессию по прежнему
+// паролю, а смена пароля — затереть результат сброса.
+func TestPasswordResetDuringPasswordCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want int
+		call func(*Server) http.HandlerFunc
+	}{
+		"login":  {`{"username":"admin","password":"initial-password-123"}`, http.StatusUnauthorized, func(s *Server) http.HandlerFunc { return s.handleLogin }},
+		"change": {`{"current":"initial-password-123","new":"new-password-456"}`, http.StatusConflict, func(s *Server) http.HandlerFunc { return s.handleChangePassword }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raced := 0
+			for attempt := 0; attempt < 5 && raced == 0; attempt++ {
+				s, _, _ := newAuthedServer(t)
+				user, _ := s.Store.UserByName("admin")
+				req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+				req = req.WithContext(context.WithValue(req.Context(), ctxUser, "admin"))
+				w := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() { tc.call(s)(w, req); close(done) }()
+				time.Sleep(20 * time.Millisecond)
+				if _, err := s.Store.ResetPasswordByRoot("admin", user.PasswordHash+"-reset"); err != nil {
+					t.Fatal(err)
+				}
+				<-done
+				if tokens, _ := s.Store.SessionTokens(); len(tokens) != 0 {
+					t.Fatalf("session survived the reset: code=%d", w.Code)
+				}
+				if got, _ := s.Store.UserByName("admin"); got.PasswordHash != user.PasswordHash+"-reset" {
+					t.Fatalf("reset was overwritten: code=%d", w.Code)
+				}
+				if w.Code == tc.want {
+					raced++
+				}
+			}
+			if raced == 0 {
+				t.Skip("reset never landed inside the password check")
+			}
+		})
 	}
 }

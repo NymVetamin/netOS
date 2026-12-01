@@ -614,9 +614,10 @@ func (s *Store) UpdatePassword(username, passwordHash string) error {
 // UpdatePasswordAndDeleteSessions changes the credential and invalidates all
 // existing sessions atomically, so a database error cannot leave a changed
 // password with old sessions still active (or report a misleading partial
-// failure to the user).
-func (s *Store) UpdatePasswordAndDeleteSessions(username, passwordHash string) ([]string, error) {
-	return s.updatePasswordAndDeleteSessions(username, passwordHash, false)
+// failure to the user). It returns ErrNotFound when the stored hash is no longer
+// currentHash, so a concurrent reset is never overwritten.
+func (s *Store) UpdatePasswordAndDeleteSessions(username, currentHash, passwordHash string) ([]string, error) {
+	return s.updatePasswordAndDeleteSessions(username, currentHash, passwordHash, false)
 }
 
 // ResetPasswordByRoot performs recovery and its audit record in the same
@@ -624,10 +625,10 @@ func (s *Store) UpdatePasswordAndDeleteSessions(username, passwordHash string) (
 // credential while leaving no durable explanation of who bypassed the normal
 // current-password check.
 func (s *Store) ResetPasswordByRoot(username, passwordHash string) ([]string, error) {
-	return s.updatePasswordAndDeleteSessions(username, passwordHash, true)
+	return s.updatePasswordAndDeleteSessions(username, "", passwordHash, true)
 }
 
-func (s *Store) updatePasswordAndDeleteSessions(username, passwordHash string, rootRecovery bool) ([]string, error) {
+func (s *Store) updatePasswordAndDeleteSessions(username, currentHash, passwordHash string, rootRecovery bool) ([]string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -649,7 +650,8 @@ func (s *Store) updatePasswordAndDeleteSessions(username, passwordHash string, r
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	result, err := tx.Exec(`UPDATE users SET password_hash = ? WHERE username = ?`, passwordHash, username)
+	result, err := tx.Exec(`UPDATE users SET password_hash = ? WHERE username = ? AND (? OR password_hash = ?)`,
+		passwordHash, username, rootRecovery, currentHash)
 	if err != nil {
 		return nil, err
 	}
@@ -723,6 +725,17 @@ func (s *Store) SingleUsername() (string, error) {
 // ---------------------------------------------------------------------------
 
 func (s *Store) CreateSession(token, username, sourceIP string, ttl time.Duration) ([]string, error) {
+	return s.createSession(token, username, "", sourceIP, ttl)
+}
+
+// CreateLoginSession создаёт сессию, только если пароль всё ещё тот, который
+// проверили: пока шла проверка, его могли сменить и отозвать все сессии.
+// Иначе возвращает ErrNotFound.
+func (s *Store) CreateLoginSession(token, username, passwordHash, sourceIP string, ttl time.Duration) ([]string, error) {
+	return s.createSession(token, username, passwordHash, sourceIP, ttl)
+}
+
+func (s *Store) createSession(token, username, passwordHash, sourceIP string, ttl time.Duration) ([]string, error) {
 	now := time.Now()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -737,10 +750,17 @@ func (s *Store) CreateSession(token, username, sourceIP string, ttl time.Duratio
 		return nil, err
 	}
 	expiredCount := len(evicted)
-	if _, err := tx.Exec(
-		`INSERT INTO sessions (token, username, created_at, expires_at, source_ip) VALUES (?, ?, ?, ?, ?)`,
-		token, username, now.Unix(), now.Add(ttl).Unix(), sourceIP); err != nil {
+	inserted, err := tx.Exec(
+		`INSERT INTO sessions (token, username, created_at, expires_at, source_ip) SELECT ?, ?, ?, ?, ?
+		 WHERE ? = '' OR EXISTS (SELECT 1 FROM users WHERE username = ? AND password_hash = ?)`,
+		token, username, now.Unix(), now.Add(ttl).Unix(), sourceIP, passwordHash, username, passwordHash)
+	if err != nil {
 		return nil, err
+	}
+	if n, err := inserted.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
+		return nil, ErrNotFound
 	}
 	// A leaked credential must not be able to grow the database forever by
 	// creating valid sessions. Twenty is ample for normal multi-device use.

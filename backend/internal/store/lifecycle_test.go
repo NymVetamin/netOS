@@ -185,7 +185,7 @@ func TestUserPasswordSessionLifecycle(t *testing.T) {
 	if got, err := st.SessionUser("one"); err != nil || got != "admin" {
 		t.Fatalf("SessionUser() = %q, %v", got, err)
 	}
-	tokens, err := st.UpdatePasswordAndDeleteSessions("admin", "hash-2")
+	tokens, err := st.UpdatePasswordAndDeleteSessions("admin", "hash-1", "hash-2")
 	if err != nil || len(tokens) != 2 {
 		t.Fatalf("UpdatePasswordAndDeleteSessions() = %q, %v", tokens, err)
 	}
@@ -198,8 +198,23 @@ func TestUserPasswordSessionLifecycle(t *testing.T) {
 			t.Fatalf("session %q survived password change: %v", token, err)
 		}
 	}
-	if _, err := st.UpdatePasswordAndDeleteSessions("missing", "x"); !errors.Is(err, ErrNotFound) {
+	if _, err := st.UpdatePasswordAndDeleteSessions("missing", "x", "x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("password update for missing user = %v", err)
+	}
+	if _, err := st.UpdatePasswordAndDeleteSessions("admin", "hash-1", "stale"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("change checked against a replaced password = %v", err)
+	}
+	if _, err := st.CreateLoginSession("stale", "admin", "hash-1", "", time.Hour); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("login checked against a replaced password = %v", err)
+	}
+	if _, err := st.SessionUser("stale"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stale login left a session: %v", err)
+	}
+	if user, _ := st.UserByName("admin"); user.PasswordHash != "hash-2" {
+		t.Fatalf("stale change overwrote the password: %q", user.PasswordHash)
+	}
+	if _, err := st.CreateLoginSession("fresh", "admin", "hash-2", "", time.Hour); err != nil {
+		t.Fatal(err)
 	}
 	if err := st.UpdatePassword("admin", "hash-3"); err != nil {
 		t.Fatal(err)

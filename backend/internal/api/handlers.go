@@ -417,8 +417,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "не удалось создать сессию")
 		return
 	}
-	evicted, err := s.Store.CreateSession(token, user.Username, ip, sessionTTL)
+	evicted, err := s.Store.CreateLoginSession(token, user.Username, user.PasswordHash, ip, sessionTTL)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			_ = s.Store.Audit(store.AuditEntry{
+				User: user.Username, Action: "login", SourceIP: ip, Success: false,
+				Detail: "пароль изменён во время входа",
+			})
+			writeError(w, http.StatusUnauthorized, "неверное имя пользователя или пароль")
+			return
+		}
 		if store.IsStorageFull(err) {
 			writeError(w, http.StatusInsufficientStorage, "недостаточно места на диске для сохранения сессии; освободите место и повторите вход")
 			return
@@ -540,8 +548,12 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "не удалось обработать пароль")
 		return
 	}
-	revoked, err := s.Store.UpdatePasswordAndDeleteSessions(username, hash)
+	revoked, err := s.Store.UpdatePasswordAndDeleteSessions(username, user.PasswordHash, hash)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusConflict, "пароль уже изменён другим действием; войдите заново")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "не удалось сохранить пароль")
 		return
 	}
