@@ -25,6 +25,8 @@ gh() {
         if [[ $flag == --prerelease ]]; then action+=" prerelease"; fi
     done
     echo "$action" >> calls
+    printf '%s
+' "$@" >> arguments
     case "$action" in
         view) [[ $* == '--json isPrerelease --jq .isPrerelease' && $EXISTING != absent ]] && echo "$EXISTING" ;;
         'edit prerelease') [[ $EDIT_FAIL == no ]] ;;
@@ -49,6 +51,9 @@ gh() {
                                         capture_output=True)
                 self.assertEqual(result.returncode == 0, not fail, result.stderr)
                 self.assertEqual((Path(directory) / "calls").read_text().splitlines(), expected)
+                if expected[-1].startswith("create"):
+                    command = f"sudo netos update {tag} --force" if "prerelease" in expected[-1] else "sudo netos update"
+                    self.assertIn(f"`{command}`.", (Path(directory) / "arguments").read_text("utf-8"))
 
     def test_tag_is_data_throughout_release(self):
         root = Path(__file__).resolve().parents[2]
