@@ -999,13 +999,13 @@ func (m *Manager) restore(ctx context.Context, choice string, yes bool) error {
 			selected = entries[n-1].path
 		}
 	}
-	// The selected archive can live under a directory restore removes.
-	// Keep its file descriptor through validation and extraction.
-	archive, err := os.Open(selected)
+	// Выбранный файл может лежать в каталоге, который restore очищает, и быть
+	// доступным на запись другим. Проверяется и распаковывается закрытая копия.
+	archive, cleanup, err := m.privateArchive(selected)
 	if err != nil {
-		return fmt.Errorf("небезопасная или повреждённая резервная копия: %w", err)
+		return fmt.Errorf("подготовка резервной копии: %w", err)
 	}
-	defer archive.Close()
+	defer cleanup()
 	if err := validateBackupContents(archive); err != nil {
 		return fmt.Errorf("небезопасная или повреждённая резервная копия: %w", err)
 	}
@@ -1084,7 +1084,7 @@ func (m *Manager) restore(ctx context.Context, choice string, yes bool) error {
 			return m.rollbackRestore(ctx, safety, fmt.Errorf("очистка %s: %w", path, err), uplink)
 		}
 	}
-	if err := m.Run(ctx, command{name: "tar", args: []string{"-C", string(filepath.Separator), "-xzf", "-"}, stdinFile: archive}); err != nil {
+	if err := m.extractArchive(ctx, archive); err != nil {
 		return m.rollbackRestore(ctx, safety, fmt.Errorf("распаковка %s: %w", selected, err), uplink)
 	}
 
@@ -1103,6 +1103,58 @@ func (m *Manager) restore(ctx context.Context, choice string, yes bool) error {
 	fmt.Fprintf(m.Out, "Восстановлено из %s\n", filepath.Base(selected))
 	fmt.Fprintf(m.Out, "Состояние до восстановления сохранено: %s\n", safety)
 	fmt.Fprintln(m.Out, "Конфигурация из копии применена при запуске службы: netos status")
+	return nil
+}
+
+// privateArchive копирует архив в закрытый файл рядом с резервными копиями.
+func (m *Manager) privateArchive(selected string) (*os.File, func(), error) {
+	source, err := os.Open(selected)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer source.Close()
+	if err := os.MkdirAll(m.BackupDir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	private, err := os.CreateTemp(m.BackupDir, ".restore-*.tmp")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() {
+		_ = private.Close()
+		_ = os.Remove(private.Name())
+	}
+	// Без имени копия исчезнет, даже если процесс прервут.
+	_ = os.Remove(private.Name())
+	n, err := io.Copy(private, io.LimitReader(source, maxBackupBytes+1))
+	if err == nil && n > maxBackupBytes {
+		err = errBackupBytes
+	}
+	if err == nil {
+		_, err = private.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return private, cleanup, nil
+}
+
+// extractArchive не доверяет владельцам и правам из архива: всё достаётся root
+// и закрыто от остальных, кроме входа в /etc/netos и в каталог журнала, который
+// dnsmasq переоткрывает под своим пользователем.
+func (m *Manager) extractArchive(ctx context.Context, archive *os.File) error {
+	restoreUmask := privateUmask()
+	err := m.Run(ctx, command{name: "tar", args: []string{"-C", string(filepath.Separator), "-xzf", "-", "--no-same-owner", "--no-same-permissions"}, stdinFile: archive})
+	restoreUmask()
+	if err != nil {
+		return err
+	}
+	for dir, mode := range map[string]os.FileMode{m.StateDir: 0o700, m.ConfigDir: 0o755, m.LogDir: 0o755} {
+		if err := os.Chmod(dir, mode); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	return nil
 }
 

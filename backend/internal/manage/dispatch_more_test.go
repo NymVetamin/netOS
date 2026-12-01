@@ -464,7 +464,7 @@ func TestRestoreFailureAutomaticallyRestoresSafetyBackup(t *testing.T) {
 		}
 		if cmd.name == "tar" && contains(cmd.args, "-xzf") {
 			archive := cmd.args[len(cmd.args)-1]
-			if cmd.stdinFile != nil && cmd.stdinFile.Name() == target {
+			if cmd.stdinFile != nil {
 				return errors.New("target extraction failed")
 			}
 			if filepath.Dir(archive) == safetyDir && strings.Contains(filepath.Base(archive), "before-restore-") {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -556,8 +557,12 @@ func TestRestoreUnpacksChosenBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{older, newer} {
-		if err := os.WriteFile(path, valid, 0o600); err != nil {
+	other, err := os.ReadFile(writeTestBackup(t, []tar.Header{{Name: "var/lib/netos/netos.db", Mode: 0o600, Size: 2, Typeflag: tar.TypeReg}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{older: valid, newer: other} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -575,7 +580,11 @@ func TestRestoreUnpacksChosenBackup(t *testing.T) {
 	m.Run = func(_ context.Context, spec command) error {
 		if spec.name == "tar" && contains(spec.args, "-xzf") {
 			if spec.stdinFile != nil {
-				unpacked = spec.stdinFile.Name()
+				data, err := io.ReadAll(spec.stdinFile)
+				if err != nil {
+					return err
+				}
+				unpacked = string(data)
 			}
 		}
 		if spec.name == "systemctl" && contains(spec.args, "start") {
@@ -589,8 +598,8 @@ func TestRestoreUnpacksChosenBackup(t *testing.T) {
 	if err := m.Execute(context.Background(), []string{"restore"}); err != nil {
 		t.Fatal(err)
 	}
-	if unpacked != older {
-		t.Fatalf("распакована не выбранная копия: %q", unpacked)
+	if unpacked != string(valid) {
+		t.Fatal("распакована не выбранная копия")
 	}
 	if !strings.Contains(out.String(), filepath.Base(newer)) {
 		t.Fatalf("список копий не показан: %q", out.String())
@@ -760,7 +769,7 @@ func TestRestoreRemovesCurrentRuntimeBeforeReplacingOwnership(t *testing.T) {
 			removedIFB = true
 		case spec.name == "tc" && contains(spec.args, "eth9") && contains(spec.args, "qdisc"):
 			clearedQoS = true
-		case spec.name == "tar" && contains(spec.args, "-xzf") && spec.stdinFile != nil && spec.stdinFile.Name() == backup:
+		case spec.name == "tar" && contains(spec.args, "-xzf") && spec.stdinFile != nil:
 			extractAt = i
 		}
 	}
@@ -907,6 +916,111 @@ func TestCompletionListsEveryCommand(t *testing.T) {
 	for _, artifact := range renderableArtifacts {
 		if !strings.Contains(script, artifact) {
 			t.Fatalf("дополнение не знает артефакт %q", artifact)
+		}
+	}
+}
+
+// Файл, проверенный до подтверждения, к распаковке мог измениться.
+func TestRestoreUnpacksExactlyWhatWasChecked(t *testing.T) {
+	m, _ := testManager()
+	sandbox(t, m)
+	seedBackupDatabase(t, m)
+	selected := filepath.Join(t.TempDir(), "external.tar.gz")
+	if err := writeMockBackup(t, selected); err != nil {
+		t.Fatal(err)
+	}
+	checked, err := os.ReadFile(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil, err := os.ReadFile(writeTestBackup(t, []tar.Header{{Name: "etc/cron.d/evil", Mode: 0o644, Size: 1, Typeflag: tar.TypeReg}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unpacked []byte
+	m.Run = func(_ context.Context, spec command) error {
+		switch {
+		case spec.name == "systemctl" && contains(spec.args, "stop"):
+			// Тот же inode: другой пользователь пишет в ранее открытый файл.
+			return os.WriteFile(selected, evil, 0o600)
+		case spec.name == "tar" && contains(spec.args, "-czf"):
+			return writeMockBackup(t, spec.args[3])
+		case spec.name == "tar":
+			if !contains(spec.args, "--no-same-owner") || !contains(spec.args, "--no-same-permissions") {
+				t.Errorf("archive metadata is trusted: %q", spec.args)
+			}
+			var err error
+			unpacked, err = io.ReadAll(spec.stdinFile)
+			return err
+		case spec.name == "systemctl" && contains(spec.args, "start"):
+			if err := os.MkdirAll(filepath.Dir(m.sys(runtimeReadyPath)), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(m.sys(runtimeReadyPath), nil, 0o644)
+		}
+		return nil
+	}
+	if err := m.Execute(context.Background(), []string{"restore", selected, "--yes"}); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.ReadFile(selected); !bytes.Equal(now, evil) {
+		t.Fatal("archive was not replaced during restore")
+	}
+	if !bytes.Equal(unpacked, checked) {
+		t.Fatal("restore unpacked content that was never checked")
+	}
+	if left, _ := filepath.Glob(filepath.Join(m.BackupDir, ".restore-*")); len(left) != 0 {
+		t.Fatalf("private copy left behind: %v", left)
+	}
+}
+
+func TestExtractArchiveIgnoresStoredOwnersAndModes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("GNU tar and Linux permissions")
+	}
+	m, _ := testManager()
+	sandbox(t, m)
+	m.Run = func(ctx context.Context, cmd command) error {
+		cmd.args = slices.Clone(cmd.args)
+		cmd.args[1] = m.Root
+		return m.runOS(ctx, cmd)
+	}
+	archive, err := os.Open(writeTestBackup(t, []tar.Header{
+		{Name: "var/lib/netos/", Mode: 0o777, Uid: 65534, Gid: 65534, Typeflag: tar.TypeDir},
+		{Name: "var/lib/netos/netos.db", Mode: 0o666, Uid: 65534, Gid: 65534, Size: 4, Typeflag: tar.TypeReg},
+		{Name: "var/lib/netos/generated/run.sh", Mode: 0o4755, Uid: 65534, Size: 4, Typeflag: tar.TypeReg},
+		{Name: "etc/netos/tls/", Mode: 0o777, Uid: 65534, Typeflag: tar.TypeDir},
+		{Name: "etc/netos/tls/panel.key", Mode: 0o644, Uid: 65534, Size: 4, Typeflag: tar.TypeReg},
+		{Name: "var/log/netos/dns.log", Mode: 0o666, Uid: 65534, Size: 4, Typeflag: tar.TypeReg},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	if err := m.extractArchive(context.Background(), archive); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{
+		m.StateDir: 0o700, m.ConfigDir: 0o755, m.LogDir: 0o755,
+		filepath.Join(m.StateDir, "netos.db"):            0o600,
+		filepath.Join(m.StateDir, "generated"):           0o700,
+		filepath.Join(m.StateDir, "generated", "run.sh"): 0o700,
+		filepath.Join(m.ConfigDir, "tls"):                0o700,
+		filepath.Join(m.ConfigDir, "tls", "panel.key"):   0o600,
+		filepath.Join(m.LogDir, "dns.log"):               0o600,
+	} {
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s: %o, want %o", name, got, want)
+		}
+		if info.Mode()&os.ModeSetuid != 0 {
+			t.Errorf("%s keeps setuid", name)
+		}
+		if owner := reflect.ValueOf(info.Sys()).Elem().FieldByName("Uid").Uint(); owner != uint64(os.Getuid()) {
+			t.Errorf("%s belongs to %d", name, owner)
 		}
 	}
 }
