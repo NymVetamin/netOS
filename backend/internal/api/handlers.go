@@ -532,6 +532,16 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(req.Current) > MaxPasswordBytes {
+		writeError(w, http.StatusForbidden, "текущий пароль указан неверно")
+		return
+	}
+	if !s.passwordMu.TryLock() {
+		writeError(w, http.StatusTooManyRequests, "сервер уже меняет пароль, повторите попытку")
+		return
+	}
+	defer s.passwordMu.Unlock()
+
 	username := userOf(r)
 	user, err := s.Store.UserByName(username)
 	if err != nil {

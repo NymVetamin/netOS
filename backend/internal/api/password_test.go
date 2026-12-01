@@ -261,3 +261,31 @@ func TestPasswordResetDuringPasswordCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestPasswordChangesRunOneAtATimeWithoutBlockingLogin(t *testing.T) {
+	s, _, _ := newAuthedServer(t)
+	change := func(current string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/password", strings.NewReader(`{"current":"`+current+`","new":"new-password-456"}`))
+		req = req.WithContext(context.WithValue(req.Context(), ctxUser, "admin"))
+		w := httptest.NewRecorder()
+		s.handleChangePassword(w, req)
+		return w.Code
+	}
+	s.passwordMu.Lock()
+	if code := change("initial-password-123"); code != http.StatusTooManyRequests {
+		t.Fatalf("parallel change: %d", code)
+	}
+	w := httptest.NewRecorder()
+	s.handleLogin(w, httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"initial-password-123"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("login during a password change: %d", w.Code)
+	}
+	s.passwordMu.Unlock()
+	// Отказ освобождает место для следующей попытки.
+	if code := change("wrong"); code != http.StatusForbidden {
+		t.Fatalf("wrong password: %d", code)
+	}
+	if code := change("initial-password-123"); code != http.StatusOK {
+		t.Fatalf("retry: %d", code)
+	}
+}

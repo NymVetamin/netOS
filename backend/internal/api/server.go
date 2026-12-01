@@ -100,6 +100,9 @@ type Server struct {
 	loginMu    sync.Mutex
 	loginFails map[string]*failCounter
 	loginSlots chan struct{}
+	// Смена пароля идёт по одной и отдельно от входа: иначе поток таких запросов
+	// закрыл бы вход остальным.
+	passwordMu sync.Mutex
 
 	networkConflictStatus networkConflictCache
 	vpnStatusMu           sync.Mutex
