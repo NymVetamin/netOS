@@ -141,3 +141,42 @@ func BenchmarkCaptureFileStreaming(b *testing.B) {
 		})
 	}
 }
+
+func TestCaptureStopsBeforeDiskIsFull(t *testing.T) {
+	previous := captureDiskLow
+	t.Cleanup(func() { captureDiskLow = previous })
+	low, checks := false, 0
+	captureDiskLow = func(string) bool { checks++; return low }
+	f, err := os.Create(filepath.Join(t.TempDir(), "capture.pcap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	j := &diagnosticJob{pcap: f, cancel: func() { stopped = true }, kind: "capture", state: "running"}
+	defer j.cleanup()
+	w := &capturePacketWriter{job: j}
+	packets := pcapFixture(1, 3)
+	if _, err := w.Write(packets); err != nil || checks != 0 {
+		t.Fatalf("small write: err=%v checks=%d", err, checks)
+	}
+	record := packets[24:]
+	for j.captureBytes < 3*captureSpaceStep {
+		if _, err := w.Write(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if checks == 0 || checks > 3 {
+		t.Fatalf("free space checked %d times for %d bytes", checks, j.captureBytes)
+	}
+	low = true
+	for err == nil && j.captureBytes < 6*captureSpaceStep {
+		_, err = w.Write(record)
+	}
+	if err == nil || !stopped || j.state != "error" || !strings.Contains(j.failure, "мало места") {
+		t.Fatalf("err=%v stopped=%v state=%s failure=%q", err, stopped, j.state, j.failure)
+	}
+	data, err := os.ReadFile(f.Name())
+	if err != nil || int64(len(data)) != j.captureBytes || !bytes.Equal(completePCAP(data), data) {
+		t.Fatalf("saved capture is unusable: %d of %d bytes, %v", len(data), j.captureBytes, err)
+	}
+}

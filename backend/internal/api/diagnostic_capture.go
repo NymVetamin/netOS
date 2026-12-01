@@ -15,6 +15,13 @@ import (
 	"time"
 )
 
+// Объём записи между проверками свободного места.
+const captureSpaceStep = 4 << 20
+
+var captureDiskLow = captureSpaceLow
+
+var errCaptureSpace = errors.New("на диске роутера осталось мало места")
+
 // Structured fields are compiled into one BPF argument, never shell text.
 func buildCaptureCommand(in diagnosticInput) (diagnosticCommand, error) {
 	c := diagnosticCommand{name: "tcpdump"}
@@ -226,6 +233,12 @@ func (w *capturePacketWriter) Write(p []byte) (int, error) {
 		at = end
 	}
 	if j.pcap != nil && at > 0 {
+		if j.captureBytes-j.spaceChecked >= captureSpaceStep {
+			j.spaceChecked = j.captureBytes
+			if captureDiskLow(j.pcap.Name()) {
+				return fail(fmt.Errorf("захват остановлен: %w", errCaptureSpace))
+			}
+		}
 		written, err := j.pcap.Write(w.pending[:at])
 		if err != nil {
 			_ = j.pcap.Truncate(j.captureBytes)

@@ -290,6 +290,7 @@ type diagnosticJob struct {
 	cancel                          context.CancelFunc
 	pcap                            *os.File
 	captureBytes                    int64
+	spaceChecked                    int64
 	captureHeader                   []byte
 	input                           diagnosticInput
 	torch                           *torchReader
@@ -362,6 +363,14 @@ func (s *Server) handleDiagnosticStart(w http.ResponseWriter, r *http.Request) {
 			delete(m.jobs, id)
 			previous.cleanup()
 		}
+	}
+	// Прежний захват уже удалён и место, которое он занимал, свободно.
+	if j.pcap != nil && captureDiskLow(j.pcap.Name()) {
+		m.mu.Unlock()
+		cancel()
+		j.cleanup()
+		writeError(w, http.StatusInsufficientStorage, "%s; освободите место и повторите захват", errCaptureSpace)
+		return
 	}
 	if len(m.jobs) >= 4 {
 		var oldest *diagnosticJob
