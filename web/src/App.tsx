@@ -291,6 +291,7 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   };
   const [saveError, setSaveError] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [logoutError, setLogoutError] = useState("");
   const [loading, setLoading] = useState(false);
   const [draftLocked, setDraftLocked] = useState(false);
   const draftEditLock = useRef(false);
@@ -613,7 +614,16 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
           <button
             className="btn ghost sm"
             onClick={async () => {
-              await api.logout();
+              setLogoutError("");
+              try {
+                await api.logout();
+              } catch (err) {
+                // Истёкшую сессию уже завершил обработчик 401.
+                if (!(err instanceof ApiError && err.status === 401)) {
+                  setLogoutError(err instanceof ApiError ? err.message : "Нет связи с роутером");
+                }
+                return;
+              }
               onLogout();
             }}
           >
@@ -643,6 +653,12 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
             >
               Ревизия {rollback.revision} не подтверждена, роутер вернулся к предыдущей
               конфигурации. {rollback.details}
+            </Notice>
+          )}
+
+          {logoutError && (
+            <Notice tone="danger" title="Не удалось выйти" onDismiss={() => setLogoutError("")}>
+              {logoutError}
             </Notice>
           )}
 

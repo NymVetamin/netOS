@@ -289,3 +289,25 @@ func TestPasswordChangesRunOneAtATimeWithoutBlockingLogin(t *testing.T) {
 		t.Fatalf("retry: %d", code)
 	}
 }
+
+func TestLogoutReportsSessionThatWasNotRevoked(t *testing.T) {
+	s, cookie, _ := newAuthedServer(t)
+	logout := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/logout", nil)
+		req.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		s.handleLogout(w, req)
+		return w
+	}
+	if w := logout(); w.Code != http.StatusOK || len(w.Result().Cookies()) != 1 || len(s.csrfTokens) != 0 {
+		t.Fatalf("logout: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := s.Store.SessionUser(cookie.Value); err == nil {
+		t.Fatal("session survived logout")
+	}
+	s.csrfTokens[cookie.Value] = "csrf-token"
+	s.Store.Close()
+	if w := logout(); w.Code != http.StatusInternalServerError || len(w.Result().Cookies()) != 0 || s.csrfTokens[cookie.Value] == "" {
+		t.Fatalf("failed logout pretended to succeed: %d %s", w.Code, w.Body.String())
+	}
+}
