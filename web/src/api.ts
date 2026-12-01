@@ -19,7 +19,7 @@ export type DiagnosticJob = {
   id: string; kind: string; state: string; output: string; error: string;
   elapsed: number; truncated: boolean; capture_bytes: number;
   input?: {interface?: string; address?: string; mac?: string; protocol?: string; ports?: string; match?: string; direction?: string; filter?: string};
-  torch?: {total_flows: number; packets: number; skipped: number; flows: {
+  torch?: {total_flows: number; packets: number; skipped: number; other?: {packets: number; bytes: number; bitrate: number}; flows: {
     source: string; destination: string; protocol: string; source_port: number;
     destination_port: number; packets: number; bytes: number; bitrate: number;
   }[]};

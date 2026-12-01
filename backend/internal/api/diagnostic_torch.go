@@ -38,12 +38,18 @@ type torchKey struct {
 	family                      uint16
 	sourcePort, destinationPort uint16
 }
+
+// Поток занимает около 250 байт: предел держит таблицу в пределах 30 МБ.
+const maxTorchFlows = 100_000
+
 type torchReader struct {
 	pending          []byte
 	order            binary.ByteOrder
 	link             uint32
 	flows            map[torchKey]*torchFlow
 	packets, skipped uint64
+	// Потоки сверх maxTorchFlows считаются вместе.
+	otherPackets, otherBytes uint64
 }
 
 func newTorchReader() *torchReader { return &torchReader{flows: make(map[torchKey]*torchFlow)} }
@@ -161,7 +167,11 @@ func (t *torchReader) packet(p []byte, wire uint32) {
 
 	f := t.flows[k]
 	if f == nil {
-
+		if len(t.flows) >= maxTorchFlows {
+			t.otherPackets++
+			t.otherBytes += uint64(wire)
+			return
+		}
 		protocol := torchIPProtocolNames[k.protocol]
 		if k.family == 0x806 {
 			protocol = "ARP"
@@ -216,7 +226,15 @@ func (t *torchReader) snapshot(seconds float64, page ...int) map[string]any {
 			rows[i].Bitrate = float64(rows[i].Bytes) * 8 / seconds
 		}
 	}
-	return map[string]any{"flows": rows, "total_flows": len(t.flows), "packets": t.packets, "skipped": t.skipped}
+	result := map[string]any{"flows": rows, "total_flows": len(t.flows), "packets": t.packets, "skipped": t.skipped}
+	if t.otherPackets > 0 {
+		other := map[string]any{"packets": t.otherPackets, "bytes": t.otherBytes, "bitrate": 0.0}
+		if seconds > 0 {
+			other["bitrate"] = float64(t.otherBytes) * 8 / seconds
+		}
+		result["other"] = other
+	}
+	return result
 }
 
 func torchFlowBefore(a, b *torchFlow) bool {

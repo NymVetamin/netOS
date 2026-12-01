@@ -194,3 +194,44 @@ func BenchmarkTorchSnapshotComparison(b *testing.B) {
 		}
 	}
 }
+
+func TestTorchFlowTableIsBounded(t *testing.T) {
+	r := newTorchReader()
+	r.link = 101
+	packet := make([]byte, 28)
+	packet[0], packet[9] = 0x45, 6
+	send := func(i int) {
+		packet[12], packet[13], packet[14] = byte(i>>16), byte(i>>8), byte(i)
+		r.packet(packet, 60)
+	}
+	for i := 0; i < maxTorchFlows; i++ {
+		send(i)
+	}
+	if _, present := r.snapshot(1, 0)["other"]; present {
+		t.Fatal("rest row shown before the limit")
+	}
+	for i := 0; i < 3*maxTorchFlows; i++ {
+		send(maxTorchFlows + i)
+	}
+	send(0)
+	got := r.snapshot(2, 0)
+	want := map[string]any{"packets": uint64(3 * maxTorchFlows), "bytes": uint64(180 * maxTorchFlows), "bitrate": 720.0 * maxTorchFlows}
+	if !reflect.DeepEqual(got["other"], want) || got["total_flows"] != maxTorchFlows || got["packets"] != uint64(4*maxTorchFlows+1) {
+		t.Fatalf("other=%v flows=%v packets=%v", got["other"], got["total_flows"], got["packets"])
+	}
+	if top := got["flows"].([]torchFlow)[0]; top.Packets != 2 {
+		t.Fatalf("known flow stopped counting: %+v", top)
+	}
+}
+
+func BenchmarkTorchNewFlows(b *testing.B) {
+	r := newTorchReader()
+	r.link = 101
+	packet := make([]byte, 28)
+	packet[0], packet[9] = 0x45, 6
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		packet[12], packet[13], packet[14] = byte(i>>16), byte(i>>8), byte(i)
+		r.packet(packet, 60)
+	}
+}
