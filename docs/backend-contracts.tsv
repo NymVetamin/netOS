@@ -3,7 +3,7 @@ internal/subsys/netconf	TestNetworkdPreservesHostapdPorts	Оба режима ne
 internal/manage	TestCommandDispatcherInventory	Публичные ветви диспетчера CLI совпадают с реестром команд
 internal/manage	TestBashCompletionInCurrentShellWithoutFramework	Список публичных команд в действующем Bash-дополнении совпадает с реестром CLI
 internal/api	TestComponentCheckHTTPConflictAndRetry	API показывает ход проверки компонентов, отклоняет одновременный запуск и возвращает доступную версию после повтора
-internal/store	TestHistoricalDatabaseUpgrade	Открытие и повторный запуск с прежними схемами SQLite сохраняют активную ревизию, пользователя, права и записанные настройки панели
+internal/store	TestHistoricalDatabaseUpgrade	При повторных открытиях прежних баз сохранены права, настройки и исходный JSON ревизии; загрузка дополняет конфигурацию v2 с сохранением заданного таймаута панели
 internal/api	TestAdministratorsHaveIndependentDrafts	Две сессии изолируют сохранение, сброс, восстановление и показ данных SOCKS из личных черновиков; устаревшие правки отклоняются
 cmd/netosd	TestCLIOutputAndSubsystemRegistration	Все этапы из реестра зарегистрированы в демоне ровно один раз и соответствуют порядку применения
 cmd/netosd	TestMainCLIEndToEnd	Штатные команды CLI выдают предусмотренный результат

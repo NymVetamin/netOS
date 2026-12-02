@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/netos-router/netos/internal/config"
 )
 
 func TestHistoricalDatabaseUpgrade(t *testing.T) {
@@ -13,6 +15,10 @@ func TestHistoricalDatabaseUpgrade(t *testing.T) {
 	if schemaVersion != 5 {
 		t.Fatal("update historical database fixtures for the new schema")
 	}
+	if config.Version != 3 {
+		t.Fatal("add a saved revision from the preceding JSON schema")
+	}
+	const saved = `{"version":2,"system":{"hostname":"previous-router","panel":{"commit_timeout":90}}}`
 	for _, tc := range []struct {
 		name    string
 		version int
@@ -45,7 +51,7 @@ func TestHistoricalDatabaseUpgrade(t *testing.T) {
 			}
 			exec("INSERT INTO schema_version VALUES (?)", tc.version)
 			exec("INSERT INTO users(username,password_hash,role,created_at) VALUES ('operator','previous-hash','viewer',1)")
-			exec(`INSERT INTO revisions(id,created_at,config,state) VALUES (19,1,'{"version":2,"system":{"hostname":"previous-router"}}','active')`)
+			exec("INSERT INTO revisions(id,created_at,config,state) VALUES (19,1,?,'active')", saved)
 			if tc.version >= 3 {
 				exec("UPDATE panel_access SET enabled=0 WHERE username='operator'")
 			}
@@ -69,6 +75,14 @@ func TestHistoricalDatabaseUpgrade(t *testing.T) {
 				r, err := s.ActiveRevision()
 				if err != nil || r.ID != 19 || r.Config.System.Hostname != "previous-router" {
 					t.Fatalf("active revision: %v, %v", r, err)
+				}
+				panel := r.Config.System.Panel
+				if r.Config.Version != config.Version || panel.Port != 8443 || panel.CommitTimeout != 90 || r.Config.Firewall.OutputPolicy != "accept" {
+					t.Fatalf("loaded revision: version=%d port=%d timeout=%d output=%q", r.Config.Version, panel.Port, panel.CommitTimeout, r.Config.Firewall.OutputPolicy)
+				}
+				var raw string
+				if err := s.db.QueryRow("SELECT config FROM revisions WHERE id=19").Scan(&raw); err != nil || raw != saved {
+					t.Fatalf("stored revision changed: %q, %v", raw, err)
 				}
 				u, err := s.UserByName("operator")
 				if err != nil || u.PasswordHash != "previous-hash" || u.Role != "viewer" || u.ShowHints != (tc.version < 4 && attempt == 0) {
