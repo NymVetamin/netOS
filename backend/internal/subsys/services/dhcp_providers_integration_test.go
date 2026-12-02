@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"syscall"
 	"testing"
 )
 
@@ -60,7 +61,14 @@ func TestDHCPProviderSyntax(t *testing.T) {
 
 	if binary, err := exec.LookPath("kea-dhcp4"); err == nil {
 		conf := fixture("/etc/kea", "netos-qa-*.json", NewKeaDHCP(nil).Render(cfg))
-		if out, err := exec.Command(binary, "-t", conf).CombinedOutput(); err != nil {
+		var dir syscall.Stat_t
+		if err := syscall.Stat("/etc/kea", &dir); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(binary, "-t", conf)
+		// Traverse the package-owned 0750 directory without a DAC override.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 0, Gid: dir.Gid, NoSetGroups: true}}
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("Kea отклонил конфиг: %v\n%s", err, out)
 		}
 	} else {
