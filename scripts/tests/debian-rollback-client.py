@@ -205,8 +205,19 @@ ip("link", "del", bridge)
 wait_for(client_connected, 210, "client did not regain HTTPS access automatically")
 wait_for(lambda: not api("GET", "config")["pending_confirmation"], 120, "revision remained pending")
 with sqlite3.connect("file:/var/lib/netos/netos.db?mode=ro", uri=True) as db:
+    def history_recorded():
+        # Runtime clears pending before its rollback callback commits the history transaction.
+        state = db.execute("SELECT state FROM revisions WHERE id=?", (provisional,)).fetchone()
+        if state == ("applying",):
+            return False
+        assert state == ("rolled_back",), f"unexpected rollback revision state: {state}"
+        return True
+
+    wait_for(history_recorded, 30, "rollback revision still applying after runtime recovery")
     assert db.execute("SELECT id FROM revisions WHERE state='active'").fetchall() == [(confirmed,)]
-    assert db.execute("SELECT state FROM revisions WHERE id=?", (provisional,)).fetchone() == ("rolled_back",)
+    events = db.execute("SELECT count(*) FROM audit WHERE user='system' AND action='rollback' "
+                        "AND target=? AND success=1", (str(provisional),)).fetchone()
+    assert events == (1,), f"expected one rollback event for revision {provisional}, got {events}"
 api("POST", "config/confirm", version=apply(base))
 print("Debian12 timed rollback: observed failure, client HTTPS restored, revision restored, next apply PASS")
 
