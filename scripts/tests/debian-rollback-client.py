@@ -75,7 +75,16 @@ with_segment["networks"].append(dict(id="qa-net", name="QA", interface="qa-bridg
                                      router_address="198.18.97.1/24", zone="lan"))
 confirmed = apply(with_segment)
 api("POST", "config/confirm", version=confirmed)
-assert client_connected(), "client had no access before provisional change"
+try:
+    wait_for(client_connected, 30, "client had no access before provisional change")
+except RuntimeError:
+    for args in (["ip", "-br", "addr", "show", bridge], ["ip", "-br", "link", "show", "qaport"],
+                 ["bridge", "link", "show", "dev", "qaport"], ["ip", "-n", client, "route"],
+                 ["ip", "-n", client, "neigh"], ["ip", "route", "get", "198.18.97.2"],
+                 ["ip", "netns", "exec", client, "curl", "--noproxy", "*", "-kfsS",
+                  "--max-time", "3", "-o", "/dev/null", "https://198.18.97.1:8443/api/ping"]):
+        subprocess.run(args)
+    raise
 
 provisional = apply(base)
 ip("link", "add", bridge, "type", "dummy")
