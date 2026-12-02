@@ -71,6 +71,10 @@ class ContractTest(unittest.TestCase):
             ([("TestRestore/old", "skip"), ("TestRestore", "pass"), ("", "pass")], "SKIP"),
             ([("TestRestore", "fail"), ("", "fail")], "FAIL"),
             ([("TestRestore", "fail"), ("TestRestore", "pass"), ("", "pass")], "FLAKY"),
+            ([("TestRestore", "pass"), ("", "pass"), ("", "start"), ("TestOther", "fail"), ("", "fail")], "PASS"),
+            ([("TestRestore", "pass"), ("", "fail"), ("", "start"), ("TestOther", "pass"), ("", "pass")], "NOT RUN"),
+            ([("TestRestore", "pass"), ("", "pass"), ("", "start"), ("TestRestore", "run")], "NOT RUN"),
+            ([("TestRestore", "pass"), ("", "start"), ("TestOther", "pass"), ("", "pass")], "NOT RUN"),
         ]
         for events, expected in cases:
             with self.subTest(events=events):

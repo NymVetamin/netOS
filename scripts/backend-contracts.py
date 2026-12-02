@@ -39,23 +39,35 @@ def report(contracts, events, discovered=()):
         if key not in results:
             results[key] = {"expected": None, "outcomes": set()}
 
-    finished = set()
+    pending = {}
+
+    def finish(package, success):
+        for test, action in pending.pop(package, {}).items():
+            outcomes = results[package, test]["outcomes"]
+            outcomes.add("pass" if success and action == "pass" else "incomplete")
+
     locations = {}
     for line in events:
         event = json.loads(line)
         package = event.get("Package")
         name = event.get("Test", "")
         action = event["Action"]
+        if action == "run":
+            locations.pop((package, name), None)
         if action == "output" and name:
             match = TEST_LOCATION.match(event.get("Output", ""))
             if match:
                 locations[package, name] = match[1]
             continue
         if not name:
-            if action == "pass":
-                finished.add(package)
-            elif action in {"start", "fail"}:
-                finished.discard(package)
+            if action in {"start", "pass", "fail", "skip"}:
+                finish(package, action == "pass")
+            continue
+        if (package, name) in results:
+            if action in {"run", "pass"}:
+                pending.setdefault(package, {})[name] = action
+            elif action in {"skip", "fail"}:
+                pending.get(package, {}).pop(name, None)
         if action not in {"pass", "fail", "skip"}:
             continue
         location = locations.pop((package, name), None)
@@ -63,13 +75,15 @@ def report(contracts, events, discovered=()):
         while candidate:
             result = results.get((package, candidate))
             if result is not None:
-                if action != "pass" or candidate == name:
+                if action != "pass":
                     result["outcomes"].add(action)
                 if action == "skip" and candidate != name:
                     result.setdefault("skipped_subtests", []).append(name[len(candidate) + 1:])
                 if action == "fail" and location:
                     result.setdefault("failure_sites", []).append(dict(test=name, last_location=location))
             candidate = candidate.rpartition("/")[0]
+    for package in list(pending):
+        finish(package, False)
     rows = []
     for (package, test), result in results.items():
         outcomes = result["outcomes"]
@@ -77,7 +91,7 @@ def report(contracts, events, discovered=()):
             status = "FLAKY" if "pass" in outcomes else "FAIL"
         elif "skip" in outcomes:
             status = "SKIP"
-        elif "pass" in outcomes and package in finished:
+        elif "pass" in outcomes and "incomplete" not in outcomes:
             status = "PASS"
         else:
             status = "NOT RUN"
