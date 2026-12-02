@@ -3,7 +3,7 @@ samba	storage,smb	internal/subsys/samba	TestIntegrationVolumeUUIDCase	Подси
 dnsmasq	dhcp,dns	internal/subsys/services	TestIntegrationDnsmasqReverseOutsideNarrowLAN	Обратный DNS-запрос за границей локальной подсети достигает вышестоящего сервера
 isc-dhcp-server	dhcp	internal/subsys/services	TestISCClientLease	Клиент получает резервацию от dhcpd и достигает шлюза
 kea	dhcp	internal/subsys/services	TestKeaClientLease	Клиент получает резервацию от kea-dhcp4 и достигает шлюза
-unbound	dns,dot	internal/subsys/services	TestUnboundDoTUpstreamCarriesPortAndName	В конфиге DNS-over-TLS сохраняются порт и имя вышестоящего сервера
+unbound	dns,dot	internal/subsys/services	TestUnboundClientRecords	Настоящий Unbound выдаёт A по UDP и PTR по TCP из сгенерированных локальных записей
 dnsproxy	dns,dot,doh,doq	internal/subsys/services	TestDnsproxyFiltersAAAA	Фильтр AAAA включается в конфиг только при соответствующей настройке
 wireguard	vpn-client,vpn-server	internal/subsys/channels	TestIntegrationWireGuardPeerChannel	Пакеты проходят через выбранный WireGuard peer
 amneziawg	-	internal/subsys/vpnservers	TestIntegrationAmneziaWGServerHandshake	Клиент соединяется с сервером и передаёт трафик

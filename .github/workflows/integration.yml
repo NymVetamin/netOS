@@ -128,7 +128,7 @@ jobs:
         shell: bash
         working-directory: backend
         run: |
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base dnsutils isc-dhcp-server kea-dhcp4-server
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base dnsutils isc-dhcp-server kea-dhcp4-server unbound
           if ! command -v busybox; then sudo apt-get install -y -qq busybox; fi
           for tool in dnsmasq dig dhcpd kea-dhcp4; do command -v "$tool"; done
           sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_DNSMASQ_INTEGRATION=1 NETOS_APPARMOR_PROFILE_FIXTURE=/etc/apparmor.d \
