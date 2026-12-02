@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
@@ -84,6 +85,21 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 		},
 	}}
 	t.Cleanup(func() { _ = s.Apply(context.Background(), config.Default()) })
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, command := range [][]string{
+			{"systemctl", "show", unitName(cfg.WiFi[0]), "--property=ActiveState,SubState,Result,MainPID"},
+			{"iw", "dev"},
+			{"bridge", "link", "show", "master", bridge},
+		} {
+			out, err := runner.Run(ctx, command[0], command[1:]...)
+			t.Logf("%s: %s (%v)", strings.Join(command, " "), out, err)
+		}
+	})
 	if result := cfg.Validate(); result.HasErrors() {
 		t.Fatalf("integration config is invalid: %+v", result.Problems)
 	}
