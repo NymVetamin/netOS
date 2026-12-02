@@ -36,3 +36,4 @@ internal/system	TestChannelRouteStateKernel	Чтение таблицы ядра
 internal/system	TestNFTSetCountersKernel	Счётчики набора nftables отражают пакеты, переданные через loopback
 internal/manage	TestIntegrationRestorePartialFirewallSnapshot	При повторном восстановлении частичного снимка возвращаются прежние правила IPv4 и IPv6 и сохраняются посторонние таблицы
 internal/subsys/services	TestUnboundClientRecords	Настоящий Unbound возвращает клиенту адрес по UDP и обратное имя по TCP из конфигурации netOS
+internal/subsys/services	TestDnsproxyClientAAAAFilter	Настоящий dnsproxy сохраняет A и отфильтровывает AAAA только по настройке

@@ -71,6 +71,11 @@ func TestNetworkExternalRepairAndFailureRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if path := os.Getenv("NETOS_DNSPROXY_TEST_BINARY"); id == "dnsproxy" && path != "" {
+				if err := os.WriteFile(path, binary, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
 			version, err := s.Runner.Run(context.Background(), rel.Target, rel.VersionArgs...)
 			if err != nil {
 				t.Fatal(err)

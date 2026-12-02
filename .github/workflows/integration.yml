@@ -180,7 +180,7 @@ jobs:
         run: |
           failed=0
           for test in TestNetworkExternalRepairAndFailureRecovery TestNetworkLatestExternalArchives; do
-            NETOS_NETWORK_INTEGRATION=1 go test ./internal/subsys/components -run "^${test}$" -count=1 -json \
+            NETOS_NETWORK_INTEGRATION=1 NETOS_DNSPROXY_TEST_BINARY="$RUNNER_TEMP/dnsproxy" go test ./internal/subsys/components -run "^${test}$" -count=1 -json \
               | tee -a "$RUNNER_TEMP/archives.jsonl" | jq -rj '.Output // empty' || failed=1
           done
           exit "$failed"
@@ -206,6 +206,7 @@ jobs:
             pattern="^${test%%/*}\$"
             if [[ "$test" == */* ]]; then pattern+="/^${test#*/}\$"; fi
             sudo --preserve-env=PATH unshare --net --mount env NETOS_INTEGRATION=1 \
+              NETOS_DNSPROXY_TEST_BINARY="$RUNNER_TEMP/dnsproxy" \
               NETOS_TEST_NETWORK_NAMESPACE=1 NETOS_TEST_INTERFACE_NAMESPACE=1 NETOS_WOL_TEST=1 NETOS_TEST_KEA_NETLINK=1 NETOS_DISPOSABLE_KEA_PROFILE=1 \
               "$go" test "./$dir" -run "$pattern" -count=1 -json </dev/null \
               | tee -a "$RUNNER_TEMP/netns.jsonl" | jq -rj '.Output // empty' || failed="$failed $test"
