@@ -178,12 +178,42 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 				t.Fatalf("BSS bridge membership before networkctl: %q", before)
 			}
 		}
+		// The failing runners applied dracut's DHCP defaults. Match only one hwsim BSS.
+		profile, err := os.CreateTemp("/run/systemd/network", "00-netos-qa-*.network")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(profile.Name()); err != nil {
+				t.Error(err)
+			}
+			if out, err := runner.Run(ctx, "networkctl", "reload"); err != nil {
+				t.Errorf("reload after removing test profile: %s (%v)", out, err)
+			}
+		})
+		_, writeErr := profile.WriteString("[Match]\nName=" + target + "\n[Network]\nDHCP=yes\n[DHCPv4]\nClientIdentifier=mac\nRequestOptions=17\n[DHCPv6]\nRequestOptions=59 60\n")
+		if err := errors.Join(writeErr, profile.Chmod(0644), profile.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runner.Run(ctx, "networkctl", "reload"); err != nil {
+			t.Fatalf("load test network profile: %s (%v)", out, err)
+		}
 		if out, err := runner.Run(ctx, "networkctl", "reconfigure", target); err != nil {
 			t.Fatalf("reconfigure %s: %s (%v)", target, out, err)
 		}
 		// networkctl acknowledges scheduling before networkd finishes.
 		time.Sleep(3 * time.Second)
 		after := masters()
+		if out, err := runner.Run(ctx, "networkctl", "--no-pager", "status", target); err != nil || !strings.Contains(out, profile.Name()) {
+			t.Fatalf("networkctl did not report the test profile on %s (%v)", target, err)
+		}
+		if trace := os.Getenv("NETOS_WIFI_TRACE"); trace != "" {
+			data, err := os.ReadFile(filepath.Join(trace, "trace"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("bridge calls after applying DHCP profile to %s: %s", target, data)
+		}
 		if err := s.Health(ctx, cfg); err != nil {
 			t.Fatalf("networkctl reconfigure %s: bridge membership before=%q after=%q final=%q: %v",
 				target, before, after, masters(), err)
