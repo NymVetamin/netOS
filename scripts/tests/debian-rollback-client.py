@@ -60,7 +60,7 @@ def wait_for(check, seconds, message):
 
 
 credentials = Path("/var/lib/netos/initial-credentials").read_text()
-password = next(line.split(": ", 1)[1] for line in credentials.splitlines() if line.startswith("Пароль: "))
+password = next(line.partition(":")[2].strip() for line in credentials.splitlines() if line.startswith("Пароль:"))
 csrf = api("POST", "login", {"username": "admin", "password": password})["csrf_token"]
 base = api("GET", "config")["config"]
 ip("netns", "add", client)
