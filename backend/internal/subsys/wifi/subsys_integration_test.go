@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 		t.Skip("refusing to disrupt an existing mac80211_hwsim instance")
 	}
 	ctx := context.Background()
+	started := time.Now().Format("2006-01-02 15:04:05")
 	runner := system.NewExec()
 	if _, err := runner.Run(ctx, "modprobe", "mac80211_hwsim", "radios=1"); err != nil {
 		t.Fatal(err)
@@ -95,6 +97,9 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 			{"systemctl", "show", unitName(cfg.WiFi[0]), "--property=ActiveState,SubState,Result,MainPID"},
 			{"iw", "dev"},
 			{"bridge", "link", "show", "master", bridge},
+			{"journalctl", "--no-pager", "-k", "--since", started, "-n", "80", "--grep=^" + bridge + ": port "},
+			{"journalctl", "--no-pager", "--since", started, "-n", "80", "-u", "systemd-networkd", "-u", "NetworkManager",
+				"--grep=\\b" + regexp.QuoteMeta(device) + "(-n[1-3])?\\b"},
 		} {
 			out, err := runner.Run(ctx, command[0], command[1:]...)
 			t.Logf("%s: %s (%v)", strings.Join(command, " "), out, err)

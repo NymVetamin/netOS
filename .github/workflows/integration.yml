@@ -93,9 +93,13 @@ jobs:
             sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"
           fi
           modinfo mac80211_hwsim >/dev/null
-          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 \
-            "$(command -v go)" test ./internal/subsys/wifi -run '^TestIntegration(HostapdLifecycle|SelectedRadioPowerDiscovery)$' -count=1 -json \
-            | tee "$RUNNER_TEMP/wifi.jsonl" | jq -rj '.Output // empty'
+          failed=0
+          for test in SelectedRadioPowerDiscovery HostapdLifecycle HostapdLifecycle; do
+            sudo --preserve-env=PATH env NETOS_INTEGRATION=1 \
+              "$(command -v go)" test ./internal/subsys/wifi -run "^TestIntegration${test}$" -count=1 -json \
+              | tee -a "$RUNNER_TEMP/wifi.jsonl" | jq -rj '.Output // empty' || failed=1
+          done
+          exit "$failed"
 
       - name: UUID накопителей и настоящее монтирование
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
