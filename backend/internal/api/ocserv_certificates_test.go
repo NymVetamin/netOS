@@ -41,7 +41,9 @@ func TestOCProfileExplicitAdminExportAndRedaction(t *testing.T) {
 	if _, err := engine.Apply(context.Background(), cfg, 1, false); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Engine: engine, PKI: pki}
+	s, cookie, csrf := newAuthedServer(t)
+	s.Engine, s.PKI = engine, pki
+	routes := s.Routes()
 	call := func(role, action string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/certificate", nil)
 		r.SetPathValue("id", "oc")
@@ -124,14 +126,38 @@ func TestOCProfileExplicitAdminExportAndRedaction(t *testing.T) {
 	if w.Code != 200 || w.Body.String() != string(client.P12) || w.Header().Get("Content-Type") != "application/x-pkcs12" {
 		t.Fatal("explicit P12 failed")
 	}
-	if err := pki.Revoke(cfg.VPNServers[0], "phone"); err != nil {
+	neighbor, err := pki.Get("oc", "laptop")
+	if err != nil {
 		t.Fatal(err)
+	}
+	mutate := func(action string, revoked bool) string {
+		t.Helper()
+		w := serveAuthed(routes, "POST", "/api/vpn-servers/oc/peers/phone/certificate/"+action, nil, cookie, csrf)
+		var metadata struct {
+			Serial  string
+			Revoked *bool
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &metadata) != nil || metadata.Serial == "" ||
+			metadata.Revoked == nil || *metadata.Revoked != revoked || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: invalid certificate status, HTTP %d", action, w.Code)
+		}
+		return metadata.Serial
+	}
+	if mutate("revoke", true) != client.Serial {
+		t.Fatal("revocation changed certificate identity")
 	}
 	assertBatch()
 	for _, action := range []string{"password", "download"} {
 		if call("admin", action).Code != 409 {
 			t.Fatal("revoked profile exported")
 		}
+	}
+	if mutate("reissue", false) == client.Serial || call("admin", "download").Code != 200 {
+		t.Fatal("reissue did not restore export with a new certificate")
+	}
+	other, err := pki.Get("oc", "laptop")
+	if err != nil || other.Revoked || other.Serial != neighbor.Serial {
+		t.Fatal("neighbor certificate changed")
 	}
 	stateFile := filepath.Join(pki.Dir("oc"), "state.json")
 	stateBeforeCorruption, err := os.ReadFile(stateFile)

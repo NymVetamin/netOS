@@ -58,3 +58,4 @@ internal/vpnpki	TestPublishAllowlistAndFailedWriteRecovery	Публикация 
 internal/manage	TestInstallerUsesOnlyExactUpgradeArchives	При обновлении используются только архивы с контрольной суммой выбранной APT версии, исходный снимок сохраняется
 internal/config	TestComponentContractsMatchCatalog	Каждый компонент каталога и его объявленные роли представлены в реестре проверок
 internal/api	TestComponentUpdateHTTPRejectsStaleVersion	Оба HTTP-пути обновления отклоняют устаревшую версию до установки и возвращают актуальную версию компонента
+internal/api	TestOCProfileExplicitAdminExportAndRedaction	HTTP-отзыв прекращает экспорт сертификата OpenConnect, перевыпуск меняет серийный номер и восстанавливает экспорт, соседний клиент сохраняет сертификат
