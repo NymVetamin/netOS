@@ -9,6 +9,7 @@ import sqlite3
 import ssl
 import subprocess
 import time
+import urllib.error
 import urllib.request
 
 
@@ -34,8 +35,28 @@ def api(method, path, body=None, version=None):
 
 
 def apply(cfg):
-    version = api("GET", "config")["draft_version"]
-    draft = api("PUT", "config", cfg, version)
+    before = api("GET", "config")
+    version = before["draft_version"]
+    try:
+        draft = api("PUT", "config", cfg, version)
+    except urllib.error.HTTPError as error:
+        if error.code == 409:
+            reasons = {"нельзя менять черновик до подтверждения или отката": "pending",
+                       "черновик сейчас применяется": "applying",
+                       "черновик уже изменён в другой вкладке; обновите страницу": "stale"}
+            try:
+                reason = reasons.get(json.load(error).get("error"), "unknown")
+            except (OSError, ValueError, AttributeError):
+                reason = "unreadable"
+            print("PUT config conflict:", reason, "expected", version,
+                  "pending before", before["pending_confirmation"], flush=True)
+            try:
+                after = api("GET", "config")
+                print("After conflict: draft", after["draft_version"], "dirty", after["dirty"],
+                      "pending", after["pending_confirmation"], flush=True)
+            except (OSError, ValueError, KeyError) as read_error:
+                print("After conflict: snapshot unavailable", type(read_error).__name__, flush=True)
+        raise
     result = api("POST", "config/apply", {"draft_version": draft["draft_version"]})
     assert result["needs_confirm"], "segment change lost confirmation"
     return result["revision"]
