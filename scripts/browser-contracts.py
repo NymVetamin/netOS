@@ -40,13 +40,16 @@ def run_scenarios(registry, tests, cwd):
     return results
 
 
+def asset_hashes(assets):
+    if not all((assets / name).is_file() for name in ("index.html", "app.js")):
+        raise SystemExit("build the production UI first")
+    return {f.relative_to(assets).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(assets.rglob("*"))
+             if f.is_file() and f.name != ".gitkeep"}
+
+
 def main(output):
     tests = {p.name.removesuffix(".browser.py"): p for p in (ROOT / "web/tests").glob("*.browser.py")}
-    assets = ROOT / "backend/internal/api/webdist"
-    if not (assets / "index.html").is_file():
-        raise SystemExit("build the production UI first")
-    files = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(assets.iterdir())
-             if f.is_file() and f.name != ".gitkeep"}
+    files = asset_hashes(ROOT / "backend/internal/api/webdist")
     with (ROOT / "docs/browser-contracts.tsv").open(encoding="utf-8") as registry:
         results = run_scenarios(csv.DictReader(registry, delimiter="\t"), tests, ROOT)
     metadata = dict(sha=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
@@ -58,4 +61,7 @@ def main(output):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--assets"]:
+        print(json.dumps(asset_hashes(ROOT / "backend/internal/api/webdist")))
+        sys.exit(0)
     raise SystemExit(main(Path(sys.argv[1])))

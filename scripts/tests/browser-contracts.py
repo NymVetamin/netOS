@@ -4,10 +4,25 @@ import unittest
 from pathlib import Path
 
 
-run = runpy.run_path(str(Path(__file__).resolve().parents[1] / "browser-contracts.py"))["run_scenarios"]
+reporter = runpy.run_path(str(Path(__file__).resolve().parents[1] / "browser-contracts.py"))
+run = reporter["run_scenarios"]
 
 
 class BrowserContractsTest(unittest.TestCase):
+    def test_asset_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "index.html").touch()
+            with self.assertRaises(SystemExit):
+                reporter["asset_hashes"](root)
+            (root / "app.js").touch()
+            (root / ".gitkeep").touch()
+            (root / "fonts").mkdir()
+            (root / "fonts/test").write_bytes(b"abc")
+            hashes = reporter["asset_hashes"](root)
+            self.assertEqual(set(hashes), {"index.html", "app.js", "fonts/test"})
+            self.assertEqual(hashes["fonts/test"], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
     def test_inventory_and_continued_execution(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -1,11 +1,12 @@
 """Verify navigation in the installed Debian guest using the production UI and API."""
 
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -58,6 +59,21 @@ def main(output, digest):
                 except Exception as exc:
                     row.update(status="FAIL", reason=type(exc).__name__)
             result["page_errors"] = len(errors)
+            stage = "assets"
+            expected = json.loads((output.parent / "panel-assets.json").read_text(encoding="utf-8"))
+            actual_hashes = result["assets_sha256"] = {}
+            for name in expected:
+                if any(part in {"", ".", ".."} for part in name.split("/")):
+                    raise ValueError("invalid asset path")
+                path = "/" if name == "index.html" else "/" + quote(name)
+                response = page.request.get(ORIGIN + path, max_redirects=0)
+                try:
+                    if response.status == 200:
+                        actual_hashes[name] = hashlib.sha256(response.body()).hexdigest()
+                finally:
+                    response.dispose()
+            if not {"index.html", "app.js"} <= expected.keys() or actual_hashes != expected:
+                raise ValueError("served assets differ from build")
             if not errors and all(row["status"] == "PASS" for row in pages.values()):
                 result["status"] = "PASS"
             browser.close()

@@ -82,6 +82,17 @@ jobs:
           esac
           printf '%s  %s\n' "$digest" "$ASSET" > "$ASSET.sha256"
           sha256sum -c "$ASSET.sha256"
+      - name: Получить манифест файлов панели для проверки через HTTPS
+        if: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_CI: ${{ inputs.use_ci_artifact }}
+        run: |
+          if [[ "$FROM_CI" == true ]]; then
+            gh run download "$GITHUB_RUN_ID" -n "panel-assets-$GITHUB_SHA" -D "$RUNNER_TEMP"
+          else
+            python3 scripts/browser-contracts.py --assets > "$RUNNER_TEMP/panel-assets.json"
+          fi
       - name: Установщик в одноразовой Debian12 VM
         id: guest
         env:
