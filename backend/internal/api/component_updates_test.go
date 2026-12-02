@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,7 +15,8 @@ import (
 
 type componentInventoryRunner struct {
 	maintenanceRunner
-	inventory chan error
+	inventory      chan error
+	packageChanges int
 }
 
 func (r *componentInventoryRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
@@ -30,6 +32,7 @@ func (r *componentInventoryRunner) Run(ctx context.Context, name string, args ..
 		return "igmpproxy:\n  Candidate: 2.0\n", nil
 	case "apt-get":
 		if len(args) == 0 || args[len(args)-1] != "update" {
+			r.packageChanges++
 			return "", errors.New("unexpected package operation")
 		}
 		return "", nil
@@ -88,6 +91,37 @@ func TestComponentCheckHTTPConflictAndRetry(t *testing.T) {
 			t.Fatalf("retried check: %+v", got)
 		}
 	})
+}
+
+func TestComponentUpdateHTTPRejectsStaleVersion(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"/api/components/igmpproxy/update", `{"token":"old"}`},
+		{"/api/components/updates/install", `{"components":[{"id":"igmpproxy","token":"old"}]}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, cookie, csrf, _ := transactionServer(t)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				runner := &componentInventoryRunner{inventory: make(chan error)}
+				close(runner.inventory)
+				s.StartComponentUpdates(ctx, components.New(runner, nil), filepath.Join(t.TempDir(), "updates.json"))
+				h := s.Routes()
+				if w := serveAuthed(h, "POST", tc.path, []byte(tc.body), cookie, csrf); w.Code != 202 {
+					t.Fatalf("start: %d %s", w.Code, w.Body.String())
+				}
+				synctest.Wait()
+				w := serveAuthed(h, "GET", "/api/components/updates", nil, cookie, "")
+				var snapshot components.UpdateSnapshot
+				if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &snapshot) != nil ||
+					!strings.Contains(snapshot.Error, "igmpproxy: версии изменились") ||
+					snapshot.Operations["igmpproxy"].Status != "cancelled" ||
+					snapshot.Components["igmpproxy"].Available != "2.0" || runner.packageChanges != 0 {
+					t.Fatalf("status=%d snapshot=%+v package changes=%d", w.Code, snapshot, runner.packageChanges)
+				}
+			})
+		})
+	}
 }
 
 func TestComponentScheduleRechecksConfigLock(t *testing.T) {

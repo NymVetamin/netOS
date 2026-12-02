@@ -57,3 +57,4 @@ internal/tlsutil	TestValidatePairForNamesRejectsDrift	Проверка TLS-па�
 internal/vpnpki	TestPublishAllowlistAndFailedWriteRecovery	Публикация списка разрешений восстанавливается после ошибки записи
 internal/manage	TestInstallerUsesOnlyExactUpgradeArchives	При обновлении используются только архивы с контрольной суммой выбранной APT версии, исходный снимок сохраняется
 internal/config	TestComponentContractsMatchCatalog	Каждый компонент каталога и его объявленные роли представлены в реестре проверок
+internal/api	TestComponentUpdateHTTPRejectsStaleVersion	Оба HTTP-пути обновления отклоняют устаревшую версию до установки и возвращают актуальную версию компонента
