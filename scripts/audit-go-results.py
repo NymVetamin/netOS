@@ -12,6 +12,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     "backend-contracts": "backend-contracts",
+    "linux-api": "linux-api-contracts",
     "linux-host": "linux-host-contracts",
     "linux-integration": "linux-integration-contracts",
     "linux-netns": "linux-netns-contracts",

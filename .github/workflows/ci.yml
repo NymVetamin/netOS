@@ -70,20 +70,40 @@ jobs:
         run: go test -race ./internal/apply -run 'Rollback|Confirm' -count=1
 
       - name: diagnostic tools on Linux loopback
+        shell: bash
         working-directory: backend
         run: |
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y iputils-ping traceroute mtr-tiny bind9-dnsutils tcpdump iperf3 iproute2 conntrack iptables
-          go test -c -o /tmp/netos-diagnostic.test ./internal/api
-          sudo env NETOS_DIAGNOSTIC_LINUX_TEST=1 /tmp/netos-diagnostic.test -test.run '^TestDiagnosticLinux' -test.v -test.timeout 90s
+          go test -c -o "$RUNNER_TEMP/netos-api.test" ./internal/api
+          go tool test2json -p "$(go list ./internal/api)" sudo env NETOS_DIAGNOSTIC_LINUX_TEST=1 \
+            "$RUNNER_TEMP/netos-api.test" -test.run '^TestDiagnosticLinux' -test.v=test2json -test.timeout 90s \
+            | tee "$RUNNER_TEMP/api-events.jsonl" | jq -rj '.Output // empty'
 
       - name: backup API filesystem errors on Linux
+        shell: bash
         working-directory: backend
         run: |
-          go test ./internal/api -run '^TestBackupLinuxPermissions$' -count=1 -v
-          go test -c -o /tmp/netos-backup.test ./internal/api
-          sudo env NETOS_BACKUP_LINUX_TEST=1 unshare --mount --propagation private \
-            /tmp/netos-backup.test -test.run '^TestBackupLinuxReadOnlyFilesystem$' -test.v -test.timeout 60s
+          pkg=$(go list ./internal/api)
+          go tool test2json -p "$pkg" "$RUNNER_TEMP/netos-api.test" -test.run '^TestBackupLinuxPermissions$' -test.v=test2json \
+            | tee -a "$RUNNER_TEMP/api-events.jsonl" | jq -rj '.Output // empty'
+          go tool test2json -p "$pkg" sudo env NETOS_BACKUP_LINUX_TEST=1 unshare --mount --propagation private \
+            "$RUNNER_TEMP/netos-api.test" -test.run '^TestBackupLinuxReadOnlyFilesystem$' -test.v=test2json -test.timeout 60s \
+            | tee -a "$RUNNER_TEMP/api-events.jsonl" | jq -rj '.Output // empty'
+
+      - name: Сверка интеграций API на Linux
+        if: ${{ !cancelled() }}
+        run: |
+          touch "$RUNNER_TEMP/api-events.jsonl"
+          python3 scripts/backend-contracts.py "$RUNNER_TEMP/api-events.jsonl" "$RUNNER_TEMP/linux-api.json" \
+            --contracts docs/linux-api-contracts.tsv --sha "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-api-${{ github.sha }}
+          path: ${{ runner.temp }}/linux-api.json
+          if-no-files-found: error
 
       # Кросс-сборка под обе архитектуры релиза: пусть несобираемость под arm64
       # выясняется здесь, а не в момент выпуска версии.

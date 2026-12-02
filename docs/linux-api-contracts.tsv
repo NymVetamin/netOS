@@ -1,0 +1,8 @@
+package	test	expected
+internal/api	TestDiagnosticLinuxCaptureMACAny	Захват пакетов с фильтром MAC различает направления трафика
+internal/api	TestDiagnosticLinuxConnections	Просмотр соединений возвращает ожидаемые записи локального стенда
+internal/api	TestDiagnosticLinuxCommands	Системные диагностические команды возвращают данные на loopback
+internal/api	TestDiagnosticLinuxIPv6Targets	Диагностические команды работают с локальной целью IPv6
+internal/api	TestDiagnosticLinuxLifecycle	Запуск и остановка диагностического задания завершают его жизненный цикл
+internal/api	TestBackupLinuxPermissions	API резервных копий обрабатывает ограничения прав файловой системы
+internal/api	TestBackupLinuxReadOnlyFilesystem	На разделе только для чтения API сообщает об отказе операции с резервной копией
