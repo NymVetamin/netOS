@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 )
 
@@ -28,19 +27,30 @@ func TestDHCPProviderSyntax(t *testing.T) {
 			break
 		}
 	}
-	dir := t.TempDir()
+	// The package AppArmor profiles allow these paths when checking syntax.
+	fixture := func(dir, pattern, content string) string {
+		t.Helper()
+		f, err := os.CreateTemp(dir, pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(f.Name()) })
+		_, err = f.WriteString(content)
+		closeErr := f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		return f.Name()
+	}
 
 	if binary, err := exec.LookPath("dhcpd"); err == nil {
-		conf := filepath.Join(dir, "dhcpd.conf")
-		leases := filepath.Join(dir, "dhcpd.leases")
 		isc := iscCollisionConfig()
 		isc.Interfaces = cfg.Interfaces
-		if err := os.WriteFile(conf, []byte(NewISCDHCP(nil).Render(isc)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(leases, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		conf := fixture("/etc/dhcp", "netos-qa-*.conf", NewISCDHCP(nil).Render(isc))
+		leases := fixture("/var/lib/dhcp", "dhcpd.leases.netos-qa-*", "")
 		if out, err := exec.Command(binary, "-4", "-t", "-cf", conf, "-lf", leases).CombinedOutput(); err != nil {
 			t.Fatalf("dhcpd отклонил конфиг: %v\n%s", err, out)
 		}
@@ -49,10 +59,7 @@ func TestDHCPProviderSyntax(t *testing.T) {
 	}
 
 	if binary, err := exec.LookPath("kea-dhcp4"); err == nil {
-		conf := filepath.Join(dir, "kea.json")
-		if err := os.WriteFile(conf, []byte(NewKeaDHCP(nil).Render(cfg)), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		conf := fixture("/etc/kea", "netos-qa-*.json", NewKeaDHCP(nil).Render(cfg))
 		if out, err := exec.Command(binary, "-t", conf).CombinedOutput(); err != nil {
 			t.Fatalf("Kea отклонил конфиг: %v\n%s", err, out)
 		}
