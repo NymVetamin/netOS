@@ -12,6 +12,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     "backend-contracts": "backend-contracts",
+    "linux-host": "linux-host-contracts",
     "linux-integration": "linux-integration-contracts",
     "linux-netns": "linux-netns-contracts",
     "linux-awg": "linux-awg-contracts",
@@ -66,7 +67,7 @@ def reconcile(sha, reports, required):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha")
-    parser.add_argument("directory", type=Path, help="directory containing the four downloaded JSON reports")
+    parser.add_argument("directory", type=Path, help="directory containing the downloaded JSON reports")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.sha):

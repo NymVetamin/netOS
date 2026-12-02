@@ -1,0 +1,35 @@
+package	test	expected
+internal/subsys/channels	TestIntegrationL2TPChannelRename	Канал L2TP сохраняет работоспособность после переименования
+internal/subsys/channels	TestIntegrationWireGuardChannelRenameTunnel	Туннель WireGuard учитывает новое имя канала
+internal/subsys/channels	TestIntegrationWireGuardLifecycle	Состояние WireGuard следует применению и удалению канала
+internal/subsys/components	TestIntegrationXrayInstallAndLifecycle	Установленный Xray проходит жизненный цикл компонента
+internal/subsys/ddns	TestIntegrationAddressFromInterface	DDNS получает адрес с настроенного интерфейса
+internal/subsys/firewall	TestIntegrationIptablesAcceptsGeneratedRuleset	Системный iptables принимает сгенерированные правила
+internal/subsys/firewall	TestIntegrationL2TPSourceBinding	Правила учитывают источник пакетов L2TP
+internal/subsys/hostsettings	TestIntegrationNTPReplacesEarlierServers	После применения служба NTP использует новые серверы
+internal/subsys/multiwan	TestIntegrationBalanceBuildsRealTablesAndRules	В режиме балансировки в ядре появляются таблицы и правила
+internal/subsys/multiwan	TestIntegrationFailoverRemovesAndRestoresRealRoute	После отказа канал теряет маршрут и получает его при восстановлении
+internal/subsys/multiwan	TestIntegrationPPPHistoryAfterInterfaceRecreation	История PPP учитывает пересоздание интерфейса
+internal/subsys/multiwan	TestIntegrationRemovedWANStaysRemoved	Удалённый аплинк не появляется снова при сверке состояния
+internal/subsys/multiwan	TestIntegrationReorderedWANsKeepTablesAndRemoveDeletedIndex	Перестановка аплинков сохраняет таблицы и очищает удалённый индекс
+internal/subsys/netconf	TestIntegrationIfupdownAcceptsGeneratedFile	ifupdown принимает сгенерированный сетевой файл
+internal/subsys/netconf	TestIntegrationNetOSTakesOverFromNetworkd	При смене режима управление интерфейсом переходит от networkd к netOS
+internal/subsys/netconf	TestIntegrationNetworkdAppliesGeneratedFiles	networkd применяет сгенерированные файлы
+internal/subsys/netiface	TestIntegrationDHCPClientLifecycleAndAddressOwnership	DHCP-клиент управляет адресом в течение своего жизненного цикла
+internal/subsys/netiface	TestIntegrationDHCPRenewWithoutRouterRemovesOnlyOwnedDefault	Продление аренды без шлюза удаляет только принадлежащий клиенту маршрут по умолчанию
+internal/subsys/netiface	TestIntegrationInterfacesFullLifecycle	Создание, изменение и удаление интерфейсов отражаются в ядре
+internal/subsys/netiface	TestIntegrationL2TPGatewayIgnoresStaleStaticRoute	При выборе шлюза L2TP игнорируется устаревший статический маршрут
+internal/subsys/netiface	TestIntegrationL2TPRoutesFollowDHCPLease	Маршруты L2TP обновляются вслед за арендой DHCP
+internal/subsys/netiface	TestIntegrationManagedL2TPLifecycle	Управляемое подключение L2TP проходит полный цикл на стенде
+internal/subsys/netiface	TestIntegrationManagedPPPoELifecycle	Управляемое подключение PPPoE проходит полный цикл на стенде
+internal/subsys/netiface	TestIntegrationReport1953BondMTUAndMode	Режим и MTU агрегированного интерфейса соответствуют конфигурации
+internal/subsys/netiface	TestPPPoEDialsUpAgainstRealConcentrator	Клиент PPPoE устанавливает соединение с концентратором
+internal/subsys/netiface	TestPPPoERejectsWrongPassword	Неверный пароль PPPoE не позволяет установить соединение
+internal/subsys/qos	TestIntegrationCAKELifecycle	Очередь CAKE следует применению и удалению конфигурации
+internal/subsys/routing	TestIntegrationReconcilesKernelRoutesAndRules	Маршруты и правила ядра приводятся к конфигурации
+internal/subsys/routing	TestIntegrationStaticRouteMetricBounds	Граничные метрики статических маршрутов проверяются с ядром
+internal/subsys/sysctl	TestIntegrationIPv6TogglesRealNamespacedKernel	Изменения состояния IPv6 отражаются в параметрах ядра
+internal/subsys/vpnservers	TestIntegrationL2TPChannelPreservesSession	Применение настроек канала сохраняет действующую сессию L2TP
+internal/subsys/vpnservers	TestIntegrationL2TPIPsecGuard	Защита L2TP требует настроенного IPsec
+internal/subsys/vpnservers	TestIntegrationOcservAndOpenConnect	Клиент OpenConnect устанавливает соединение с ocserv
+internal/subsys/vpnservers	TestIntegrationWireGuardServerHandshake	Клиент WireGuard устанавливает соединение с сервером и передаёт трафик

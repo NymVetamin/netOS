@@ -58,6 +58,7 @@ jobs:
           sudo aa-status | grep -A2 -i 'complain mode' | head -20 || true
 
       - name: интеграционные тесты
+        shell: bash
         working-directory: backend
         run: |
           # Пакеты используют сеть одного хоста и пересекающиеся тестовые IP.
@@ -65,7 +66,8 @@ jobs:
           isolated=$(awk -F '\t' 'NR>1 {sub(/\/.*/, "", $2); print $2}' ../docs/linux-netns-contracts.tsv | paste -sd '|')
           test -n "$isolated"
           sudo --preserve-env=PATH env NETOS_INTEGRATION=1 \
-            "$(command -v go)" test -p 1 ./internal/subsys/... -run "PPPoE|Integration" -skip "^($isolated)$" -count=1 -v
+            "$(command -v go)" test -p 1 ./internal/subsys/... -run "PPPoE|Integration" -skip "^($isolated)$" -count=1 -json \
+            | tee "$RUNNER_TEMP/host-events.jsonl" | jq -rj '.Output // empty'
 
       - name: ошибки запуска после раннего отказа restore
         shell: bash
@@ -151,6 +153,20 @@ jobs:
         with:
           name: linux-netns-${{ github.sha }}
           path: ${{ runner.temp }}/linux-netns.json
+          if-no-files-found: error
+
+      - name: Сверка интеграций с системными службами и ядром
+        if: ${{ !cancelled() }}
+        run: |
+          touch "$RUNNER_TEMP/host-events.jsonl"
+          python3 scripts/backend-contracts.py "$RUNNER_TEMP/host-events.jsonl" "$RUNNER_TEMP/linux-host.json" \
+            --contracts docs/linux-host-contracts.tsv --sha "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-host-${{ github.sha }}
+          path: ${{ runner.temp }}/linux-host.json
           if-no-files-found: error
 
       # Отказ «Permission denied» у root почти всегда означает LSM, а не права
