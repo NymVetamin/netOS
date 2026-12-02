@@ -328,8 +328,12 @@ if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == false ]]; then
     done
     if [[ "$state" != exited ]]; then
         guest 'systemctl show qa-netos-removal -p Result -p ExecMainStatus' || true
-        # Show command names only; the transcript also contains network configuration.
-        guest "sudo sed -nE 's/^[^ ]+ > ([[:alnum:]_-]+) .*/uninstall command: \1/p' /var/log/netos-uninstall.log | tail -10" || true
+        guest 'sudo awk -f - /var/log/netos-uninstall.log' < "$repo/scripts/tests/uninstall-result.awk" || true
+        if route=$(default_path); then
+            if [[ "$route" == "$initial_route" ]]; then echo 'Original default route present'; else echo 'Original default route missing'; fi
+        else
+            echo 'Original default route could not be checked'
+        fi
         echo "Uninstall did not finish successfully: $state" >&2
         exit 1
     fi
