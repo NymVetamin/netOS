@@ -1,0 +1,43 @@
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+
+audit = runpy.run_path(str(Path(__file__).resolve().parents[1] / "candidate-audit.py"))
+
+
+class CandidateAuditTest(unittest.TestCase):
+    def test_guest_requires_same_binary_run_and_first_attempt(self):
+        workflows = {key: {"result": "success"} for key in ("ci", "linux", "awg", "audit")}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "netosd-linux-amd64"
+            path.mkdir()
+            binary = path / path.name
+            binary.write_bytes(b"candidate")
+            directory = root / "debian-upgrade-sha"
+            directory.mkdir()
+            data = dict(sha="sha", run_id="1", guest="Debian 12 amd64", ci_artifact=True,
+                        sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                        previous_sha256=audit["PREVIOUS"]["amd64"], outcome="success", upgrade_retry="")
+            def result():
+                (directory / "debian-result.json").write_text(json.dumps(data))
+                summary = audit["summarize"](root, "sha", "1", workflows)
+                self.assertEqual(summary["status"], "FAIL")
+                self.assertEqual(summary["groups"]["node"]["open"], {"report": "NOT RUN"})
+                return summary["groups"]["debian-upgrade"]
+            self.assertEqual(result()["passed"], 1)
+            data.update(outcome="failure", upgrade_retry="success")
+            self.assertEqual(result()["open"], {"debian-upgrade": "FAIL"})
+            binary.write_bytes(b"other")
+            self.assertEqual(result()["open"], {"report": "INVALID"})
+            binary.write_bytes(b"candidate")
+            data["run_id"] = "2"
+            self.assertEqual(result()["open"], {"report": "INVALID"})
+
+
+if __name__ == "__main__":
+    unittest.main()

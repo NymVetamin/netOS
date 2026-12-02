@@ -70,3 +70,29 @@ jobs:
           name: go-changes-${{ github.sha }}
           path: ${{ runner.temp }}/go-changes.json
           if-no-files-found: error
+
+  candidate:
+    needs: [ci, linux, awg, audit]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Собрать итог по всем средам этого запуска
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOWS: ${{ toJSON(needs) }}
+        run: |
+          python3 scripts/tests/candidate-audit.py
+          mkdir "$RUNNER_TEMP/candidate"
+          gh run download "$GITHUB_RUN_ID" -D "$RUNNER_TEMP/candidate" -p 'netosd-linux-*' \
+            -p "go-audit-$GITHUB_SHA" -p "node-tests-$GITHUB_SHA" -p "browser-contracts-$GITHUB_SHA" \
+            -p "installed-pages-$GITHUB_SHA" -p "debian-result-*" -p "debian-upgrade-*" || download_failed=1
+          python3 scripts/candidate-audit.py "$RUNNER_TEMP/candidate" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
+            "$WORKFLOWS" "$RUNNER_TEMP/candidate-audit.json"
+          exit "${download_failed:-0}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: candidate-audit-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate-audit.json
+          if-no-files-found: error
