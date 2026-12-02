@@ -83,6 +83,7 @@ def summarize(directory, sha, run, workflows, version):
         groups["go"] = {"missing_sources": data.get("missing_sources", [])}
         for name, field, key in (("apply", "apply_stages", "stage"), ("components", "components", "component"),
                                  ("background", "background", "task"),
+                                 ("cli", "cli", "command"),
                                  ("http-writes", "http_writes", "operation"), ("http-reads", "http_reads", "operation")):
             record(name, ((r[key], r["status"]) for r in data.get(field, [])), expected_groups[name])
         for row in data["inventory"]:
@@ -154,6 +155,7 @@ def summarize(directory, sha, run, workflows, version):
 
     expected_groups = {"apply": registry("apply-contracts.tsv", "stage"),
                        "background": registry("background-contracts.tsv", "task"),
+                       "cli": registry("cli-contracts.tsv", "command"),
                        "components": registry("component-contracts.tsv", "component"),
                        "http-writes": set(), "http-reads": set()}
     with (ROOT / "docs/http-contracts.tsv").open(encoding="utf-8") as file:

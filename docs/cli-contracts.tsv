@@ -1,0 +1,20 @@
+command	package	test	expected
+status	internal/manage	TestExecuteDispatchesEveryReadOnlyAndServiceCommand	При недоступной сводке команда запрашивает состояние службы через systemctl
+logs	internal/manage	TestLogsShowSameAuditEntriesAsPanel	В CLI видны записи журнала действий панели
+start	internal/manage	TestExecuteDispatchesEveryReadOnlyAndServiceCommand	CLI запрашивает запуск службы netosd через systemctl
+stop	internal/manage	TestExecuteDispatchesEveryReadOnlyAndServiceCommand	CLI запрашивает остановку службы netosd через systemctl
+restart	internal/manage	TestExecuteDispatchesEveryReadOnlyAndServiceCommand	CLI запрашивает перезапуск службы netosd через systemctl
+plan	internal/manage	TestExecuteDispatchesEveryReadOnlyAndServiceCommand	Команда передаёт демону флаг построения плана
+apply	internal/manage	TestCLIApplyPinsSelectedOwner	Через управляющий сокет применяется выбранный черновик с зафиксированной версией и владельцем
+confirm	internal/manage	TestCLIApplyPinsSelectedOwner	После применения CLI отправляет подтверждение через управляющий сокет
+render	internal/manage	TestExecuteDispatchesEveryReadOnlyAndServiceCommand	Каждый поддерживаемый артефакт передаётся генератору по имени
+backup	internal/manage	TestBackupLeavesOutStatisticsWithRealTar	Архив содержит данные netOS и исключает статистику
+password-reset	internal/manage	TestPasswordResetFromStdinChangesHashRevokesSessionsAndAudits	Смена пароля через stdin отзывает сессии и оставляет запись в журнале
+restore	internal/manage	TestRestoreUnpacksChosenBackup	Восстанавливается выбранный архив
+update	internal/manage	TestUpdateWithBackupArchivesBeforeInstaller	При запросе резервной копии архив создаётся до запуска установщика
+reinstall	internal/manage	TestReinstallPassesRequestedVersionToInstaller	Установщик получает указанную версию переустановки
+reset	internal/manage	TestResetWithoutConfirmationDoesNothing	При отклонении подтверждения состояние сохраняется
+uninstall	internal/manage	TestUninstallLaunchesIndependentWorkerAfterConsent	После согласия удаление запускается отдельной службой
+completion	internal/manage	TestBashCompletionInCurrentShellWithoutFramework	Сгенерированный скрипт дополняет команды и параметры в текущей оболочке
+version	internal/manage	TestHelpVersionAndCompletionAliases	Основная команда и её сокращения печатают версию
+help	internal/manage	TestHelpVersionAndCompletionAliases	Команда без аргументов и варианты help выводят справку

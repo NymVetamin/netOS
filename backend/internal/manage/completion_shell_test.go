@@ -38,7 +38,7 @@ COMP_WORDS=(netos apply --u); COMP_CWORD=2; _netos
 COMP_WORDS=(netos apply --user ''); COMP_CWORD=3; _netos
 [[ "${#COMPREPLY[@]}" == 0 ]]
 COMP_WORDS=(netos ''); COMP_CWORD=1; _netos
-[[ " ${COMPREPLY[*]} " == *' status '* && " ${COMPREPLY[*]} " == *' uninstall '* ]]
+diff -u <(tail -n +2 ../../../docs/cli-contracts.tsv | cut -f1 | sort) <(printf '%s\n' "${COMPREPLY[@]}" | sort)
 `
 	cmd := exec.Command(bash, "--noprofile", "--norc", "-c", script, "bash", filepath.ToSlash(path))
 	if output, err := cmd.CombinedOutput(); err != nil {

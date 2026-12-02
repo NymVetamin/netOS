@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -31,6 +32,7 @@ func TestCLIApplyPinsSelectedOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 			const owner = "alice+qa"
+			var confirmed atomic.Bool
 			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/draft":
@@ -54,6 +56,7 @@ func TestCLIApplyPinsSelectedOwner(t *testing.T) {
 					}
 					_, _ = w.Write([]byte(`{"revision":42,"needs_confirm":true}`))
 				case "/confirm":
+					confirmed.Store(r.Method == http.MethodPost)
 					_, _ = w.Write([]byte(`{"ok":true}`))
 				default:
 					t.Error("unexpected path", r.URL.Path)
@@ -74,6 +77,9 @@ func TestCLIApplyPinsSelectedOwner(t *testing.T) {
 			}
 			if err := m.Execute(context.Background(), []string{"confirm"}); err != nil {
 				t.Fatal(err)
+			}
+			if !confirmed.Load() {
+				t.Fatal("missing POST /confirm")
 			}
 		})
 	}

@@ -113,6 +113,7 @@ def main():
     outcomes = {(r["package"], r["test"]): r["status"] for r in result["inventory"]}
     for name, key, field in (("apply", "stage", "apply_stages"), ("component", "component", "components"),
                              ("background", "task", "background"),
+                             ("cli", "command", "cli"),
                              ("http-write", "operation", "http_writes"), ("http-read", "operation", "http_reads")):
         raw = subprocess.check_output(["git", "show", f"{args.sha}:docs/{name}-contracts.tsv"], cwd=ROOT)
         result[field] = contract_results(csv.DictReader(raw.decode("utf-8").splitlines(), delimiter="\t"),
@@ -136,6 +137,7 @@ def main():
         print(row["status"], row["package"], row["test"])
     for field, key in (("apply_stages", "stage"), ("components", "component"),
                        ("background", "task"),
+                       ("cli", "command"),
                        ("http_writes", "operation"), ("http_reads", "operation")):
         for row in result[field]:
             if row["status"] != "PASS":
