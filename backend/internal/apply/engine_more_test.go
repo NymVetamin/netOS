@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -258,12 +259,12 @@ func TestFailedManualRollbackKeepsPendingAndSafetyTimer(t *testing.T) {
 func TestExpiredRollbackRetriesUntilRestored(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := NewEngine(&recordingLogger{}, false)
-		attempts, notifications := 0, 0
-		unavailable := false
-		e.OnRollback = func(RollbackInfo) { notifications++ }
+		var attempts, notifications atomic.Int32
+		var unavailable atomic.Bool
+		e.OnRollback = func(RollbackInfo) { notifications.Add(1) }
 		err := e.Register(flexibleSubsystem{name: "interfaces", plan: disruptivePlan, apply: func(_ context.Context, cfg *config.Config) error {
-			if unavailable && cfg.System.Hostname == "old" {
-				attempts++
+			if unavailable.Load() && cfg.System.Hostname == "old" {
+				attempts.Add(1)
 				return errors.New("temporary restore failure")
 			}
 			return nil
@@ -279,22 +280,22 @@ func TestExpiredRollbackRetriesUntilRestored(t *testing.T) {
 		if err != nil || !res.NeedsConfirm {
 			t.Fatalf("pending apply: %+v, %v", res, err)
 		}
-		unavailable = true
+		unavailable.Store(true)
 		time.Sleep(time.Until(res.Deadline))
 		synctest.Wait()
-		if attempts != 1 {
-			t.Fatalf("expected one initial restore attempt, got %d", attempts)
+		if attempts.Load() != 1 {
+			t.Fatalf("expected one initial restore attempt, got %d", attempts.Load())
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if attempts != 2 || notifications != 0 {
-			t.Fatalf("persistent failure: attempts=%d notifications=%d", attempts, notifications)
+		if attempts.Load() != 2 || notifications.Load() != 0 {
+			t.Fatalf("persistent failure: attempts=%d notifications=%d", attempts.Load(), notifications.Load())
 		}
-		unavailable = false
+		unavailable.Store(false)
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if pending, _ := e.Pending(); pending || e.Current().System.Hostname != "old" || notifications != 1 {
-			t.Fatalf("recovery: pending=%v current=%s notifications=%d", pending, e.Current().System.Hostname, notifications)
+		if pending, _ := e.Pending(); pending || e.Current().System.Hostname != "old" || notifications.Load() != 1 {
+			t.Fatalf("recovery: pending=%v current=%s notifications=%d", pending, e.Current().System.Hostname, notifications.Load())
 		}
 		if _, err := e.Apply(ctx, validConfig("next"), 3, false); err != nil {
 			t.Fatalf("next apply: %v", err)
