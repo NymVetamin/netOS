@@ -11,6 +11,25 @@ compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "compare-cand
 
 
 class CandidateAuditTest(unittest.TestCase):
+    def test_passing_rerun_keeps_unresolved_findings(self):
+        source = audit["ROOT"] / "docs/open-qa-findings.tsv"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "findings.tsv"
+            header = source.read_text(encoding="utf-8").splitlines()[0] + "\n"
+            row = "example\tsha\turl\tobserved error\tverified recovery\n"
+            groups = {"go": {"open": {}}}
+            path.write_text(header + row)
+            result = audit["candidate_outcome"](groups, path)
+            self.assertEqual((result["checks_status"], result["status"]), ("PASS", "FAIL"))
+            self.assertIn("example", result["open_findings"])
+            path.write_text(header)
+            self.assertEqual(audit["candidate_outcome"](groups, path)["status"], "PASS")
+            groups["go"]["open"]["test"] = "FAIL"
+            self.assertEqual(audit["candidate_outcome"](groups, path)["status"], "FAIL")
+            path.write_text(header + row + row)
+            with self.assertRaises(ValueError):
+                audit["candidate_outcome"](groups, path)
+
     def test_missing_evidence_keeps_registered_checks(self):
         workflows = {key: {"result": "success"} for key in ("ci", "linux", "awg", "audit")}
         with tempfile.TemporaryDirectory() as temp:
@@ -36,7 +55,11 @@ class CandidateAuditTest(unittest.TestCase):
         source = dict(sha="old", run_id="1", groups={"browser": {"cases": dict(a="PASS", b="FAIL", c="SKIP", d="PASS")}})
         current = dict(sha="new", run_id="2", groups={"browser": {"cases": dict(a="FAIL", b="PASS", c="FAIL", e="PASS")}})
         selection = dict(previous_sha="old", previous_run="1", current_sha="new", current_run="2")
-        changes = compare(current, selection, source)["changes"]
+        source["open_findings"] = dict(a={}, b={})
+        current["open_findings"] = dict(b={}, c={})
+        comparison = compare(current, selection, source)
+        self.assertEqual(comparison["findings_changes"], dict(added=["c"], removed=["a"], still_open=["b"]))
+        changes = comparison["changes"]
         self.assertEqual([(r["case"], r["change"]) for r in changes],
                          list(zip("abcde", ["regressed", "now_passing", "still_open", "removed", "added"])))
         current["groups"]["browser"]["inventory_complete"] = False

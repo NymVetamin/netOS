@@ -21,6 +21,20 @@ def registry(name, key):
         return {row[key] for row in csv.DictReader(file, delimiter="\t")}
 
 
+def candidate_outcome(groups, findings_path):
+    with findings_path.open(encoding="utf-8") as file:
+        rows = csv.DictReader(file, delimiter="\t")
+        if rows.fieldnames != ["id", "observed_sha", "evidence", "observation", "closure"]:
+            raise ValueError("invalid open findings registry")
+        findings = {}
+        for row in rows:
+            if None in row or not all(row.values()) or row["id"] in findings:
+                raise ValueError("incomplete or duplicate open finding")
+            findings[row["id"]] = row
+    checks = "FAIL" if any(g["open"] for g in groups.values()) else "PASS"
+    return dict(checks_status=checks, open_findings=findings, status="FAIL" if findings else checks)
+
+
 def summarize(directory, sha, run, workflows, version):
     groups = {}
     hashes = {}
@@ -156,7 +170,7 @@ def summarize(directory, sha, run, workflows, version):
     record("workflows", ((name, {"success": "PASS", "failure": "FAIL"}.get(workflows[name]["result"], "NOT RUN"))
                          for name in ("ci", "linux", "awg", "audit")))
     return dict(sha=sha, run_id=run, version=version, sha256=hashes, groups=groups,
-                status="FAIL" if any(g["open"] for g in groups.values()) else "PASS")
+                **candidate_outcome(groups, ROOT / "docs/open-qa-findings.tsv"))
 
 
 if __name__ == "__main__":
@@ -167,4 +181,6 @@ if __name__ == "__main__":
     Path(output).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for name, group in result["groups"].items():
         print(name, group["passed"], "/", group["total"], group["open"])
+    for key, finding in result["open_findings"].items():
+        print("OPEN", key, finding["evidence"])
     sys.exit(result["status"] != "PASS")

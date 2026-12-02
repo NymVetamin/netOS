@@ -18,6 +18,10 @@ def compare(current, selection, previous):
         return dict(result, status="previous_report_unavailable")
     if (previous["sha"], previous["run_id"]) != (result["previous_sha"], result["previous_run"]):
         raise ValueError("previous candidate belongs to another run")
+    if "open_findings" in current and "open_findings" in previous:
+        old_ids, new_ids = previous["open_findings"].keys(), current["open_findings"].keys()
+        result["findings_changes"] = dict(added=sorted(new_ids - old_ids), removed=sorted(old_ids - new_ids),
+                                          still_open=sorted(old_ids & new_ids))
     changes, incomplete = [], []
     for name in sorted((previous["groups"].keys() | current["groups"].keys()) - {"go"}):
         before, after = [report["groups"].get(name, {}) for report in (previous, current)]
