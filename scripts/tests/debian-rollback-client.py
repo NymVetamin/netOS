@@ -160,3 +160,46 @@ with sqlite3.connect("file:/var/lib/netos/netos.db?mode=ro", uri=True) as db:
 api("POST", "config/confirm", version=apply(base))
 ip("netns", "del", client)
 print("Debian12 timed rollback: observed failure, client HTTPS restored, revision restored, next apply PASS")
+
+# Exercise the first scheduled check separately, after the unmodified rollback scenario.
+if not upgraded and os.uname().machine == "aarch64":
+    hook = Path("/etc/apt/apt.conf.d/99netos-qa-check")
+    hold = Path("/run/netos-qa-hold-check")
+    assert not hook.exists() and not hold.exists()
+    subprocess.run(["systemctl", "stop", "netosd"], check=True)
+    Path("/var/lib/netos/component-updates.json").unlink(missing_ok=True)
+    hold.touch()
+    try:
+        hook.write_text('APT::Update::Pre-Invoke { "i=0; while [ -e /run/netos-qa-hold-check ] && [ $i -lt 90 ]; do sleep 1; i=$((i+1)); done"; };\n')
+        subprocess.run(["systemctl", "start", "netosd"], check=True)
+        wait_for(Path("/run/netosd.ready").is_file, 180, "daemon not ready for scheduled check")
+        csrf = api("POST", "login", {"username": "admin", "password": password})["csrf_token"]
+        before = api("GET", "config")
+        version = before["draft_version"]
+        assert not before["dirty"] and not before["pending_confirmation"]
+        edit = copy.deepcopy(before["config"])
+        edit["system"]["hostname"] = "qa-check" if edit["system"]["hostname"] != "qa-check" else "qa-check-alt"
+
+        def checking_packages():
+            op = api("GET", "components/updates")["operation"]
+            return op["active"] and op["kind"] == "check" and op["stage"] == "Проверка репозиториев Debian"
+
+        wait_for(checking_packages, 150, "first scheduled package check did not start")
+        try:
+            api("PUT", "config", edit, version)
+        except urllib.error.HTTPError as error:
+            assert error.code == 409 and json.load(error)["error"] == "идёт применение конфигурации"
+        else:
+            raise AssertionError("saved a draft while component check held the configuration")
+        after = api("GET", "config")
+        assert after["draft_version"] == version and not after["dirty"] and after["config"] == before["config"]
+    finally:
+        hold.unlink(missing_ok=True)
+        hook.unlink(missing_ok=True)
+    wait_for(lambda: not api("GET", "components/updates")["operation"]["active"], 240, "scheduled check did not finish")
+    saved = api("PUT", "config", edit, version)
+    assert saved["dirty"] and saved["config"]["system"]["hostname"] == edit["system"]["hostname"]
+    api("POST", "config/discard", version=saved["draft_version"])
+    restored = api("GET", "config")
+    assert not restored["dirty"] and restored["config"] == before["config"]
+    print("Debian12 arm64 scheduled package check: 409 observed, original version accepted after check, discard PASS")
