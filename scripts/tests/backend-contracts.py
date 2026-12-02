@@ -33,7 +33,7 @@ class ContractTest(unittest.TestCase):
     def test_apply_stage_needs_its_named_scenario(self):
         lookup = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-go-results.py"))["contract_results"]
         def check(rows, inventory):
-            return lookup(rows, inventory, "stage")
+            return lookup(rows, {(r["package"], r["test"]): r["status"] for r in inventory}, "stage")
         stage = {**contract, "stage": "restore"}
         self.assertEqual(check([stage], [{**contract, "test": "TestOther", "status": "PASS"}])[0]["status"], "NOT RUN")
         for outcome in ("PASS", "SKIP", "FAIL", "FLAKY"):

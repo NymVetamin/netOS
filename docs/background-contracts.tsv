@@ -1,0 +1,15 @@
+task	package	test	expected
+multiwan	internal/subsys/multiwan	TestIntegrationFailoverRemovesAndRestoresRealRoute	После отказа и восстановления аплинка маршрут исчезает и возвращается в ядре
+channel-monitor	internal/subsys/channels	TestMonitorRunsProbesWithoutPageRequests	Канал проверяется без запросов панели
+ddns	internal/subsys/ddns	TestApplyPreservesScheduleUntilDDNSChanges	Повторное применение сохраняет расписание до смены настроек DDNS
+samba-vpn	internal/subsys/samba	TestNewVPNAddressRepairsOnlySelectedSambaListener	Новый адрес выбранной VPN инициирует восстановление прослушивания Samba
+kea-links	internal/subsys/services	TestKeaLinkFailureIsRetried	После ошибки восстановления Kea следующая попытка выполняется
+iptv-links	internal/subsys/services	TestIPTVLifecycleAndLinkRecovery	После возврата интерфейса восстанавливается IPTV
+samba-discovery	internal/subsys/samba	TestDiscoveryEventsBatchIdleRetryAndResubscribe	Монитор группирует события и восстанавливает подписку после ошибки
+traffic-history	internal/runtime	TestTrafficRetriesFailedWrite	История трафика повторяет запись после сбоя
+dns-log	internal/subsys/services	TestDNSLogReaderAcrossCopyTruncate	Чтение журнала DNS продолжается после ротации
+certificates	cmd/netosd	TestCertificateMaintenanceContinuesAfterPKIError	Обслуживание сертификатов продолжается после ошибки PKI
+client-history	internal/runtime	TestClientHistoryReplaysFailedWrites	История клиентов сохраняет отложенные записи после ошибки
+second-history	internal/api	TestSecondHistoryRestartTailAndOverlap	После рестарта секундная история учитывает хвост и перекрытие интервалов
+component-updates	internal/api	TestScheduledComponentCheckPreservesDraftOnConflict	После конфликта с плановой проверкой тот же черновик можно сохранить
+converge	internal/apply	TestConvergeReappliesOnceWhenUplinkReturns	При возврате аплинка конфигурация применяется однократно

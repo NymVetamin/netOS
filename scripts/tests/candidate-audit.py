@@ -45,7 +45,7 @@ class CandidateAuditTest(unittest.TestCase):
             self.assertEqual(groups["apply"]["total"], len(stages))
             self.assertEqual(groups["apply"]["open"], dict.fromkeys(stages - {stage}, "NOT RUN"))
             self.assertEqual(groups["go"]["passed"], 1)
-            for name in ("browser", "components", "http-writes", "http-reads", "installed-pages", "node", "debian-result"):
+            for name in ("browser", "components", "background", "http-writes", "http-reads", "installed-pages", "node", "debian-result"):
                 group = groups[name]
                 self.assertGreater(group["total"], 0)
                 self.assertEqual(group["executed"], 0)

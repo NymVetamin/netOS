@@ -82,6 +82,7 @@ def summarize(directory, sha, run, workflows, version):
         data = report("go-audit")
         groups["go"] = {"missing_sources": data.get("missing_sources", [])}
         for name, field, key in (("apply", "apply_stages", "stage"), ("components", "components", "component"),
+                                 ("background", "background", "task"),
                                  ("http-writes", "http_writes", "operation"), ("http-reads", "http_reads", "operation")):
             record(name, ((r[key], r["status"]) for r in data.get(field, [])), expected_groups[name])
         for row in data["inventory"]:
@@ -147,6 +148,7 @@ def summarize(directory, sha, run, workflows, version):
         yield "browser session", "PASS" if data["status"] == "PASS" and data["page_errors"] == 0 else "FAIL"
 
     expected_groups = {"apply": registry("apply-contracts.tsv", "stage"),
+                       "background": registry("background-contracts.tsv", "task"),
                        "components": registry("component-contracts.tsv", "component"),
                        "http-writes": set(), "http-reads": set()}
     with (ROOT / "docs/http-contracts.tsv").open(encoding="utf-8") as file:
