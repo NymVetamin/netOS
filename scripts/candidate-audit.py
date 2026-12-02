@@ -165,6 +165,11 @@ def summarize(directory, sha, run, workflows, version):
             return
         yield name, {"success": "PASS", "failure": "FAIL"}.get(data["outcome"], "NOT RUN")
         if name == "debian-result":
+            if retry := data.get("uninstall_retry"):
+                groups[name]["uninstall_retry"] = retry
+                if data["outcome"] != "failure" or data.get("uninstall") != "FAIL" or retry not in {"PASS", "FAIL"}:
+                    yield "full uninstall", "INVALID"
+                    return
             yield "full uninstall", data.get("uninstall") or "NOT RUN"
         elif name == "debian-upgrade":
             yield "CLI backup and restore", data.get("backup_restore") or "NOT RUN"

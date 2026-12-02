@@ -318,16 +318,17 @@ fi
 if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == false ]]; then
     echo 'uninstall=FAIL' >> "$GITHUB_OUTPUT"
     # Keep the CLI exit status across a possible SSH disconnect during network restoration.
-    guest 'sudo systemd-run --no-block --unit=qa-netos-removal --property=Type=oneshot --property=RemainAfterExit=yes --setenv="SSH_CONNECTION=$SSH_CONNECTION" /usr/local/bin/netos uninstall --yes --no-backup'
-    deadline=$((SECONDS + 480))
-    state=""
-    while (( SECONDS < deadline )); do
-        state=$(guest 'systemctl show qa-netos-removal -p SubState --value') || state=""
-        case "$state" in exited|failed) break ;; esac
-        sleep 3
-    done
-    if [[ "$state" != exited ]]; then
-        guest 'systemctl show qa-netos-removal -p Result -p ExecMainStatus' || true
+    for unit in qa-netos-removal qa-netos-removal-retry; do
+        guest "sudo systemd-run --no-block --unit=$unit --property=Type=oneshot --property=RemainAfterExit=yes --setenv=\"SSH_CONNECTION=\$SSH_CONNECTION\" /usr/local/bin/netos uninstall --yes --no-backup"
+        deadline=$((SECONDS + 480))
+        state=""
+        while (( SECONDS < deadline )); do
+            state=$(guest "systemctl show $unit -p SubState --value") || state=""
+            case "$state" in exited|failed) break ;; esac
+            sleep 3
+        done
+        if [[ "$state" == exited ]]; then break; fi
+        guest "systemctl show $unit -p Result -p ExecMainStatus" || true
         guest 'sudo awk -f - /var/log/netos-uninstall.log' < "$repo/scripts/tests/uninstall-result.awk" || true
         if route=$(default_path); then
             if [[ "$route" == "$initial_route" ]]; then echo 'Original default route present'; else echo 'Original default route missing'; fi
@@ -335,10 +336,12 @@ if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == false ]]; then
             echo 'Original default route could not be checked'
         fi
         echo "Uninstall did not finish successfully: $state" >&2
-        exit 1
-    fi
-    guest 'sudo bash -se' <<'GUEST'
-test "$(systemctl show qa-netos-removal -p ExecMainStatus --value)" = 0
+        [[ "$state" == failed && "$unit" == qa-netos-removal ]] || exit 1
+        guest 'sudo test -x /usr/local/bin/netos && sudo test -x /usr/local/bin/netosd && sudo test -s /var/lib/netos/netos.db && sudo test -s /var/lib/netos-system-baseline/state.json'
+        echo 'uninstall_retry=FAIL' >> "$GITHUB_OUTPUT"
+    done
+    guest "sudo bash -se -- $unit" <<'GUEST'
+test "$(systemctl show "$1" -p ExecMainStatus --value)" = 0
 test "$(systemctl show netosd.service -p LoadState --value)" = not-found
 test "$(stat -c '%a' /var/log/netos-uninstall.log)" = 600
 grep -q 'Завершение удаления: <nil>$' /var/log/netos-uninstall.log
@@ -351,6 +354,11 @@ GUEST
     [[ "$(default_path)" == "$initial_route" ]] || { echo "Default gateway or interface changed after uninstall" >&2; exit 1; }
     remote_digest=$(guest "python3 -c 'from urllib.request import urlopen; print(urlopen(\"http://10.0.2.2:18080/$asset.sha256\", timeout=10).read().decode().split()[0])'")
     [[ "$remote_digest" == "$digest" ]]
+    if [[ "$unit" == qa-netos-removal-retry ]]; then
+        echo 'uninstall_retry=PASS' >> "$GITHUB_OUTPUT"
+        echo 'Debian12 full uninstall recovered on retry after initial failure'
+        exit 1
+    fi
     echo 'uninstall=PASS' >> "$GITHUB_OUTPUT"
     echo 'Debian12 full uninstall: CLI, cleanup, original uplink, SSH and external fixture PASS'
 fi

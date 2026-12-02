@@ -127,6 +127,12 @@ class CandidateAuditTest(unittest.TestCase):
                 (clean / "debian-result.json").write_text(json.dumps(clean_data))
                 group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result"]
                 self.assertEqual(group["cases"]["full uninstall"], expected)
+            for first, retry, outcome, expected in (("FAIL", "PASS", "failure", "FAIL"), ("FAIL", "FAIL", "failure", "FAIL"),
+                                                   ("PASS", "PASS", "success", "INVALID"), ("FAIL", "unknown", "failure", "INVALID")):
+                record = {**clean_data, "uninstall": first, "uninstall_retry": retry, "outcome": outcome}
+                (clean / "debian-result.json").write_text(json.dumps(record))
+                group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result"]
+                self.assertEqual((group["cases"]["full uninstall"], group["uninstall_retry"]), (expected, retry))
             arm = root / "netosd-linux-arm64"
             arm.mkdir()
             (arm / arm.name).write_bytes(b"candidate")
