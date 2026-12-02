@@ -4,6 +4,7 @@ package wifi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,6 +117,12 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 	}
 	if enabled, err := runner.Run(ctx, "systemctl", "is-enabled", unitName(second)); err != nil || strings.TrimSpace(enabled) != "enabled" {
 		t.Fatalf("absent adapter unit: %s %v", enabled, err)
+	}
+	changedPower := missing
+	changedPower.WiFi = append([]config.WiFiRadio(nil), missing.WiFi...)
+	changedPower.WiFi[0].TxPower++
+	if _, err := engine.Apply(ctx, &changedPower, 2, false); !errors.Is(err, apply.ErrRestored) {
+		t.Fatalf("changed power on absent adapter: %v", err)
 	}
 	if err := s.Apply(ctx, cfg); err != nil {
 		t.Fatal(err)

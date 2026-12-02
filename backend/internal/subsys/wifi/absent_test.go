@@ -92,3 +92,41 @@ func onlyKey(m map[string]bool) string {
 	}
 	return ""
 }
+
+func TestAbsentRadioRejectsPowerChanges(t *testing.T) {
+	for _, mode := range []string{"fixed", "percent"} {
+		t.Run(mode, func(t *testing.T) {
+			runner := &fakeRunner{errors: map[string]error{
+				"iw dev wlan0 info": errors.New("No such device"),
+				"iw dev wlan0 set txpower fixed 1500": errors.New("No such device"),
+			}}
+			s := New(runner, t.TempDir())
+			s.UnitDir = t.TempDir()
+			s.SysClassNet = t.TempDir()
+			e := apply.NewEngine(quietLogger{}, false)
+			if err := e.Register(s); err != nil {
+				t.Fatal(err)
+			}
+			cfg, next := wifiConfig(), wifiConfig()
+			if mode == "fixed" {
+				next.WiFi[0].TxPower = 15
+			} else {
+				cfg.WiFi[0].TxPower, next.WiFi[0].TxPower = 0, 0
+				cfg.WiFi[0].PowerPercent, next.WiFi[0].PowerPercent = 50, 75
+			}
+			ctx := context.Background()
+			if degraded, err := e.ApplyStartup(ctx, cfg); degraded != nil || err != nil {
+				t.Fatalf("startup: %v %v", degraded, err)
+			}
+			if _, err := e.Apply(ctx, next, 2, false); !errors.Is(err, apply.ErrRestored) {
+				t.Fatalf("changed power accepted or rollback failed: %v", err)
+			}
+			if e.Current() != cfg {
+				t.Fatal("previous radio configuration lost")
+			}
+			if _, err := e.Apply(ctx, cfg, 3, false); err != nil {
+				t.Fatalf("unchanged retry: %v", err)
+			}
+		})
+	}
+}

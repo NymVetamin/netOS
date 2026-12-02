@@ -366,6 +366,8 @@ func radioKey(radio config.WiFiRadio, conf, unit []byte) string {
 	mac := hmac.New(sha256.New, radioKeySalt)
 	mac.Write(conf)
 	mac.Write(unit)
+	// Мощность применяется через iw и отсутствует в файлах hostapd и systemd.
+	fmt.Fprintf(mac, "\x00%d/%d", radio.TxPower, radio.PowerPercent)
 	return "wifi:" + radio.ID + ":" + hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
