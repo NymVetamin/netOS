@@ -60,7 +60,8 @@ def wait_for(check, seconds, message):
 
 
 phase = os.environ.get("NETOS_UPGRADE_PHASE", "")
-credentials = Path("/root/v01-credentials" if phase else "/var/lib/netos/initial-credentials").read_text()
+upgraded = bool(phase) or os.environ.get("NETOS_UPGRADE_FROM_V01") == "true"
+credentials = Path("/root/v01-credentials" if upgraded else "/var/lib/netos/initial-credentials").read_text()
 password = next(line.partition(":")[2].strip() for line in credentials.splitlines() if line.startswith("Пароль:"))
 session = api("POST", "login", {"username": "admin", "password": password})
 csrf = session["csrf_token"]

@@ -213,10 +213,13 @@ test "$(curl -kfsS --max-time 10 https://127.0.0.1:8443/api/ping)" = '{"ok":true
 echo 'Debian12 activation failure and retry: SQLite, service, readiness and API PASS'
 GUEST
 
-guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
+if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
+    guest 'sudo install -m 600 /var/lib/netos/initial-credentials /run/netos-ui-credentials'
+fi
+guest "sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_FROM_V01=${NETOS_UPGRADE_FROM_V01:-false} python3 -" < "$repo/scripts/tests/debian-rollback-client.py"
 if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
     ssh "${ssh_args[@]}" -o ExitOnForwardFailure=yes -fN -L 127.0.0.1:18443:127.0.0.1:8443 debian@127.0.0.1
-    guest 'sudo cat /var/lib/netos/initial-credentials' | PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" \
+    guest 'sudo test ! -e /var/lib/netos/initial-credentials && sudo cat /run/netos-ui-credentials && sudo rm /run/netos-ui-credentials' | PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" \
         "$RUNNER_TEMP/installed-ui/bin/python" "$repo/scripts/tests/debian-panel.py" "$RUNNER_TEMP/installed-pages.json" "$digest"
 fi
 
