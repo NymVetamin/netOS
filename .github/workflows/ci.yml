@@ -2,6 +2,10 @@ name: ci
 
 on:
   workflow_call:
+    inputs:
+      check_upgrade:
+        type: boolean
+        default: false
   push:
     branches: [master]
   pull_request:
@@ -179,6 +183,17 @@ jobs:
       contents: read
     with:
       use_ci_artifact: true
+
+  debian_upgrade:
+    if: inputs.check_upgrade
+    needs: binary
+    uses: ./.github/workflows/installer-debian.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      use_ci_artifact: true
+      upgrade_from_v01: true
 
   frontend:
     runs-on: ubuntu-latest

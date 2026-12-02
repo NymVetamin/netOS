@@ -59,10 +59,27 @@ def wait_for(check, seconds, message):
         time.sleep(2)
 
 
-credentials = Path("/var/lib/netos/initial-credentials").read_text()
+phase = os.environ.get("NETOS_UPGRADE_PHASE", "")
+credentials = Path("/root/v01-credentials" if phase else "/var/lib/netos/initial-credentials").read_text()
 password = next(line.partition(":")[2].strip() for line in credentials.splitlines() if line.startswith("Пароль:"))
-csrf = api("POST", "login", {"username": "admin", "password": password})["csrf_token"]
+session = api("POST", "login", {"username": "admin", "password": password})
+csrf = session["csrf_token"]
 base = api("GET", "config")["config"]
+if phase:
+    snapshot = Path("/root/v01-upgrade-state.json")
+    state = dict(hostname=base["system"]["hostname"], networks=[n["id"] for n in base["networks"]],
+                 revision=int(Path("/run/netosd.ready").read_text()))
+    if phase == "seed":
+        assert session["show_hints"] is True
+        assert api("PUT", "preferences", {"show_hints": False})["show_hints"] is False
+        snapshot.write_text(json.dumps(state))
+    elif phase == "verify":
+        assert session["show_hints"] is False, "lost previous user's saved preference"
+        assert state == json.loads(snapshot.read_text()), "previous active configuration changed"
+        print("Debian12 v0.1 upgrade: original login, saved preference, networks and active revision PASS")
+    else:
+        raise ValueError("unknown guest upgrade phase")
+    raise SystemExit(0)
 ip("netns", "add", client)
 ip("link", "add", "qaport", "type", "veth", "peer", "name", "qapeer", "netns", client)
 ip("-n", client, "link", "set", "qapeer", "up")

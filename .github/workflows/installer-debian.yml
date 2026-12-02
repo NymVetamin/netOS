@@ -2,11 +2,18 @@ name: installer-debian
 
 on:
   workflow_dispatch:
+    inputs:
+      upgrade_from_v01:
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       use_ci_artifact:
         type: boolean
         required: true
+      upgrade_from_v01:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,10 +54,24 @@ jobs:
       - name: Собрать системные тесты гостя
         working-directory: backend
         run: go test -c -o "$RUNNER_TEMP/netos-system.test" ./internal/system
+      - name: Получить проверенную сборку и установщик v0.1
+        if: inputs.upgrade_from_v01
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/v0.1"
+          gh release download v0.1 -p netosd-linux-amd64 -D "$RUNNER_TEMP/v0.1"
+          git fetch --no-tags --depth=1 origin refs/tags/v0.1
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = 01041039b52b2034c46a85361b1edee66a1886f1
+          git show FETCH_HEAD:install.sh > "$RUNNER_TEMP/v0.1/install.sh"
+          cd "$RUNNER_TEMP/v0.1"
+          echo '4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50  netosd-linux-amd64' > netosd-linux-amd64.sha256
+          sha256sum -c netosd-linux-amd64.sha256
       - name: Установщик в одноразовой Debian12 VM
         id: guest
         env:
           NETOS_TEST_BINARY: ${{ runner.temp }}/netosd-linux-amd64
+          NETOS_UPGRADE_FROM_V01: ${{ inputs.upgrade_from_v01 || false }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils shellcheck
@@ -62,15 +83,18 @@ jobs:
         env:
           OUTCOME: ${{ steps.guest.outcome }}
           FROM_CI: ${{ inputs.use_ci_artifact || false }}
+          UPGRADE: ${{ inputs.upgrade_from_v01 || false }}
         run: |
           cd "$RUNNER_TEMP"
           digest=$(sha256sum netosd-linux-amd64)
-          jq -n --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" --arg run "$GITHUB_RUN_ID" \
+          previous=""
+          if [[ "$UPGRADE" == true ]]; then previous=$(sha256sum v0.1/netosd-linux-amd64); fi
+          jq -n --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" --arg run "$GITHUB_RUN_ID" --arg previous "${previous%% *}" \
             --arg outcome "$OUTCOME" --argjson ci "$FROM_CI" \
-            '{sha:$sha,run_id:$run,sha256:$digest,ci_artifact:$ci,guest:"Debian 12 amd64",outcome:$outcome}' > debian-result.json
+            '{sha:$sha,run_id:$run,sha256:$digest,ci_artifact:$ci,previous_sha256:$previous,guest:"Debian 12 amd64",outcome:$outcome}' > debian-result.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:
-          name: debian-result-${{ github.sha }}
+          name: ${{ inputs.upgrade_from_v01 && 'debian-upgrade' || 'debian-result' }}-${{ github.sha }}
           path: ${{ runner.temp }}/debian-result.json
           if-no-files-found: error

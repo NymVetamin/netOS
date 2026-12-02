@@ -72,7 +72,23 @@ test ! -e /usr/local/bin/netosd
 echo 'Invalid checksum rejected before binary installation PASS'
 GUEST
 printf '%s  netosd-linux-amd64\n' "$digest" > served/netosd-linux-amd64.sha256
-for mode in fresh repeat; do
+modes=(fresh repeat)
+if [[ "${NETOS_UPGRADE_FROM_V01:-false}" == true ]]; then
+    mkdir served/v0.1
+    cp "$RUNNER_TEMP/v0.1/"netosd-linux-amd64{,.sha256} served/v0.1/
+    guest 'cat > /tmp/install-v01.sh' < "$RUNNER_TEMP/v0.1/install.sh"
+    # The historical installer validates checksums using awk interval expressions.
+    guest 'sudo apt-get update -qq && sudo apt-get install -y -qq gawk'
+    guest 'sudo bash -se' <<'GUEST'
+NETOS_BINARY_URL=http://10.0.2.2:18080/v0.1/netosd-linux-amd64 bash /tmp/install-v01.sh >/root/install-v01.log 2>&1
+test "$(sha256sum /usr/local/bin/netosd | cut -d' ' -f1)" = 4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50
+test "$(/usr/local/bin/netosd -version)" = 'netOS v0.1'
+install -m 600 /var/lib/netos/initial-credentials /root/v01-credentials
+GUEST
+    guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_PHASE=seed python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
+    modes=(upgrade repeat)
+fi
+for mode in "${modes[@]}"; do
     guest "sudo env EXPECTED_SHA=$digest MODE=$mode bash -s" <<'GUEST'
 set -euo pipefail
 # The installer prints credentials; keep its complete log inside the guest.
@@ -109,6 +125,9 @@ test -s /run/netosd.ready
 test "$(curl -kfsS --max-time 10 https://127.0.0.1:8443/api/ping)" = '{"ok":true,"service":"netos"}'
 echo "Debian12 $MODE install: SHA, service, readiness and API PASS"
 GUEST
+    if [[ "${NETOS_UPGRADE_FROM_V01:-false}" == true ]]; then
+        guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_PHASE=verify python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
+    fi
 done
 
 guest 'sudo bash -s' <<'GUEST'
