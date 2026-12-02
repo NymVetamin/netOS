@@ -102,21 +102,18 @@ jobs:
           modinfo mac80211_hwsim >/dev/null
           failed=0
           cycles=2
-          trace=
-          if [[ "$REPEAT_WIFI" == true ]]; then
-            cycles=20
-            sudo modprobe bridge
-            trace=/sys/kernel/tracing/instances/netos-wifi
-            sudo mkdir "$trace"
-            trap 'sudo rmdir "$trace"' EXIT
-            printf '%s\n' br_add_if br_del_if | sudo tee "$trace/set_ftrace_filter" >/dev/null
-            echo function | sudo tee "$trace/current_tracer" >/dev/null
-          fi
+          if [[ "$REPEAT_WIFI" == true ]]; then cycles=20; fi
+          sudo modprobe bridge
+          trace=/sys/kernel/tracing/instances/netos-wifi
+          sudo mkdir "$trace"
+          trap 'sudo rmdir "$trace"' EXIT
+          printf '%s\n' br_add_if br_del_if | sudo tee "$trace/set_ftrace_filter" >/dev/null
+          echo function | sudo tee "$trace/current_tracer" >/dev/null
           for ((i=0; i<=cycles; i++)); do
             test=HostapdLifecycle
             if (( i == 0 )); then test=SelectedRadioPowerDiscovery; fi
             echo "Wi-Fi: $test ($i/$cycles)"
-            if [[ -n "$trace" ]]; then sudo tee "$trace/trace" </dev/null >/dev/null; fi
+            sudo tee "$trace/trace" </dev/null >/dev/null
             probe=0
             if [[ "$REPEAT_WIFI" == true && "$i" == 1 ]]; then probe=1; fi
             sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_WIFI_NETWORKD_PROBE="$probe" NETOS_WIFI_TRACE="$trace" \
