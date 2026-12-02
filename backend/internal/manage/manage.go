@@ -2010,7 +2010,10 @@ func (m *Manager) captureDefaultRoutes(ctx context.Context) []defaultRoute {
 // restoreNetworking returns both persistent ownership and live connectivity.
 // A failed handover must retain the binary, database and baseline for retry.
 func (m *Manager) restoreNetworking(ctx context.Context, links []string, ifupdownMode bool, saved []defaultRoute, baseline *systemBaseline, needDefault bool, uplink managementUplink) error {
-	m.quiet(ctx, "networkctl", "reload")
+	dhcpUplink := baseline.hadNetworkdDHCPDefault(uplink.device)
+	if !dhcpUplink {
+		m.quiet(ctx, "networkctl", "reload")
+	}
 	restored, err := m.restoreOriginalNetworkServices(ctx, baseline)
 	if err != nil {
 		return m.networkRestoreFailure(ctx, saved, uplink, err)
@@ -2018,9 +2021,14 @@ func (m *Manager) restoreNetworking(ctx context.Context, links []string, ifupdow
 	// Do not reactivate networkd through its socket after restoring an
 	// originally inactive service, or let it race the restored ifupdown owner.
 	if !restored || (baseline != nil && serviceWasActive(baseline.NetworkServices["systemd-networkd.service"])) {
-		m.quiet(ctx, "networkctl", "reload")
+		reloadErr := m.Run(ctx, command{name: "networkctl", args: []string{"reload"}, silent: true})
 		for _, link := range links {
 			if _, err := os.Stat(m.sys("/sys/class/net/" + link)); err != nil {
+				continue
+			}
+			// Reload starts DHCP on the restored profile. Reconfiguring the
+			// uplink again can tear down the lease and its working default.
+			if dhcpUplink && link == uplink.device && reloadErr == nil && m.waitDefaultRoute(ctx, 20, "dev", link, "proto", "dhcp") {
 				continue
 			}
 			m.quiet(ctx, "networkctl", "reconfigure", link)
@@ -2066,12 +2074,13 @@ func (m *Manager) networkRestoreFailure(ctx context.Context, saved []defaultRout
 // waitDefaultRoute ждёт появления дефолтного маршрута, опрашивая таблицу раз в
 // секунду. DHCP-аренда приходит не мгновенно, а проверять сразу после
 // reconfigure означало бы объявить восстановление неудачным раньше времени.
-func (m *Manager) waitDefaultRoute(ctx context.Context, attempts int) bool {
+func (m *Manager) waitDefaultRoute(ctx context.Context, attempts int, filters ...string) bool {
+	args := append([]string{"-4", "route", "show", "default"}, filters...)
 	for i := 0; ; i++ {
 		if ctx.Err() != nil {
 			return false
 		}
-		out, err := m.Output(ctx, "ip", "-4", "route", "show", "default")
+		out, err := m.Output(ctx, "ip", args...)
 		if err == nil && usableDefaultRoute(out) {
 			return true
 		}

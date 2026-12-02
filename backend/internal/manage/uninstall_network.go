@@ -14,6 +14,30 @@ func serviceWasActive(state serviceBaseline) bool {
 	return state.Active == "active" || state.Active == "activating" || state.Active == "reloading"
 }
 
+func (b *systemBaseline) hadNetworkdDHCPDefault(dev string) bool {
+	if dev == "" || b == nil || !serviceWasActive(b.NetworkServices["systemd-networkd.service"]) {
+		return false
+	}
+	for _, line := range b.DefaultRoutes4 {
+		fields := strings.Fields(line)
+		var device, proto string
+		for i := 1; i+1 < len(fields); i++ {
+			switch fields[i] {
+			case "dev":
+				i++
+				device = fields[i]
+			case "proto":
+				i++
+				proto = fields[i]
+			}
+		}
+		if device == dev && proto == "dhcp" {
+			return true
+		}
+	}
+	return false
+}
+
 // Generated network files have already been removed and original ifupdown
 // files restored. Only now may the previous network owner read its config.
 func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemBaseline) (bool, error) {

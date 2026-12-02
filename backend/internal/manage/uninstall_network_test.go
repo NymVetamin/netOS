@@ -158,6 +158,61 @@ func TestRestoreNetworkdUnmasksBeforeStartingAndDoesNotStartIfupdown(t *testing.
 	}
 }
 
+func TestUninstallNetworkdPreservesRestoredDHCPDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, baselineRoute string
+		lease               bool
+		reloads, wanChanges int
+	}{
+		{"DHCP lease returns", "default via 192.0.2.1 dev wan0 proto dhcp", true, 1, 0},
+		{"DHCP needs explicit reconfigure", "default via 192.0.2.1 dev wan0 proto dhcp", false, 1, 1},
+		{"different DHCP uplink", "default via 192.0.2.1 dev wan1 proto dhcp", true, 2, 1},
+		{"original static default", "default via 192.0.2.1 dev wan0 proto static", true, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := testManager()
+			sandbox(t, m)
+			links := []string{"lan0", "wan0"}
+			for _, link := range links {
+				if err := os.MkdirAll(m.sys("/sys/class/net/"+link), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b := &systemBaseline{DefaultRoutes4: []string{tc.baselineRoute}, NetworkServices: map[string]serviceBaseline{
+				"systemd-networkd.service": {Active: "active", Enabled: "enabled"},
+			}}
+			var reloads, wanChanges, lanChanges, leaseReads int
+			m.Run = func(_ context.Context, c command) error {
+				switch c.name + " " + strings.Join(c.args, " ") {
+				case "networkctl reload":
+					reloads++
+				case "networkctl reconfigure wan0":
+					wanChanges++
+				case "networkctl reconfigure lan0":
+					lanChanges++
+				}
+				return nil
+			}
+			m.Output = func(_ context.Context, name string, args ...string) (string, error) {
+				switch name + " " + strings.Join(args, " ") {
+				case "ip -4 route show default dev wan0 proto dhcp":
+					leaseReads++
+					if tc.lease && leaseReads > 1 {
+						return "default via 192.0.2.1 dev wan0", nil
+					}
+				case "ip -4 route show default":
+					return "default via 192.0.2.1 dev wan0", nil
+				}
+				return "", nil
+			}
+			err := m.restoreNetworking(context.Background(), links, false, nil, b, true, managementUplink{device: "wan0"})
+			if err != nil || reloads != tc.reloads || wanChanges != tc.wanChanges || lanChanges != 1 {
+				t.Fatalf("restore=%v reloads=%d reconfigure WAN=%d LAN=%d", err, reloads, wanChanges, lanChanges)
+			}
+		})
+	}
+}
+
 func TestNetworkRestoreFailureRecoversAddressBeforeGateway(t *testing.T) {
 	m, out := testManager()
 	linkUp, addressed, routed := false, false, false

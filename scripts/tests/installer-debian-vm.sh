@@ -344,6 +344,11 @@ printf '[Match]\nName=%s\n[Network]\nDHCP=ipv4\n[DHCPv4]\nUseRoutes=no\nUseGatew
 GUEST
     else
         echo 'uninstall=FAIL' >> "$GITHUB_OUTPUT"
+        guest 'sudo bash -se' <<'GUEST'
+set -o pipefail
+dev=$(ip -j -4 route get 192.0.2.1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["dev"])')
+systemd-run --unit=qa-dhcp-default --property=Type=exec /usr/bin/stdbuf -oL /usr/sbin/ip -o -4 monitor route dev "$dev"
+GUEST
     fi
     # Keep the CLI exit status across a possible SSH disconnect during network restoration.
     for unit in "${units[@]}" qa-netos-removal-retry; do
@@ -428,6 +433,15 @@ GUEST
         echo 'uninstall_retry=PASS' >> "$GITHUB_OUTPUT"
         echo 'Debian12 full uninstall recovered on retry after initial failure'
     else
+        guest 'sudo bash -se' <<'GUEST'
+set -o pipefail
+systemctl is-active --quiet qa-dhcp-default
+journalctl -b -u qa-dhcp-default --no-pager -o cat | awk '
+    / proto dhcp( |$)/ && $1 == "default" { returned = 1 }
+    / proto dhcp( |$)/ && $1 == "Deleted" && $2 == "default" && returned { lost = 1 }
+    END { print "DHCP default returned=" returned+0 " lost-after-return=" lost+0; exit (!returned || lost) }
+'
+GUEST
         echo 'uninstall=PASS' >> "$GITHUB_OUTPUT"
         echo 'Debian12 full uninstall: CLI, cleanup, original uplink, SSH and external fixture PASS'
     fi
