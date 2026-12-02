@@ -29,7 +29,8 @@ func TestIntegrationXrayInstallAndLifecycle(t *testing.T) {
 	if os.Getenv("NETOS_INTEGRATION") != "1" || os.Geteuid() != 0 {
 		t.Skip("NETOS_INTEGRATION=1 and root are required")
 	}
-	rel := externalReleases["xray"]
+	// Latest release selection has its own mandatory network test.
+	rel := xrayFixture.release()
 	if _, err := os.Stat(rel.Target); err == nil {
 		t.Skipf("refusing to overwrite an existing %s", rel.Target)
 	} else if !os.IsNotExist(err) {
@@ -37,17 +38,6 @@ func TestIntegrationXrayInstallAndLifecycle(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	// Версию и SHA256 продукт берёт из последнего релиза перед установкой
-	// (installExternal), в таблице их нет. Тест идёт тем же путём.
-	rel, err := latestRelease(ctx, rel)
-	if err != nil {
-		// Адреса раннеров общие, и анонимный лимит API GitHub выбирают все
-		// подряд. Это чужой отказ, а не ошибка netOS; любая другая — падение.
-		if text := err.Error(); strings.HasSuffix(text, "HTTP 403") || strings.HasSuffix(text, "HTTP 429") {
-			t.Skipf("API релизов GitHub ограничил запросы: %v", err)
-		}
-		t.Fatal(err)
-	}
 	componentSubsystem := New(system.NewExec(), quietLogger{})
 	if err := componentSubsystem.installRelease(ctx, "xray", rel); err != nil {
 		t.Fatal(err)
