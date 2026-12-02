@@ -47,7 +47,17 @@ func TestAdministratorsHaveIndependentDrafts(t *testing.T) {
 		return out
 	}
 	a, b := get("alice"), get("bob")
+	checkCredentials := func(user, username, password string) {
+		t.Helper()
+		w := request(user, "POST", "/api/socks/credentials", nil, 0)
+		var got struct{ Username, Password string }
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" ||
+			json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Username != username || got.Password != password {
+			t.Fatalf("unexpected SOCKS credentials response for %s (status %d)", user, w.Code)
+		}
+	}
 	a.Config.System.Hostname = "alice-router"
+	a.Config.Socks.Username, a.Config.Socks.Password = "alice-proxy", "alice-fixture"
 	if w := request("alice", "PUT", "/api/config", a.Config, a.DraftVersion); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
@@ -55,6 +65,7 @@ func TestAdministratorsHaveIndependentDrafts(t *testing.T) {
 		t.Fatal("another administrator sees Alice's draft")
 	}
 	b.Config.System.Hostname = "bob-router"
+	b.Config.Socks.Username, b.Config.Socks.Password = "bob-proxy", "bob-fixture"
 	if w := request("bob", "PUT", "/api/config", b.Config, b.DraftVersion); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
@@ -62,12 +73,20 @@ func TestAdministratorsHaveIndependentDrafts(t *testing.T) {
 		t.Fatal("stale same-user edit accepted")
 	}
 	a = get("alice")
+	if a.Config.Socks.Password != "" || !a.Config.Socks.SecretsSet["password"] {
+		t.Fatal("ordinary configuration response did not mask the saved password")
+	}
+	checkCredentials("alice", "alice-proxy", "alice-fixture")
+	checkCredentials("bob", "bob-proxy", "bob-fixture")
 	if w := request("alice", "POST", "/api/config/discard", nil, a.DraftVersion); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
 	if got := get("bob"); !got.Dirty || got.Config.System.Hostname != "bob-router" {
 		t.Fatal("discard changed another user's draft")
 	}
+	base := s.Engine.Current().Socks
+	checkCredentials("alice", base.Username, base.Password)
+	checkCredentials("bob", "bob-proxy", "bob-fixture")
 	revisionConfig := *s.Engine.Current()
 	revisionConfig.System.Hostname = "restored-alice"
 	id, err := s.Store.CreateRevision(&revisionConfig, "alice", "restore isolation")

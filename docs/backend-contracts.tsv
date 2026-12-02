@@ -1,6 +1,6 @@
 package	test	expected
 internal/store	TestHistoricalDatabaseUpgrade	Открытие и повторный запуск с прежними схемами SQLite сохраняют активную ревизию, пользователя, права и записанные настройки панели
-internal/api	TestAdministratorsHaveIndependentDrafts	Две административные сессии изолируют сохранение, сброс и восстановление черновиков; устаревшие правки отклоняются
+internal/api	TestAdministratorsHaveIndependentDrafts	Две сессии изолируют сохранение, сброс, восстановление и показ данных SOCKS из личных черновиков; устаревшие правки отклоняются
 cmd/netosd	TestCLIOutputAndSubsystemRegistration	Все этапы из реестра зарегистрированы в демоне ровно один раз и соответствуют порядку применения
 cmd/netosd	TestMainCLIEndToEnd	Штатные команды CLI выдают предусмотренный результат
 cmd/netosd	TestStartupRequiresRecordedActiveRevision	Готовность требует существующей успешно активированной ревизии, после отказа базы запуск можно повторить
