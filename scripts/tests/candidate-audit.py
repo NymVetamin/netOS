@@ -102,7 +102,12 @@ class CandidateAuditTest(unittest.TestCase):
             clean.mkdir()
             (clean / "debian-result.json").write_text(json.dumps({**data, "previous_sha256": ""}))
             group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result"]
-            self.assertEqual(group["open"], {"debian-result": "INVALID"})
+            self.assertEqual(group["open"], {"debian-result": "INVALID", "full uninstall": "NOT RUN"})
+            for outcome, expected in (("", "NOT RUN"), ("FAIL", "FAIL"), ("PASS", "PASS")):
+                clean_data = {**data, "previous_sha256": "", "outcome": "success", "upgrade_retry": "", "uninstall": outcome}
+                (clean / "debian-result.json").write_text(json.dumps(clean_data))
+                group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result"]
+                self.assertEqual(group["cases"]["full uninstall"], expected)
             binary.write_bytes(b"other")
             self.assertEqual(result()["open"], invalid)
             binary.write_bytes(b"candidate")

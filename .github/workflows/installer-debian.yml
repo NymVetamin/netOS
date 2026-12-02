@@ -144,6 +144,7 @@ jobs:
           FROM_CI: ${{ inputs.use_ci_artifact || false }}
           UPGRADE: ${{ inputs.upgrade_from_v01 || false }}
           UPGRADE_RETRY: ${{ steps.guest.outputs.upgrade_retry }}
+          UNINSTALL: ${{ steps.guest.outputs.uninstall }}
         run: |
           cd "$RUNNER_TEMP"
           digest=$(sha256sum "$ASSET")
@@ -151,9 +152,9 @@ jobs:
           if [[ "$UPGRADE" == true ]]; then previous=$(sha256sum "v0.1/$ASSET"); fi
           jq -n --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" --arg run "$GITHUB_RUN_ID" --arg previous "${previous%% *}" \
             --arg outcome "$OUTCOME" --arg guest "Debian 12 ${ASSET##*-}" --argjson ci "$FROM_CI" \
-            --arg retry "$UPGRADE_RETRY" \
+            --arg retry "$UPGRADE_RETRY" --arg uninstall "$UNINSTALL" \
             --arg version "$EXPECTED_VERSION" \
-            '{sha:$sha,run_id:$run,sha256:$digest,version:$version,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,outcome:$outcome,upgrade_retry:$retry}' > debian-result.json
+            '{sha:$sha,run_id:$run,sha256:$digest,version:$version,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,outcome:$outcome,upgrade_retry:$retry,uninstall:$uninstall}' > debian-result.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:

@@ -68,6 +68,12 @@ if (( boot_status )); then
     exit "$boot_status"
 fi
 guest "test \"\$(dpkg --print-architecture)\" = '$arch'"
+default_path() {
+    guest 'ip -j -4 route get 192.0.2.1' | python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["gateway"], r["dev"])'
+}
+if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == false ]]; then
+    initial_route=$(default_path)
+fi
 guest 'cat > /tmp/install.sh' < "$repo/install.sh"
 mkdir served
 cp "$NETOS_TEST_BINARY" "served/$asset"
@@ -299,5 +305,40 @@ if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
     ssh "${ssh_args[@]}" -o ExitOnForwardFailure=yes -fN -L 127.0.0.1:18443:127.0.0.1:8443 debian@127.0.0.1
     guest 'sudo test ! -e /var/lib/netos/initial-credentials && sudo cat /run/netos-ui-credentials && sudo rm /run/netos-ui-credentials' | PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" \
         "$RUNNER_TEMP/installed-ui/bin/python" "$repo/scripts/tests/debian-panel.py" "$RUNNER_TEMP/installed-pages.json" "$digest"
+fi
+if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == false ]]; then
+    echo 'uninstall=FAIL' >> "$GITHUB_OUTPUT"
+    # Keep the CLI exit status across a possible SSH disconnect during network restoration.
+    guest 'sudo systemd-run --no-block --unit=qa-netos-removal --property=Type=oneshot --property=RemainAfterExit=yes --setenv="SSH_CONNECTION=$SSH_CONNECTION" /usr/local/bin/netos uninstall --yes --no-backup'
+    deadline=$((SECONDS + 480))
+    state=""
+    while (( SECONDS < deadline )); do
+        state=$(guest 'systemctl show qa-netos-removal -p SubState --value') || state=""
+        case "$state" in exited|failed) break ;; esac
+        sleep 3
+    done
+    if [[ "$state" != exited ]]; then
+        guest 'systemctl show qa-netos-removal -p Result -p ExecMainStatus' || true
+        # Show command names only; the transcript also contains network configuration.
+        guest "sudo sed -nE 's/^[^ ]+ > ([[:alnum:]_-]+) .*/uninstall command: \1/p' /var/log/netos-uninstall.log | tail -10" || true
+        echo "Uninstall did not finish successfully: $state" >&2
+        exit 1
+    fi
+    guest 'sudo bash -se' <<'GUEST'
+test "$(systemctl show qa-netos-removal -p ExecMainStatus --value)" = 0
+test "$(systemctl show netosd.service -p LoadState --value)" = not-found
+test "$(stat -c '%a' /var/log/netos-uninstall.log)" = 600
+grep -q 'Завершение удаления: <nil>$' /var/log/netos-uninstall.log
+listeners=$(ss -H -ltn 'sport = :8443')
+test -z "$listeners"
+for path in /usr/local/bin/netos /usr/local/bin/netosd /etc/systemd/system/netosd.service /var/lib/netos /etc/netos /var/log/netos; do
+    if [[ -e "$path" || -L "$path" ]]; then echo "Uninstall left $path" >&2; exit 1; fi
+done
+GUEST
+    [[ "$(default_path)" == "$initial_route" ]] || { echo "Default gateway or interface changed after uninstall" >&2; exit 1; }
+    remote_digest=$(guest "python3 -c 'from urllib.request import urlopen; print(urlopen(\"http://10.0.2.2:18080/$asset.sha256\", timeout=10).read().decode().split()[0])'")
+    [[ "$remote_digest" == "$digest" ]]
+    echo 'uninstall=PASS' >> "$GITHUB_OUTPUT"
+    echo 'Debian12 full uninstall: CLI, cleanup, original uplink, SSH and external fixture PASS'
 fi
 exit "$((system_failed || upgrade_failed))"

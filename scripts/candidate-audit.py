@@ -136,6 +136,8 @@ def summarize(directory, sha, run, workflows, version):
             yield name, "INVALID"
             return
         yield name, {"success": "PASS", "failure": "FAIL"}.get(data["outcome"], "NOT RUN")
+        if name == "debian-result":
+            yield "full uninstall", data.get("uninstall") or "NOT RUN"
 
     def panel():
         data = report("installed-pages")
@@ -167,7 +169,8 @@ def summarize(directory, sha, run, workflows, version):
         record("binary-" + arch, binary(arch), {"netosd-linux-" + arch})
         for upgrade in (False, True):
             name = ("debian-upgrade" if upgrade else "debian-result") + ("-arm64" if arch == "arm64" else "")
-            record(name, guest(name, arch, upgrade), {name})
+            expected = {name, "full uninstall"} if name == "debian-result" else {name}
+            record(name, guest(name, arch, upgrade), expected)
     record("installed-pages", panel(), registry("page-contracts.tsv", "page") |
            {"installed binary", "served panel files", "browser session", "saved draft discard"})
     record("workflows", ((name, {"success": "PASS", "failure": "FAIL"}.get(workflows[name]["result"], "NOT RUN"))
