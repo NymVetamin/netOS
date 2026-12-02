@@ -34,7 +34,8 @@ export default defineConfig({
       output: {
         entryFileNames: "app.js",
         chunkFileNames: "app-[name].js",
-        assetFileNames: "app.[ext]",
+        // Numbered font names depend on the order Rollup receives the files.
+        assetFileNames: ({ names }) => names.some(name => /\.woff2?$/.test(name)) ? "[name][extname]" : "app.[ext]",
       },
     },
   },
