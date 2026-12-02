@@ -97,6 +97,22 @@ class ContractTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker["report"](rows, [])
 
+    def test_repeat_requires_distinct_completed_packages(self):
+        test = contract["test"]
+        package = contract["package"]
+        def verify(events):
+            lines = [json.dumps(dict(Package=checker["MODULE"] + package, Test=name, Action=action))
+                     for name, action in events]
+            row = checker["report"]([contract], lines, min_passes=(package, test, 2))[0]
+            return row["status"], row["confirmed_passes"], row["required_passes"]
+        success = [(test, "pass"), ("", "pass")]
+        self.assertEqual(verify(success), ("NOT RUN", 1, 2))
+        self.assertEqual(verify([(test, "pass")] + success), ("NOT RUN", 1, 2))
+        self.assertEqual(verify(success * 2), ("PASS", 2, 2))
+        self.assertEqual(verify(success + [(test, "pass")]), ("NOT RUN", 1, 2))
+        self.assertEqual(verify(success + [(test + "/child", "skip")] + success), ("SKIP", 1, 2))
+        self.assertEqual(verify(success * 2 + [(test, "fail"), ("", "fail")]), ("FLAKY", 2, 2))
+
     def test_failed_subtest_location_excludes_output_text(self):
         events = []
         for action, child, output in [("output", "a", "    a_test.go:12: private fixture"),

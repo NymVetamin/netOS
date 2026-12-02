@@ -21,6 +21,8 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-latest
+    env:
+      WIFI_CYCLES: ${{ inputs.repeat_wifi && '20' || '2' }}
     # Эти тесты строят сеть из veth и правил ядра и отказываются работать в
     # пространстве имён самой машины: там они задели бы её сеть. Остальные,
     # наоборот, проверяют настоящий systemd-networkd, который живёт только в
@@ -101,18 +103,16 @@ jobs:
           fi
           modinfo mac80211_hwsim >/dev/null
           failed=0
-          cycles=2
-          if [[ "$REPEAT_WIFI" == true ]]; then cycles=20; fi
           sudo modprobe bridge
           trace=/sys/kernel/tracing/instances/netos-wifi
           sudo mkdir "$trace"
           trap 'sudo rmdir "$trace"' EXIT
           printf '%s\n' br_add_if br_del_if | sudo tee "$trace/set_ftrace_filter" >/dev/null
           echo function | sudo tee "$trace/current_tracer" >/dev/null
-          for ((i=0; i<=cycles; i++)); do
+          for ((i=0; i<=WIFI_CYCLES; i++)); do
             test=HostapdLifecycle
             if (( i == 0 )); then test=SelectedRadioPowerDiscovery; fi
-            echo "Wi-Fi: $test ($i/$cycles)"
+            echo "Wi-Fi: $test ($i/$WIFI_CYCLES)"
             sudo tee "$trace/trace" </dev/null >/dev/null
             probe=0
             if [[ "$REPEAT_WIFI" == true && "$i" == 1 ]]; then probe=1; fi
@@ -248,7 +248,8 @@ jobs:
           done > dedicated.jsonl
           cd "$GITHUB_WORKSPACE"
           python3 scripts/backend-contracts.py "$RUNNER_TEMP/dedicated.jsonl" "$RUNNER_TEMP/linux-integration.json" \
-            --contracts docs/linux-integration-contracts.tsv --sha "$GITHUB_SHA"
+            --contracts docs/linux-integration-contracts.tsv --sha "$GITHUB_SHA" \
+            --min-passes internal/subsys/wifi TestIntegrationHostapdLifecycle "$WIFI_CYCLES"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}

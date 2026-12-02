@@ -26,7 +26,7 @@ def discovered_tests(lines):
     return names
 
 
-def report(contracts, events, discovered=()):
+def report(contracts, events, discovered=(), min_passes=None):
     results = {}
     for row in contracts:
         key = (MODULE + row["package"], row["test"])
@@ -35,16 +35,29 @@ def report(contracts, events, discovered=()):
         results[key] = {"expected": row["expected"], "outcomes": set()}
     if not results:
         raise ValueError("empty contract registry")
+    if min_passes is not None:
+        package, test, count = min_passes
+        key = (MODULE + package, test)
+        if key not in results or int(count) < 1:
+            raise ValueError("minimum pass count requires a registered scenario and a positive count")
+        results[key].update(required_passes=int(count), confirmed_passes=0)
     for key in sorted(discovered):
         if key not in results:
             results[key] = {"expected": None, "outcomes": set()}
 
     pending = {}
+    partial_repeat = False
 
     def finish(package, success):
+        nonlocal partial_repeat
         for test, action in pending.pop(package, {}).items():
-            outcomes = results[package, test]["outcomes"]
-            outcomes.add("pass" if success and action == "pass" else "incomplete")
+            row = results[package, test]
+            passed = success and action == "pass"
+            row["outcomes"].add("pass" if passed else "incomplete")
+            if passed and "required_passes" in row and not partial_repeat:
+                row["confirmed_passes"] += 1
+        if min_passes and package == MODULE + min_passes[0]:
+            partial_repeat = False
 
     locations = {}
     for line in events:
@@ -77,6 +90,8 @@ def report(contracts, events, discovered=()):
             if result is not None:
                 if action != "pass":
                     result["outcomes"].add(action)
+                    if "required_passes" in result:
+                        partial_repeat = True
                 if action == "skip" and candidate != name:
                     result.setdefault("skipped_subtests", []).append(name[len(candidate) + 1:])
                 if action == "fail" and location:
@@ -96,6 +111,10 @@ def report(contracts, events, discovered=()):
         else:
             status = "NOT RUN"
         record = dict(package=package.removeprefix(MODULE), test=test, status=status)
+        if "required_passes" in result:
+            record.update(required_passes=result["required_passes"], confirmed_passes=result["confirmed_passes"])
+            if status == "PASS" and result["confirmed_passes"] < result["required_passes"]:
+                record["status"] = "NOT RUN"
         if result["expected"] is not None:
             record["expected"] = result["expected"]
         if "skipped_subtests" in result:
@@ -114,6 +133,8 @@ def main():
     scope.add_argument("--listed", type=Path, help="full list from the ordinary backend run")
     scope.add_argument("--contracts", type=Path, help="required scenarios for a dedicated environment")
     parser.add_argument("--sha", required=True, help="commit checked out when the run started")
+    parser.add_argument("--min-passes", nargs=3, metavar=("PACKAGE", "TEST", "COUNT"),
+                        help="require separate successful package runs for one registered scenario")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.sha):
         parser.error("--sha requires a full commit SHA")
@@ -123,7 +144,7 @@ def main():
             discovered = discovered_tests(listing)
     with (args.contracts or ROOT / "docs/backend-contracts.tsv").open(encoding="utf-8") as registry:
         with args.events.open(encoding="utf-8-sig") as events:
-            rows = report(csv.DictReader(registry, delimiter="\t"), events, discovered)
+            rows = report(csv.DictReader(registry, delimiter="\t"), events, discovered, args.min_passes)
     mandatory = [row for row in rows if "expected" in row]
     metadata = dict(sha=args.sha,
         os=platform.system(), arch=platform.machine(), scenarios=mandatory,
