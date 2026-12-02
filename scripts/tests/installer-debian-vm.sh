@@ -71,8 +71,23 @@ guest "test \"\$(dpkg --print-architecture)\" = '$arch'"
 default_path() {
     guest 'ip -j -4 route get 192.0.2.1' | python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["gateway"], r["dev"])'
 }
+network_owners() {
+    guest 'sudo bash -se' <<'GUEST'
+set -o pipefail
+for unit in networking.service systemd-networkd.service systemd-networkd.socket; do
+    if systemctl is-active --quiet "$unit"; then active=yes; else
+        case $? in 3|4) active=no ;; *) exit 1 ;; esac
+    fi
+    printf '%s=%s ' "$unit" "$active"
+done
+dev=$(ip -j -4 route get 192.0.2.1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["dev"])')
+if command -v ifquery >/dev/null && ifquery --state "$dev" >/dev/null 2>&1; then echo 'uplink-ifup=yes'; else echo 'uplink-ifup=no'; fi
+GUEST
+}
 if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == false ]]; then
     initial_route=$(default_path)
+    initial_owners=$(network_owners)
+    echo "Initial network owners: $initial_owners"
 fi
 guest 'cat > /tmp/install.sh' < "$repo/install.sh"
 mkdir served
@@ -330,6 +345,14 @@ if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == false ]]; then
         if [[ "$state" == exited ]]; then break; fi
         guest "systemctl show $unit -p Result -p ExecMainStatus" || true
         guest 'sudo awk -f - /var/log/netos-uninstall.log' < "$repo/scripts/tests/uninstall-result.awk" || true
+        network_owners || true
+        guest "sudo bash -s -- $unit" <<'GUEST' || true
+since=$(systemctl show "$1" -p ExecMainStartTimestamp --value)
+if [[ -n "$since" ]]; then
+    journalctl -b --since="$since" --no-pager -o cat SYSLOG_IDENTIFIER=dhclient + _SYSTEMD_UNIT=networking.service + _SYSTEMD_UNIT=systemd-networkd.service |
+        grep -Eo 'DHCPDISCOVER|DHCPOFFER|DHCPREQUEST|DHCPACK|DHCPNAK|No DHCPOFFERS received|Gained carrier|Lost carrier|DHCPv4 lease lost|DHCPv4 address' | uniq -c
+fi
+GUEST
         if route=$(default_path); then
             if [[ "$route" == "$initial_route" ]]; then echo 'Original default route present'; else echo 'Original default route missing'; fi
         else
@@ -353,7 +376,10 @@ done
 GUEST
     check_original_uplink() {
         [[ "$(default_path)" == "$initial_route" ]] || { echo "Default gateway or interface changed after uninstall" >&2; return 1; }
-        local remote_digest
+        local owners remote_digest
+        owners=$(network_owners) || return 1
+        echo "Restored network owners: $owners"
+        [[ "$owners" == "$initial_owners" ]] || return 1
         remote_digest=$(guest "python3 -c 'from urllib.request import urlopen; print(urlopen(\"http://10.0.2.2:18080/$asset.sha256\", timeout=10).read().decode().split()[0])'") || return 1
         [[ "$remote_digest" == "$digest" ]]
     }
@@ -375,7 +401,7 @@ GUEST
         if (( SECONDS >= deadline )); then echo 'Guest did not return over SSH with a new boot ID' >&2; exit 1; fi
         sleep 2
     done
-    guest 'test "$(systemctl show netosd.service -p LoadState --value)" = not-found'
+    guest 'set -e; sudo timeout 90 cloud-init status --wait; test "$(systemctl show netosd.service -p LoadState --value)" = not-found'
     check_original_uplink
     echo 'uninstall_reboot=PASS' >> "$GITHUB_OUTPUT"
     echo 'Debian12 after uninstall: new boot, SSH, original uplink and external fixture PASS'
