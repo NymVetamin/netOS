@@ -93,9 +93,37 @@ phase = os.environ.get("NETOS_UPGRADE_PHASE", "")
 upgraded = bool(phase) or os.environ.get("NETOS_UPGRADE_FROM_V01") == "true"
 credentials = Path("/root/v01-credentials" if upgraded else "/var/lib/netos/initial-credentials").read_text()
 password = next(line.partition(":")[2].strip() for line in credentials.splitlines() if line.startswith("Пароль:"))
-session = api("POST", "login", {"username": "admin", "password": password})
+
+
+def login():
+    return api("POST", "login", {"username": "admin", "password": password})
+
+
+session = login()
 csrf = session["csrf_token"]
 base = api("GET", "config")["config"]
+if phase == "backup-restore":
+    assert session["show_hints"] is False, "expected the preference saved before upgrade"
+    ready = Path("/run/netosd.ready")
+    with sqlite3.connect("file:/var/lib/netos/netos.db?mode=ro", uri=True) as db:
+        active_revisions = db.execute("SELECT id FROM revisions WHERE state='active'").fetchall()
+    directory = Path("/var/backups/netos")
+    previous = set(directory.glob("netos-*.tar.gz"))
+    subprocess.run(["netos", "backup"], check=True, stdout=subprocess.DEVNULL)
+    archives = set(directory.glob("netos-*.tar.gz")) - previous
+    assert len(archives) == 1, "expected one new backup"
+    archive = archives.pop()
+    assert archive.is_file() and archive.stat().st_mode & 0o777 == 0o600, "backup permissions changed"
+    csrf = login()["csrf_token"]
+    assert api("PUT", "preferences", {"show_hints": True})["show_hints"] is True
+    assert api("GET", "session")["show_hints"] is True
+    subprocess.run(["netos", "restore", str(archive), "--yes"], check=True, stdout=subprocess.DEVNULL)
+    assert login()["show_hints"] is False, "selected backup did not restore account settings"
+    restored = api("GET", "config")
+    assert not restored["dirty"] and not restored["pending_confirmation"] and restored["config"] == base
+    assert active_revisions == [(int(ready.read_text()),)], "restored revision differs from backup"
+    print("Debian12 upgraded CLI backup/restore: original login, saved preference, configuration and revision PASS")
+    raise SystemExit(0)
 if phase:
     snapshot = Path("/root/v01-upgrade-state.json")
     state = dict(hostname=base["system"]["hostname"], networks=[n["id"] for n in base["networks"]],

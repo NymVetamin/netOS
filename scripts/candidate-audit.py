@@ -138,6 +138,8 @@ def summarize(directory, sha, run, workflows, version):
         yield name, {"success": "PASS", "failure": "FAIL"}.get(data["outcome"], "NOT RUN")
         if name == "debian-result":
             yield "full uninstall", data.get("uninstall") or "NOT RUN"
+        elif name == "debian-upgrade":
+            yield "CLI backup and restore", data.get("backup_restore") or "NOT RUN"
 
     def panel():
         data = report("installed-pages")
@@ -169,7 +171,9 @@ def summarize(directory, sha, run, workflows, version):
         record("binary-" + arch, binary(arch), {"netosd-linux-" + arch})
         for upgrade in (False, True):
             name = ("debian-upgrade" if upgrade else "debian-result") + ("-arm64" if arch == "arm64" else "")
-            expected = {name, "full uninstall"} if name == "debian-result" else {name}
+            expected = {name}
+            if arch == "amd64":
+                expected.add("CLI backup and restore" if upgrade else "full uninstall")
             record(name, guest(name, arch, upgrade), expected)
     record("installed-pages", panel(), registry("page-contracts.tsv", "page") |
            {"installed binary", "served panel files", "browser session", "saved draft discard"})
