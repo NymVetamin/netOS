@@ -107,7 +107,9 @@ jobs:
             test=HostapdLifecycle
             if (( i == 0 )); then test=SelectedRadioPowerDiscovery; fi
             echo "Wi-Fi: $test ($i/$cycles)"
-            sudo --preserve-env=PATH env NETOS_INTEGRATION=1 \
+            probe=0
+            if [[ "$REPEAT_WIFI" == true && "$i" == 1 ]]; then probe=1; fi
+            sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_WIFI_NETWORKD_PROBE="$probe" \
               "$(command -v go)" test ./internal/subsys/wifi -run "^TestIntegration${test}$" -count=1 -json \
               | tee -a "$RUNNER_TEMP/wifi.jsonl" | jq -rj '.Output // empty' || failed=1
           done

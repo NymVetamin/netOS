@@ -156,6 +156,29 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 	if err := s.Health(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("NETOS_WIFI_NETWORKD_PROBE") == "1" {
+		target := device + "-n2"
+		masters := func() []string {
+			return []string{masterOf(device), masterOf(device + "-n1"), masterOf(target), masterOf(device + "-n3")}
+		}
+		before := masters()
+		for _, master := range before {
+			if master != bridge {
+				t.Fatalf("BSS bridge membership before networkctl: %q", before)
+			}
+		}
+		if out, err := runner.Run(ctx, "networkctl", "reconfigure", target); err != nil {
+			t.Fatalf("reconfigure %s: %s (%v)", target, out, err)
+		}
+		// networkctl acknowledges scheduling before networkd finishes.
+		time.Sleep(3 * time.Second)
+		after := masters()
+		if err := s.Health(ctx, cfg); err != nil {
+			t.Fatalf("networkctl reconfigure %s: bridge membership before=%q after=%q final=%q: %v",
+				target, before, after, masters(), err)
+		}
+		t.Logf("networkctl reconfigure %s: bridge membership before=%q after=%q final=%q", target, before, after, masters())
+	}
 	info, err := runner.Run(ctx, "iw", "dev", device, "info")
 	if err != nil || !strings.Contains(info, "type AP") || !strings.Contains(info, "channel 1") {
 		t.Fatalf("radio did not enter AP mode: %q (%v)", info, err)
