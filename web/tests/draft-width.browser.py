@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 async def main():
     css=(Path(__file__).resolve().parents[1]/'src/styles.css').read_text(encoding='utf8')
     async with async_playwright() as p:
-        browser=await p.chromium.launch(executable_path=str(Path(os.environ['ProgramFiles'])/'Google/Chrome/Application/chrome.exe'),headless=True,ignore_default_args=["--hide-scrollbars"])
+        browser=await p.chromium.launch(channel='chrome', executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'),headless=True,ignore_default_args=["--hide-scrollbars"])
         for width in [1280,1920,390]:
             page=await browser.new_page(viewport={'width':width,'height':900})
             await page.set_content('<div id="root"><div class="app"><header class="topbar">netOS</header><div class="shell"><aside class="sidebar"></aside><main class="main"><div class="page"><div id="content">Content</div></div></main></div></div></div>')

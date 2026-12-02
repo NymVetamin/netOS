@@ -174,12 +174,22 @@ jobs:
         working-directory: web
         run: npm test
 
-      - name: редактирование строк в браузере
+      - name: Обязательные сценарии панели в браузере
         run: |
           python3 -m venv "$RUNNER_TEMP/rows-venv"
           "$RUNNER_TEMP/rows-venv/bin/pip" install --only-binary=:all: playwright==1.65.2
+          "$RUNNER_TEMP/rows-venv/bin/python" -m playwright install --only-shell chromium
           export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
-          "$RUNNER_TEMP/rows-venv/bin/python" web/tests/rows.browser.py
+          mkdir -p output/playwright .codex
+          python3 scripts/tests/browser-contracts.py
+          "$RUNNER_TEMP/rows-venv/bin/python" scripts/browser-contracts.py "$RUNNER_TEMP/browser-contracts.json"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-contracts-${{ github.sha }}
+          path: ${{ runner.temp }}/browser-contracts.json
+          if-no-files-found: error
 
       # Сборка фронтенда кладёт файлы в backend/internal/api/webdist. Если она
       # оставила репозиторий грязным сверх ожидаемого, значит что-то пишется не

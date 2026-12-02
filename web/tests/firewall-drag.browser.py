@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright, expect
 DIST = Path(__file__).resolve().parents[2] / 'backend/internal/api/webdist'
 async def main():
  async with async_playwright() as p:
-  browser = await p.chromium.launch(headless=True, executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE', str(Path(os.environ['ProgramFiles']) / 'Google/Chrome/Application/chrome.exe')))
+  browser = await p.chromium.launch(headless=True, channel='chrome', executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'))
   # All three rules must fit on screen: the gesture drops onto the last grip,
   # and a pointer released outside the viewport does not drop anything.
   page = await browser.new_page(viewport={'width': 1280, 'height': 1000})
