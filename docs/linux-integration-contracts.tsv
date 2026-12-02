@@ -1,4 +1,7 @@
 package	test	expected
+internal/subsys/vpnservers	TestIntegrationL2TPStopLeavesNoFailedUnit	После остановки L2TP его unit удалён и systemd не считает службу упавшей
+internal/subsys/services	TestDHCPProviderSyntax	Установленные dhcpd и kea-dhcp4 принимают сгенерированные конфигурации
+internal/subsys/services	TestIntegrationDnsmasqReverseOutsideNarrowLAN	Реальный dnsmasq разрешает обратные запросы за границей локальной подсети через upstream
 internal/manage	TestIntegrationRestoreEarlyStartFailure	Ошибка запуска systemd при восстановлении сохраняет исходное состояние и допускает повтор
 internal/api	TestMaintenanceRealSystemdLifecycle	Планировщик обслуживания отражает состояния временного systemd unit и позволяет повтор после отказа
 internal/system	TestPlanUnitReadsRealSystemd	Снимок состояний systemd совпадает с прямыми чтениями до и после изменения unit

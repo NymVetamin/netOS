@@ -75,9 +75,9 @@ jobs:
         shell: bash
         working-directory: backend
         run: |
-          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_TEST_SYSTEMD_MAINTENANCE=1 NETOS_PLAN_SYSTEMD_TEST=1 \
-            "$(command -v go)" test -p 1 ./internal/manage ./internal/api ./internal/system \
-            -run '^Test(IntegrationRestoreEarlyStartFailure|MaintenanceRealSystemdLifecycle|PlanUnitReadsRealSystemd)$' -count=1 -json \
+          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_TEST_SYSTEMD_MAINTENANCE=1 NETOS_PLAN_SYSTEMD_TEST=1 NETOS_L2TP_SYSTEMD_INTEGRATION=1 \
+            "$(command -v go)" test -p 1 ./internal/manage ./internal/api ./internal/system ./internal/subsys/vpnservers \
+            -run '^Test(IntegrationRestoreEarlyStartFailure|MaintenanceRealSystemdLifecycle|PlanUnitReadsRealSystemd|IntegrationL2TPStopLeavesNoFailedUnit)$' -count=1 -json \
             | tee "$RUNNER_TEMP/restore.jsonl" | jq -rj '.Output // empty'
 
       - name: Недельная история и нагрузка SQLite
@@ -113,11 +113,22 @@ jobs:
             "$(command -v go)" test ./internal/subsys/samba -run '^TestIntegrationVolumeUUIDCase$' -count=1 -json \
             | tee "$RUNNER_TEMP/storage.jsonl" | jq -rj '.Output // empty'
 
-      - name: Сверка результатов systemd, истории, Wi-Fi и Samba
+      - name: Проверить настоящие DNS и DHCP
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        working-directory: backend
+        run: |
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base dnsutils isc-dhcp-server kea-dhcp4-server
+          for tool in dnsmasq dig dhcpd kea-dhcp4; do command -v "$tool"; done
+          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_DNSMASQ_INTEGRATION=1 \
+            "$(command -v go)" test ./internal/subsys/services -run '^Test(DHCPProviderSyntax|IntegrationDnsmasqReverseOutsideNarrowLAN)$' -count=1 -json \
+            | tee "$RUNNER_TEMP/services.jsonl" | jq -rj '.Output // empty'
+
+      - name: Сверка результатов systemd, истории и сетевых служб
         if: ${{ !cancelled() }}
         run: |
           cd "$RUNNER_TEMP"
-          for file in restore history wifi storage; do
+          for file in restore history wifi storage services; do
             if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
           done > dedicated.jsonl
           cd "$GITHUB_WORKSPACE"
