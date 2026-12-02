@@ -77,7 +77,7 @@ func TestUninstallRestoresDHCPAfterNetworkdAndKeepsRecoveryOnFailure(t *testing.
 					dhcp = true
 					route = true
 				}
-				if cmd == "ip -4 route add default via 192.0.2.1 dev eth0" {
+				if cmd == "ip -4 route add default via 192.0.2.1 dev eth0 proto 201" {
 					emergency = true
 					route = true
 				}
@@ -173,7 +173,7 @@ func TestNetworkRestoreFailureRecoversAddressBeforeGateway(t *testing.T) {
 			linkUp = true
 		case "ip -4 addr replace 192.0.2.10/24 dev eth0":
 			addressed = linkUp
-		case "ip -4 route add default via 192.0.2.1 dev eth0":
+		case "ip -4 route add default via 192.0.2.1 dev eth0 proto 201":
 			if !addressed {
 				return errors.New("Nexthop has invalid gateway")
 			}
@@ -185,6 +185,37 @@ func TestNetworkRestoreFailureRecoversAddressBeforeGateway(t *testing.T) {
 	err := m.networkRestoreFailure(context.Background(), []defaultRoute{{via: "192.0.2.1", dev: "eth0"}}, managementUplink{device: "eth0", address: "192.0.2.10/24"}, cause)
 	if !errors.Is(err, cause) || !routed || strings.Contains(out.String(), "netOS удалён.") {
 		t.Fatalf("failed handover must remain an error with recovered connectivity: %v, routed=%v", err, routed)
+	}
+}
+
+func TestUninstallKeepsDataWhenManagedRouteFlushFails(t *testing.T) {
+	m, _ := testManager()
+	sandbox(t, m)
+	if err := os.MkdirAll(m.StateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(m.StateDir, "database-marker")
+	if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("route flush failed")
+	m.Run = func(_ context.Context, c command) error {
+		if c.name == "ip" && strings.Join(c.args, " ") == "-4 route flush table all proto 201" {
+			return cause
+		}
+		return nil
+	}
+	m.Output = func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "ip" && strings.Join(args, " ") == "-4 route show default" {
+			return "default via 192.0.2.1 dev eth0 proto 201", nil
+		}
+		return "", nil
+	}
+	if err := m.uninstall(context.Background(), true, false, false, true); !errors.Is(err, cause) {
+		t.Fatalf("uninstall with surviving netOS gateway: %v", err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "keep" {
+		t.Fatalf("recovery data: %q, %v", data, err)
 	}
 }
 

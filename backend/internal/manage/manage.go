@@ -1518,7 +1518,9 @@ func (m *Manager) uninstallRun(ctx context.Context, keepData, takeBackup bool) (
 	}
 	// Routes were captured before stopping components; PPP/VPN shutdown and
 	// removal of managed route protocols may already remove the default.
-	m.bestEffort(ctx, "ip", "-4", "route", "flush", "table", "all", "proto", "201")
+	if err := m.run(ctx, "ip", "-4", "route", "flush", "table", "all", "proto", strconv.Itoa(config.RouteProto)); err != nil {
+		return m.networkRestoreFailure(ctx, savedRoutes, uplink, fmt.Errorf("очистка маршрутов аплинков netOS: %w", err))
+	}
 	m.bestEffort(ctx, "ip", "-6", "route", "flush", "table", "all", "proto", "201")
 	m.bestEffort(ctx, "ip", "-4", "route", "flush", "table", "all", "proto", "202")
 	m.bestEffort(ctx, "ip", "-6", "route", "flush", "table", "all", "proto", "202")
@@ -2045,11 +2047,13 @@ func (m *Manager) networkRestoreFailure(ctx context.Context, saved []defaultRout
 	// Keep a temporary escape route, but never call that a successful return
 	// to persistent OS networking or delete recovery data afterwards.
 	if !m.waitDefaultRoute(ctx, 0) {
+		// A retry flushes netOS routes before checking the OS network manager.
+		proto := strconv.Itoa(config.RouteProto)
 		for _, route := range saved {
 			if route.via != "" {
-				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "via", route.via, "dev", route.dev)
+				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "via", route.via, "dev", route.dev, "proto", proto)
 			} else {
-				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "dev", route.dev)
+				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "dev", route.dev, "proto", proto)
 			}
 		}
 		if len(saved) > 0 && m.waitDefaultRoute(ctx, 3) {
