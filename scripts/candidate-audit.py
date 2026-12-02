@@ -141,6 +141,8 @@ def summarize(directory, sha, run, workflows, version):
             yield "full uninstall", data.get("uninstall") or "NOT RUN"
         elif name == "debian-upgrade":
             yield "CLI backup and restore", data.get("backup_restore") or "NOT RUN"
+        elif name == "debian-result-arm64":
+            yield "scheduled config conflict", data.get("scheduled_conflict") or "NOT RUN"
 
     def panel():
         data = report("installed-pages")
@@ -176,6 +178,8 @@ def summarize(directory, sha, run, workflows, version):
             expected = {name}
             if arch == "amd64":
                 expected.add("CLI backup and restore" if upgrade else "full uninstall")
+            elif not upgrade:
+                expected.add("scheduled config conflict")
             record(name, guest(name, arch, upgrade), expected)
     record("installed-pages", panel(), registry("page-contracts.tsv", "page") |
            {"installed binary", "served panel files", "browser session", "saved draft discard"})

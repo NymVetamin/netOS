@@ -112,6 +112,18 @@ class CandidateAuditTest(unittest.TestCase):
                 (clean / "debian-result.json").write_text(json.dumps(clean_data))
                 group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result"]
                 self.assertEqual(group["cases"]["full uninstall"], expected)
+            arm = root / "netosd-linux-arm64"
+            arm.mkdir()
+            (arm / arm.name).write_bytes(b"candidate")
+            guest = root / "debian-result-arm64-sha"
+            guest.mkdir()
+            arm_data = {**clean_data, "guest": "Debian 12 arm64"}
+            for value, expected in ((None, "NOT RUN"), ("FAIL", "FAIL"), ("PASS", "PASS")):
+                if value:
+                    arm_data["scheduled_conflict"] = value
+                (guest / "debian-result.json").write_text(json.dumps(arm_data))
+                group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result-arm64"]
+                self.assertEqual(group["cases"]["scheduled config conflict"], expected)
             binary.write_bytes(b"other")
             self.assertEqual(result()["open"], invalid)
             binary.write_bytes(b"candidate")

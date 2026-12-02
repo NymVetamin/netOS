@@ -191,6 +191,7 @@ print("Debian12 timed rollback: observed failure, client HTTPS restored, revisio
 
 # Exercise the first scheduled check separately, after the unmodified rollback scenario.
 if not upgraded and os.uname().machine == "aarch64":
+    print("scheduled_conflict=FAIL", flush=True)
     hook = Path("/etc/apt/apt.conf.d/99netos-qa-check")
     hold = Path("/run/netos-qa-hold-check")
     assert not hook.exists() and not hold.exists()
@@ -231,3 +232,4 @@ if not upgraded and os.uname().machine == "aarch64":
     restored = api("GET", "config")
     assert not restored["dirty"] and restored["config"] == before["config"]
     print("Debian12 arm64 scheduled package check: 409 observed, original version accepted after check, discard PASS")
+    print("scheduled_conflict=PASS", flush=True)

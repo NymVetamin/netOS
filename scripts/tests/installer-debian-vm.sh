@@ -300,7 +300,11 @@ done
 if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
     guest 'sudo install -m 600 /var/lib/netos/initial-credentials /run/netos-ui-credentials'
 fi
-guest "sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_FROM_V01=${NETOS_UPGRADE_FROM_V01:-false} python3 -" < "$repo/scripts/tests/debian-rollback-client.py"
+guest "sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_FROM_V01=${NETOS_UPGRADE_FROM_V01:-false} python3 -" < "$repo/scripts/tests/debian-rollback-client.py" | awk -v output="${GITHUB_OUTPUT:-/dev/null}" -v arch="$arch" -v upgrade="${NETOS_UPGRADE_FROM_V01:-false}" '
+    { print; fflush() }
+    /^scheduled_conflict=(PASS|FAIL)$/ { print >> output; passed = ($0 == "scheduled_conflict=PASS") }
+    END { if (arch == "arm64" && upgrade == "false" && !passed) exit 1 }
+'
 if [[ "$arch" == amd64 && "${NETOS_UPGRADE_FROM_V01:-false}" == true ]]; then
     echo 'backup_restore=FAIL' >> "$GITHUB_OUTPUT"
     guest 'sudo env SSH_CONNECTION="$SSH_CONNECTION" NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_PHASE=backup-restore python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
