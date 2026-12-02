@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/netos-router/netos/internal/config"
@@ -252,6 +253,53 @@ func TestFailedManualRollbackKeepsPendingAndSafetyTimer(t *testing.T) {
 	if e.LastRollback() != nil || e.Current().System.Hostname != "new" {
 		t.Fatalf("failed rollback changed committed engine state: %#v", e.LastRollback())
 	}
+}
+
+func TestExpiredRollbackRetriesUntilRestored(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := NewEngine(&recordingLogger{}, false)
+		attempts, notifications := 0, 0
+		unavailable := false
+		e.OnRollback = func(RollbackInfo) { notifications++ }
+		err := e.Register(flexibleSubsystem{name: "interfaces", plan: disruptivePlan, apply: func(_ context.Context, cfg *config.Config) error {
+			if unavailable && cfg.System.Hostname == "old" {
+				attempts++
+				return errors.New("temporary restore failure")
+			}
+			return nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		if _, err := e.Apply(ctx, validConfig("old"), 1, false); err != nil {
+			t.Fatal(err)
+		}
+		res, err := e.Apply(ctx, validConfig("new"), 2, true)
+		if err != nil || !res.NeedsConfirm {
+			t.Fatalf("pending apply: %+v, %v", res, err)
+		}
+		unavailable = true
+		time.Sleep(time.Until(res.Deadline))
+		synctest.Wait()
+		if attempts != 1 {
+			t.Fatalf("expected one initial restore attempt, got %d", attempts)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if attempts != 2 || notifications != 0 {
+			t.Fatalf("persistent failure: attempts=%d notifications=%d", attempts, notifications)
+		}
+		unavailable = false
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if pending, _ := e.Pending(); pending || e.Current().System.Hostname != "old" || notifications != 1 {
+			t.Fatalf("recovery: pending=%v current=%s notifications=%d", pending, e.Current().System.Hostname, notifications)
+		}
+		if _, err := e.Apply(ctx, validConfig("next"), 3, false); err != nil {
+			t.Fatalf("next apply: %v", err)
+		}
+	})
 }
 
 func TestFirstApplyFailuresAndObsoleteRollback(t *testing.T) {

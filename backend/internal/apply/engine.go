@@ -604,6 +604,12 @@ func (e *Engine) rollbackExpired(p *pendingCommit) {
 		e.log.Infof("откат отменён: применение подтверждено вовремя")
 	case err != nil:
 		e.log.Errorf("автоматический откат не удался: %v", err)
+		e.mu.Lock()
+		if e.pending == p {
+			// Между попытками администратор может завершить откат вручную.
+			p.timer.Reset(time.Minute)
+		}
+		e.mu.Unlock()
 	}
 }
 

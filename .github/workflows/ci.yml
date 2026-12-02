@@ -63,6 +63,10 @@ jobs:
         working-directory: backend
         run: go test -race ./internal/api -run '^(TestPrivateDraft|TestAdministratorsHaveIndependentDrafts)' -count=1
 
+      - name: Гонки подтверждения и отката
+        working-directory: backend
+        run: go test -race ./internal/apply -run 'Rollback|Confirm' -count=1
+
       - name: diagnostic tools on Linux loopback
         working-directory: backend
         run: |
