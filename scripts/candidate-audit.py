@@ -171,6 +171,7 @@ def summarize(directory, sha, run, workflows, version):
                     yield "full uninstall", "INVALID"
                     return
             yield "full uninstall", data.get("uninstall") or "NOT RUN"
+            yield "network after uninstall reboot", data.get("uninstall_reboot") or "NOT RUN"
         elif name == "debian-upgrade":
             yield "CLI backup and restore", data.get("backup_restore") or "NOT RUN"
         elif name == "debian-result-arm64":
@@ -219,7 +220,7 @@ def summarize(directory, sha, run, workflows, version):
             name = ("debian-upgrade" if upgrade else "debian-result") + ("-arm64" if arch == "arm64" else "")
             expected = {name}
             if arch == "amd64":
-                expected.add("CLI backup and restore" if upgrade else "full uninstall")
+                expected.update({"CLI backup and restore"} if upgrade else {"full uninstall", "network after uninstall reboot"})
             elif not upgrade:
                 expected.add("scheduled config conflict")
             record(name, guest(name, arch, upgrade), expected)

@@ -351,15 +351,34 @@ for path in /usr/local/bin/netos /usr/local/bin/netosd /etc/systemd/system/netos
     if [[ -e "$path" || -L "$path" ]]; then echo "Uninstall left $path" >&2; exit 1; fi
 done
 GUEST
-    [[ "$(default_path)" == "$initial_route" ]] || { echo "Default gateway or interface changed after uninstall" >&2; exit 1; }
-    remote_digest=$(guest "python3 -c 'from urllib.request import urlopen; print(urlopen(\"http://10.0.2.2:18080/$asset.sha256\", timeout=10).read().decode().split()[0])'")
-    [[ "$remote_digest" == "$digest" ]]
+    check_original_uplink() {
+        [[ "$(default_path)" == "$initial_route" ]] || { echo "Default gateway or interface changed after uninstall" >&2; return 1; }
+        local remote_digest
+        remote_digest=$(guest "python3 -c 'from urllib.request import urlopen; print(urlopen(\"http://10.0.2.2:18080/$asset.sha256\", timeout=10).read().decode().split()[0])'") || return 1
+        [[ "$remote_digest" == "$digest" ]]
+    }
+    check_original_uplink
     if [[ "$unit" == qa-netos-removal-retry ]]; then
         echo 'uninstall_retry=PASS' >> "$GITHUB_OUTPUT"
         echo 'Debian12 full uninstall recovered on retry after initial failure'
-        exit 1
+    else
+        echo 'uninstall=PASS' >> "$GITHUB_OUTPUT"
+        echo 'Debian12 full uninstall: CLI, cleanup, original uplink, SSH and external fixture PASS'
     fi
-    echo 'uninstall=PASS' >> "$GITHUB_OUTPUT"
-    echo 'Debian12 full uninstall: CLI, cleanup, original uplink, SSH and external fixture PASS'
+    echo 'uninstall_reboot=FAIL' >> "$GITHUB_OUTPUT"
+    previous_boot=$(guest 'cat /proc/sys/kernel/random/boot_id')
+    [[ -n "$previous_boot" ]]
+    guest 'sudo systemd-run --on-active=1s --unit=qa-reboot-after-uninstall systemctl reboot'
+    deadline=$((SECONDS + 240))
+    while :; do
+        if boot=$(guest 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null) && [[ -n "$boot" && "$boot" != "$previous_boot" ]]; then break; fi
+        if (( SECONDS >= deadline )); then echo 'Guest did not return over SSH with a new boot ID' >&2; exit 1; fi
+        sleep 2
+    done
+    guest 'test "$(systemctl show netosd.service -p LoadState --value)" = not-found'
+    check_original_uplink
+    echo 'uninstall_reboot=PASS' >> "$GITHUB_OUTPUT"
+    echo 'Debian12 after uninstall: new boot, SSH, original uplink and external fixture PASS'
+    [[ "$unit" != qa-netos-removal-retry ]] || exit 1
 fi
 exit "$((system_failed || upgrade_failed))"
