@@ -4,31 +4,35 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/netos-router/netos/internal/config"
-	"github.com/netos-router/netos/internal/store"
 )
 
 func TestAdministratorsHaveIndependentDrafts(t *testing.T) {
 	s, _, _, _ := transactionServer(t)
+	h := s.Routes()
+	for _, user := range []string{"alice", "bob"} {
+		if _, err := s.Store.CreateUser(user, "unused", "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Store.CreateSession(user+"-session", user, "test", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		s.csrfTokens[user+"-session"] = user + "-csrf"
+	}
 	request := func(user, method, path string, cfg *config.Config, version uint64) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(cfg)
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))
-		r = r.WithContext(context.WithValue(r.Context(), ctxUser, user))
-		r = withPanelAccess(r, "admin", store.PanelAccess{Enabled: true})
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: user + "-session"})
+		r.Header.Set(csrfHeader, user+"-csrf")
 		r.Header.Set("If-Match", strconv.FormatUint(version, 10))
 		w := httptest.NewRecorder()
-		switch method {
-		case "GET":
-			s.handleGetConfig(w, r)
-		case "PUT":
-			s.handleSaveConfig(w, r)
-		default:
-			s.handleDiscard(w, r)
-		}
+		h.ServeHTTP(w, r)
 		return w
 	}
 	get := func(user string) configResponse {
@@ -71,13 +75,7 @@ func TestAdministratorsHaveIndependentDrafts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = get("alice")
-	r := httptest.NewRequest("POST", "/api/revisions/restore", nil)
-	r = r.WithContext(context.WithValue(r.Context(), ctxUser, "alice"))
-	r = withPanelAccess(r, "admin", store.PanelAccess{Enabled: true})
-	r.SetPathValue("id", strconv.FormatInt(id, 10))
-	r.Header.Set("If-Match", strconv.FormatUint(a.DraftVersion, 10))
-	w := httptest.NewRecorder()
-	s.handleRestoreRevision(w, r)
+	w := request("alice", "POST", "/api/revisions/"+strconv.FormatInt(id, 10)+"/restore", nil, a.DraftVersion)
 	if w.Code != 200 || get("alice").Config.System.Hostname != "restored-alice" || get("bob").Config.System.Hostname != "bob-router" {
 		t.Fatal("revision restore crossed user drafts", w.Body.String())
 	}
