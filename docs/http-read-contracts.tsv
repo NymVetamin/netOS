@@ -11,7 +11,7 @@ GET /api/vpn-servers/{id}/peers/{peer}/xray-profile	обработчик	interna
 GET /api/vpn-servers/{id}/clients	HTTP	internal/api	TestVPNClientTelemetry	Телеметрия WireGuard сопоставляется с настроенными клиентами
 GET /api/config	HTTP	internal/api	TestAdministratorsHaveIndependentDrafts	Каждый администратор получает собственный черновик
 GET /api/revisions	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Запрос с лимитом доступен вошедшему администратору и возвращает no-store
-GET /api/revisions/{id}	обработчик	internal/api	TestRestoreRevisionReadFailureAndRetry	При недоступной базе чтение ревизии возвращает ошибку сервера
+GET /api/revisions/{id}	HTTP	internal/api	TestReadSelectedRevisionOverHTTP	Активная и прежняя ревизии возвращаются по своим ID с верной конфигурацией и признаком сохранённого пароля DDNS. В базе пароль сохраняется.
 GET /api/catalog	HTTP	internal/api	TestCatalogReturnsMetadataAndIndependentLiveStates	Метаданные каталога и текущие состояния компонентов возвращаются раздельно
 GET /api/components/updates	HTTP	internal/api	TestComponentCheckHTTPConflictAndRetry	Снимок отражает выполняющуюся проверку и версию после повтора
 GET /api/storage/devices	HTTP	internal/api	TestStorageDevicesHTTPFailureAndRecovery	После сбоя lsblk возвращается 503, повтор различает доступный и системный разделы

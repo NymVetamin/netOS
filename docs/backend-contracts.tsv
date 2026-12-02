@@ -66,3 +66,4 @@ internal/api	TestStorageDevicesHTTPFailureAndRecovery	API накопителей
 internal/api	TestSocksHTTPConfiguredAndRunning	API SOCKS различает включение в конфигурации и активность службы, при выключении не опрашивает systemd
 internal/api	TestScheduledComponentCheckPreservesDraftOnConflict	Плановая проверка пакетов и PUT личного черновика дают диагностируемый конфликт, после окончания проверки исходная версия позволяет сохранить изменения
 internal/manage	TestUninstallKeepsDataWhenManagedRouteFlushFails	Если ядро отказало в очистке маршрутов netOS, удаление сохраняет данные даже при доступном аварийном шлюзе.
+internal/api	TestRestoreRevisionReadFailureAndRetry	При отказе чтения ревизии черновик сохраняется, после восстановления базы повтор с исходной версией проходит.

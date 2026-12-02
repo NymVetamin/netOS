@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,6 +13,49 @@ import (
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/store"
 )
+
+func TestReadSelectedRevisionOverHTTP(t *testing.T) {
+	s, cookie, _ := newAuthedServer(t)
+	h := s.Routes()
+	cases := []struct {
+		hostname, state string
+		id              int64
+	}{
+		{hostname: "old-router", state: store.StateSuperseded},
+		{hostname: "current-router", state: store.StateActive},
+	}
+	for i, tc := range cases {
+		cfg := config.Default()
+		cfg.System.Hostname = tc.hostname
+		cfg.DDNS.Password = tc.hostname + "-test-password"
+		id, err := s.Store.CreateRevision(cfg, "admin", tc.hostname)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Store.MarkActive(id); err != nil {
+			t.Fatal(err)
+		}
+		cases[i].id = id
+	}
+	for _, tc := range cases {
+		id := tc.id
+		w := serveAuthed(h, http.MethodGet, "/api/revisions/"+strconv.FormatInt(id, 10), nil, cookie, "")
+		var got store.Revision
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Config == nil {
+			t.Fatalf("revision %d: invalid response, status %d", id, w.Code)
+		}
+		if got.ID != id || got.State != tc.state || got.Comment != tc.hostname || got.Config.System.Hostname != tc.hostname {
+			t.Fatalf("revision %d: wrong record or configuration", id)
+		}
+		if got.Config.DDNS.Password != "" || !got.Config.DDNS.SecretsSet["password"] || bytes.Contains(w.Body.Bytes(), []byte("-test-password")) {
+			t.Fatalf("revision %d: incorrect password redaction", id)
+		}
+		saved, err := s.Store.Revision(id)
+		if err != nil || saved.Config == nil || saved.Config.DDNS.Password != tc.hostname+"-test-password" {
+			t.Fatalf("revision %d: stored password changed or unreadable: %v", id, err)
+		}
+	}
+}
 
 func TestRestoreRevisionReadFailureAndRetry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "revisions.db")
