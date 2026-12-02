@@ -16,9 +16,9 @@ jobs:
     timeout-minutes: 40
     env:
       ASSET: netosd-linux-amd64
-      EXPECTED_VERSION: dev-025308a
-      SOURCE_SHA: 025308a5e4c3465e10dd2fe60a47797b02bbd14a
-      SOURCE_RUN: '46928320827'
+      EXPECTED_VERSION: dev-37b77bb
+      SOURCE_SHA: 37b77bbe910a00a426bcca9c974d4f887ac09cb4
+      SOURCE_RUN: '46944055197'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
@@ -32,7 +32,7 @@ jobs:
           cd "$RUNNER_TEMP"
           gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n "$ASSET" -D .
           gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n "panel-assets-$SOURCE_SHA" -D .
-          echo "cf484c48a3a7d0864cf3a60deb43e8a84dc56ab50ad216b1f30fa5bcf4270a5c  $ASSET" | sha256sum -c
+          echo "526c5decfcbb03197418b3dd8ea995d14140c72a93502c07a11d21beb3e2effc  $ASSET" | sha256sum -c
       - name: Проверить версию устанавливаемого бинарника на его архитектуре
         run: |
           chmod +x "$RUNNER_TEMP/$ASSET"
@@ -76,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:
-          name: replay-025308a-${{ matrix.trial }}
+          name: replay-37b77bb-${{ matrix.trial }}
           path: ${{ runner.temp }}/replay.json
           if-no-files-found: error
