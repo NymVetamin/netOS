@@ -41,15 +41,24 @@ def apply(cfg):
         draft = api("PUT", "config", cfg, version)
     except urllib.error.HTTPError as error:
         if error.code == 409:
-            reasons = {"нельзя менять черновик до подтверждения или отката": "pending",
-                       "черновик сейчас применяется": "applying",
-                       "черновик уже изменён в другой вкладке; обновите страницу": "stale"}
+            reasons = {"дождитесь подтверждения применения": "pending",
+                       "идёт применение конфигурации": "applying",
+                       "черновик уже изменён; обновите страницу": "stale",
+                       "конфигурация изменена другим пользователем; отмените свой черновик и повторите изменения": "base_changed",
+                       "черновик или применённая конфигурация изменились; обновите страницу и повторите изменения": "changed_during_validation"}
             try:
                 reason = reasons.get(json.load(error).get("error"), "unknown")
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, TypeError, AttributeError):
                 reason = "unreadable"
             print("PUT config conflict:", reason, "expected", version,
                   "pending before", before["pending_confirmation"], flush=True)
+            if reason in {"applying", "changed_during_validation"}:
+                try:
+                    op = api("GET", "components/updates")["operation"]
+                    print("Component operation after conflict: active", op["active"] is True,
+                          "checking", op.get("kind") == "check", flush=True)
+                except (OSError, ValueError, TypeError, KeyError) as read_error:
+                    print("Component snapshot unavailable", type(read_error).__name__, flush=True)
             try:
                 after = api("GET", "config")
                 print("After conflict: draft", after["draft_version"], "dirty", after["dirty"],

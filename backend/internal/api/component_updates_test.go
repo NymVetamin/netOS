@@ -1,10 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -122,6 +125,55 @@ func TestComponentUpdateHTTPRejectsStaleVersion(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestScheduledComponentCheckPreservesDraftOnConflict(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, cookie, csrf, _ := transactionServer(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		runner := &componentInventoryRunner{inventory: make(chan error, 1)}
+		s.StartComponentUpdates(ctx, components.New(runner, nil), filepath.Join(t.TempDir(), "updates.json"))
+		handler := s.Routes()
+		w := serveAuthed(handler, "GET", "/api/config", nil, cookie, "")
+		var before configResponse
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &before) != nil || before.Config == nil || before.Pending {
+			t.Fatal("invalid initial configuration")
+		}
+		before.Config.System.Hostname = "scheduled-check"
+		data, err := json.Marshal(before.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		save := func() *httptest.ResponseRecorder {
+			r := httptest.NewRequest("PUT", "/api/config", bytes.NewReader(data))
+			r.AddCookie(cookie)
+			r.Header.Set(csrfHeader, csrf)
+			r.Header.Set("If-Match", strconv.FormatUint(before.DraftVersion, 10))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			return w
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		op := s.ComponentUpdates.Snapshot().Operation
+		if !op.Active || op.Kind != "check" {
+			t.Fatalf("scheduled check did not start: %+v", op)
+		}
+		w = save()
+		var failure errorResponse
+		if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &failure) != nil || failure.Error != "идёт применение конфигурации" {
+			t.Fatalf("unexpected draft conflict: %d %s", w.Code, w.Body.String())
+		}
+		runner.inventory <- nil
+		synctest.Wait()
+		w = save()
+		var saved configResponse
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &saved) != nil || !saved.Dirty ||
+			saved.Config == nil || saved.Config.System.Hostname != "scheduled-check" || saved.DraftVersion <= before.DraftVersion {
+			t.Fatal("draft could not be saved with its original version after the check", w.Code)
+		}
+	})
 }
 
 func TestComponentScheduleRechecksConfigLock(t *testing.T) {

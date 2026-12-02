@@ -61,3 +61,4 @@ internal/api	TestComponentUpdateHTTPRejectsStaleVersion	Оба HTTP-пути о�
 internal/api	TestOCProfileExplicitAdminExportAndRedaction	HTTP-отзыв прекращает экспорт сертификата OpenConnect, перевыпуск меняет серийный номер и восстанавливает экспорт, соседний клиент сохраняет сертификат
 internal/api	TestStorageDevicesHTTPFailureAndRecovery	API накопителей сообщает об отказе lsblk, после восстановления отличает свободный USB-раздел от занятого системного
 internal/api	TestSocksHTTPConfiguredAndRunning	API SOCKS различает включение в конфигурации и активность службы, при выключении не опрашивает systemd
+internal/api	TestScheduledComponentCheckPreservesDraftOnConflict	Плановая проверка пакетов и PUT личного черновика дают диагностируемый конфликт, после окончания проверки исходная версия позволяет сохранить изменения
