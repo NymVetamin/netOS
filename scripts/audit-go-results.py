@@ -17,6 +17,7 @@ SOURCES = {
     "linux-integration": "linux-integration-contracts",
     "linux-netns": "linux-netns-contracts",
     "linux-awg": "linux-awg-contracts",
+    "debian-system": "debian-system-contracts",
 }
 
 

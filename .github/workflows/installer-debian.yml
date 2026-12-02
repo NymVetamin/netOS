@@ -61,7 +61,9 @@ jobs:
         run: gh run download "$GITHUB_RUN_ID" -n "$ASSET" -D "$RUNNER_TEMP"
       - name: Собрать системные тесты гостя
         working-directory: backend
-        run: go test -c -o "$RUNNER_TEMP/netos-system.test" ./internal/system
+        run: |
+          go test -c -o "$RUNNER_TEMP/netos-system.test" ./internal/system
+          go test -c -o "$RUNNER_TEMP/netos-eventlog.test" ./internal/eventlog
       - name: Получить проверенную сборку и установщик v0.1
         if: inputs.upgrade_from_v01
         env:
@@ -97,6 +99,18 @@ jobs:
           shellcheck --severity=warning scripts/tests/installer-debian-vm.sh
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
           NETOS_TEST_BINARY="$RUNNER_TEMP/$ASSET" bash scripts/tests/installer-debian-vm.sh
+      - name: Сверить системные сценарии гостя
+        if: ${{ !cancelled() }}
+        run: |
+          touch "$RUNNER_TEMP/debian-system.jsonl"
+          python3 scripts/backend-contracts.py "$RUNNER_TEMP/debian-system.jsonl" "$RUNNER_TEMP/debian-system.json" \
+            --contracts docs/debian-system-contracts.tsv --sha "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: debian-system${{ inputs.arm64 && '-arm64' || '' }}${{ inputs.upgrade_from_v01 && '-upgrade' || '' }}-${{ github.sha }}
+          path: ${{ runner.temp }}/debian-system.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() && !inputs.arm64 && !inputs.upgrade_from_v01 }}
         with:

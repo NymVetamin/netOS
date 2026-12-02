@@ -213,6 +213,14 @@ test "$(curl -kfsS --max-time 10 https://127.0.0.1:8443/api/ping)" = '{"ok":true
 echo 'Debian12 activation failure and retry: SQLite, service, readiness and API PASS'
 GUEST
 
+module=$(go -C "$repo/backend" list -m)
+system_failed=0
+for pkg in system eventlog; do
+    guest "cat >/tmp/netos-$pkg.test && chmod 700 /tmp/netos-$pkg.test" < "$RUNNER_TEMP/netos-$pkg.test"
+    go tool test2json -p "$module/internal/$pkg" ssh "${ssh_args[@]}" debian@127.0.0.1 \
+        "sudo env NETOS_JOURNAL_LINUX_TEST=1 NETOS_PACKAGE_CGROUP=/sys/fs/cgroup/system.slice/netosd.service/packages /tmp/netos-$pkg.test -test.v=test2json -test.run '^Test(PackageCancellationStopsDetachedChild|ExecTimeoutStopsDescendants|JournalHistoryLinux)$'" \
+        | tee -a "$RUNNER_TEMP/debian-system.jsonl" | jq -rj '.Output // empty' || system_failed=1
+done
 if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
     guest 'sudo install -m 600 /var/lib/netos/initial-credentials /run/netos-ui-credentials'
 fi
@@ -222,6 +230,4 @@ if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
     guest 'sudo test ! -e /var/lib/netos/initial-credentials && sudo cat /run/netos-ui-credentials && sudo rm /run/netos-ui-credentials' | PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" \
         "$RUNNER_TEMP/installed-ui/bin/python" "$repo/scripts/tests/debian-panel.py" "$RUNNER_TEMP/installed-pages.json" "$digest"
 fi
-
-guest 'cat >/tmp/netos-system.test && chmod 700 /tmp/netos-system.test' < "$system_test"
-guest 'sudo env NETOS_PACKAGE_CGROUP=/sys/fs/cgroup/system.slice/netosd.service/packages /tmp/netos-system.test -test.v -test.run "^Test(PackageCancellationStopsDetachedChild|ExecTimeoutStopsDescendants)$"'
+exit "$system_failed"
