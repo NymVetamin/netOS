@@ -55,13 +55,18 @@ esac
 ssh_args=(-i "$test_root/key" -p 10022 -o BatchMode=yes -o ConnectTimeout=5
     -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$test_root/known_hosts")
 guest() { ssh "${ssh_args[@]}" debian@127.0.0.1 "$@"; }
-ready=0
+boot_status=255
 for _ in $(seq 1 90); do
-    if guest true 2>/dev/null; then ready=1; break; fi
+    boot_status=0
+    guest 'set -e; sudo cloud-init status --wait; . /etc/os-release; test "$VERSION_ID" = 12; mawk -W version' 2>boot-ssh.log || boot_status=$?
+    if (( boot_status != 255 )); then break; fi
     sleep 2
 done
-test "$ready" = 1
-guest 'set -e; sudo cloud-init status --wait >/dev/null; . /etc/os-release; test "$VERSION_ID" = 12; mawk -W version'
+if (( boot_status )); then
+    cat boot-ssh.log >&2
+    echo "Debian $arch readiness failed ($boot_status)" >&2
+    exit "$boot_status"
+fi
 guest "test \"\$(dpkg --print-architecture)\" = '$arch'"
 guest 'cat > /tmp/install.sh' < "$repo/install.sh"
 mkdir served
