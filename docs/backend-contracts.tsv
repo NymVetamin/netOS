@@ -1,0 +1,36 @@
+package	test	expected
+cmd/netosd	TestMainCLIEndToEnd	Штатные команды CLI выдают предусмотренный результат
+internal/api	TestServerReplaysRollbackOnStartup	При старте сервера история получает сохранённое событие отката
+internal/apply	TestFailedManualRollbackCannotConfirm	После неудачного ручного отката ревизию нельзя подтвердить
+internal/bootstrap	TestDetectKeepsUnnumberedWANOutOfLAN	Аплинк без адреса не становится портом LAN при установке
+internal/certificates	TestEmailChangeUsesNewAccount	При смене адреса почты используется новая учётная запись ACME
+internal/config	TestWiFiValidation	Валидатор различает допустимые и ошибочные настройки Wi-Fi
+internal/configdiff	TestIdentityAndOrdering	Сравнение конфигураций учитывает идентичность и порядок объектов
+internal/ethernet	TestApplyRepeatChangeAndRestoreOriginal	Настройки порта допускают повтор и восстановление исходного состояния
+internal/eventlog	TestWiFiEvents	События Wi-Fi получают ожидаемое представление в журнале
+internal/manage	TestBackupCannotInterruptRestore	Создание резервной копии не прерывает восстановление
+internal/releaseversion	TestCompare	Версии упорядочиваются по правилам проекта
+internal/render	TestEveryArtifactRenders	Каждый заявленный артефакт доступен через генератор конфигураций
+internal/runtime	TestClientHistoryRetryBufferLimit	Повторы записи истории клиентов ограничены размером буфера
+internal/store	TestPendingRollbackSurvivesRestartAndPruning	Незавершённая запись отката переживает открытие базы и очистку истории
+internal/subsys/channels	TestMonitorAppliesBlockAndRestoresChannel	Монитор блокирует отказавший канал и возвращает его после восстановления
+internal/subsys/components	TestBatchFailureStopsQueueAndAllowsRetry	Сбой пакетной операции останавливает очередь и допускает повтор
+internal/subsys/ddns	TestNoIPRetryFileErrors	Ошибки файла повторных попыток No-IP обрабатываются явно
+internal/subsys/firewall	TestApplyFailureRestoresPreviousFilesAndRuntime	Сбой применения возвращает предыдущие файлы и рабочие правила
+internal/subsys/hostsettings	TestNTPReplacesEarlierServers	После изменения NTP используются новые серверы
+internal/subsys/monitor	TestAccountingDisabledAndReapply	Выключение учёта и повторное применение оставляют ожидаемые правила
+internal/subsys/multiwan	TestRetainedWANRestoreFailureRetries	Восстановление сохранённого WAN повторяется после отказа
+internal/subsys/netconf	TestIfupdownRestorePreservesLaterEdits	Восстановление ifupdown сохраняет последующие правки
+internal/subsys/netiface	TestApplyBridgeMemberStateRefreshAndRetry	При повторе состояние портов моста перечитывается
+internal/subsys/policy	TestCleanupFailureRestoresOnlySetsAlreadyDestroyed	Ошибка очистки возвращает только уже удалённые наборы
+internal/subsys/qos	TestForeignIFBIsNotModified	Чужой интерфейс IFB сохраняется
+internal/subsys/routing	TestUnchangedStaticRouteDoesNotReplace	Повторное применение не заменяет совпадающий статический маршрут
+internal/subsys/samba	TestBusyUnmountFailsAndRollbackRecovers	Занятый диск вызывает отказ, откат восстанавливает состояние
+internal/subsys/services	TestDNSLogReopenFailureAndRetry	После сбоя повторного открытия DNS-журнала доступен повтор
+internal/subsys/socks	TestPlanRestoresSocksFiles	План учитывает восстановление файлов SOCKS
+internal/subsys/sysctl	TestPassthroughRestoresIPv6Autoconfiguration	Режим passthrough восстанавливает автоконфигурацию IPv6
+internal/subsys/vpnservers	TestWireGuardPeerQueryFailureAndRetry	После ошибки чтения WireGuard peer повтор получает состояние
+internal/subsys/wifi	TestAbsentAdapterDoesNotBlockUnrelatedChanges	Отсутствующее радио допускает постороннюю правку в условиях штатного теста
+internal/system	TestComponentBaselineCaptureRestoreAndRetry	Исходное состояние компонента можно сохранить, восстановить и повторить операцию
+internal/tlsutil	TestValidatePairForNamesRejectsDrift	Проверка TLS-пары выявляет несовпадение имён
+internal/vpnpki	TestPublishAllowlistAndFailedWriteRecovery	Публикация списка разрешений восстанавливается после ошибки записи
