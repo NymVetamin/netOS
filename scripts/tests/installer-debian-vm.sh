@@ -153,6 +153,27 @@ if ! NETOS_BINARY_URL="http://10.0.2.2:18080/netosd-linux-$(dpkg --print-archite
     sed -E '/[Пп]ароль|[Pp]assword|[Tt]oken|[Ss]ecret|[Pp]rivate[Kk]ey/d' \
         "/root/install-$MODE.log" | tail -80
     cat "/root/network-$MODE.log"
+    if [[ "$MODE" == upgrade ]]; then
+        # Diagnose the failed download on this disposable guest without installing packages.
+        packages=$(sed -n 's/^Ошибка: не удалось установить пакеты: //p' "/root/install-$MODE.log" | tail -1)
+        if [[ "$packages" =~ ^[a-z0-9][a-z0-9+.-]*(\ [a-z0-9][a-z0-9+.-]*)*$ ]]; then
+            read -ra package_list <<< "$packages"
+            for attempt in original qemu_dns; do
+                if [[ "$attempt" == qemu_dns ]]; then
+                    device=$(ip -4 route show default | awk 'NR==1 {for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}')
+                    resolvectl dns "$device" 10.0.2.3
+                fi
+                if LC_ALL=C timeout 60 apt-get --download-only --no-remove -o Acquire::Retries=0 -y install "${package_list[@]}" >"/root/apt-$attempt.log" 2>&1; then
+                    echo "Upgrade dependency download $attempt PASS"
+                else
+                    echo "Upgrade dependency download $attempt failed ($?)"
+                    if grep -Eq 'Temporary failure resolving|Could not resolve' "/root/apt-$attempt.log"; then
+                        echo "APT reported DNS resolution failure"
+                    fi
+                fi
+            done
+        fi
+    fi
     echo "FAIL: $MODE install (private log retained inside guest)"; exit 1
 fi
 test "$(sha256sum /usr/local/bin/netosd | awk '{print $1}')" = "$EXPECTED_SHA"
