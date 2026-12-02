@@ -157,9 +157,12 @@ jobs:
         shell: bash
         working-directory: backend
         run: |
-          NETOS_NETWORK_INTEGRATION=1 go test ./internal/subsys/components \
-            -run '^TestNetwork(ExternalRepairAndFailureRecovery|LatestExternalArchives)$' -count=1 -json \
-            | tee "$RUNNER_TEMP/archives.jsonl" | jq -rj '.Output // empty'
+          failed=0
+          for test in TestNetworkExternalRepairAndFailureRecovery TestNetworkLatestExternalArchives; do
+            NETOS_NETWORK_INTEGRATION=1 go test ./internal/subsys/components -run "^${test}$" -count=1 -json \
+              | tee -a "$RUNNER_TEMP/archives.jsonl" | jq -rj '.Output // empty' || failed=1
+          done
+          exit "$failed"
 
       - name: Проверить канал с локальным сервером OpenConnect
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}

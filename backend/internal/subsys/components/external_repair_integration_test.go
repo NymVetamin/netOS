@@ -24,15 +24,18 @@ func TestNetworkExternalRepairAndFailureRecovery(t *testing.T) {
 		t.Skip("NETOS_NETWORK_INTEGRATION=1 is required")
 	}
 	originalFetch := fetch
-	for _, id := range []string{"dnsproxy", "xray"} {
+	for _, fixture := range []struct{ id, version, amd64, arm64 string }{
+		{"dnsproxy", "v0.86.0", "17ac43f76ebfcedf547c663f6f31aa70e68b8eb6fc41d2fc37d3bfe21a2ced66", "eda840d39da0c2777ea2431d3d73407e813e3fc0e411bfe256a9fb4b97d08247"},
+		{"xray", "v26.11.9", "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82", "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be"},
+	} {
+		id := fixture.id
 		t.Run(id, func(t *testing.T) {
 			original := externalReleases[id]
-			rel, err := latestRelease(context.Background(), original)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Freeze the resolved fixture while injecting repair failures.
+			// TestNetworkLatestExternalArchives checks live release selection separately.
+			rel := original
 			rel.Repository = ""
+			rel.Version = fixture.version
+			rel.SHA256 = map[string]string{"amd64": fixture.amd64, "arm64": fixture.arm64}
 			rel.Target = filepath.Join(t.TempDir(), id)
 			externalReleases[id] = rel
 			t.Cleanup(func() { externalReleases[id] = original; fetch = originalFetch })
