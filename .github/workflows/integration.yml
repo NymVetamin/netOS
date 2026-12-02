@@ -167,33 +167,6 @@ jobs:
         working-directory: backend
         run: bash ../scripts/tests/openconnect-lifecycle.sh
 
-      - name: Проверить установление IKEv2 и маршрут клиента в ядре
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
-        shell: bash
-        working-directory: backend
-        run: |
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq charon-cmd freeradius
-          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 "$(command -v go)" test ./internal/subsys/vpnservers \
-            -run '^TestIntegrationIKEv2EAPAndXFRM$' -count=1 -json > "$RUNNER_TEMP/ikev2.jsonl"
-
-      - name: Сверка результатов systemd, истории и сетевых служб
-        if: ${{ !cancelled() }}
-        run: |
-          cd "$RUNNER_TEMP"
-          for file in restore history wifi storage services components xray archives ikev2 openconnect; do
-            if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
-          done > dedicated.jsonl
-          cd "$GITHUB_WORKSPACE"
-          python3 scripts/backend-contracts.py "$RUNNER_TEMP/dedicated.jsonl" "$RUNNER_TEMP/linux-integration.json" \
-            --contracts docs/linux-integration-contracts.tsv --sha "$GITHUB_SHA"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !cancelled() }}
-        with:
-          name: linux-integration-${{ github.sha }}
-          path: ${{ runner.temp }}/linux-integration.json
-          if-no-files-found: error
-
       - name: интеграционные тесты в изолированном пространстве имён
         if: ${{ !cancelled() }}
         shell: bash
@@ -231,6 +204,33 @@ jobs:
         with:
           name: linux-netns-${{ github.sha }}
           path: ${{ runner.temp }}/linux-netns.json
+          if-no-files-found: error
+
+      - name: Проверить установление IKEv2 и маршрут клиента в ядре
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        working-directory: backend
+        run: |
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq charon-cmd freeradius
+          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 "$(command -v go)" test ./internal/subsys/vpnservers \
+            -run '^TestIntegrationIKEv2EAPAndXFRM$' -count=1 -json > "$RUNNER_TEMP/ikev2.jsonl"
+
+      - name: Сверка результатов systemd, истории и сетевых служб
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$RUNNER_TEMP"
+          for file in restore history wifi storage services components xray archives ikev2 openconnect; do
+            if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
+          done > dedicated.jsonl
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/backend-contracts.py "$RUNNER_TEMP/dedicated.jsonl" "$RUNNER_TEMP/linux-integration.json" \
+            --contracts docs/linux-integration-contracts.tsv --sha "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-integration-${{ github.sha }}
+          path: ${{ runner.temp }}/linux-integration.json
           if-no-files-found: error
 
       - name: Сверка интеграций с системными службами и ядром
