@@ -153,7 +153,18 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 	if err := s.Apply(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Health(ctx, cfg); err != nil {
+	err = s.Health(ctx, cfg)
+	if trace := os.Getenv("NETOS_WIFI_TRACE"); trace != "" && (err != nil || os.Getenv("NETOS_WIFI_NETWORKD_PROBE") == "1") {
+		data, readErr := os.ReadFile(filepath.Join(trace, "trace"))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		t.Logf("bridge calls before first health check returned: %s", data)
+		if !strings.Contains(string(data), "br_add_if") {
+			t.Error("trace has no bridge port additions during Wi-Fi startup")
+		}
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	if os.Getenv("NETOS_WIFI_NETWORKD_PROBE") == "1" {
