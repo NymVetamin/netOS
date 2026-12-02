@@ -51,6 +51,7 @@ def summarize(directory, sha, run, workflows, version):
 
     def go():
         data = report("go-audit")
+        groups["go"] = {"missing_sources": data.get("missing_sources", [])}
         record("apply", ((r["stage"], r["status"]) for r in data["apply_stages"]))
         record("components", ((r["component"], r["status"]) for r in data["components"]))
         for row in data["inventory"]:

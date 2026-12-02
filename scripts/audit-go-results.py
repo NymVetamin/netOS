@@ -24,8 +24,17 @@ SOURCES = {
 def reconcile(sha, reports, required):
     observations = defaultdict(list)
     baseline = {}
-    arch = reports["backend-contracts"]["arch"]
+    missing = [source for source in SOURCES if source not in reports]
+    arch = next((reports[source]["arch"] for source in SOURCES if source in reports), None)
     for source in SOURCES:
+        if source in missing:
+            for package, test in sorted(required[source]):
+                key = (package, test.partition("/")[0])
+                if source == "backend-contracts":
+                    baseline[key] = {"status": "NOT RUN"}
+                else:
+                    observations[key].append(dict(source=source, test=test, status="NOT RUN"))
+            continue
         report = reports[source]
         if (report["sha"], report["os"], report["arch"]) != (sha, "Linux", arch):
             raise ValueError(f"{source}: revision or environment mismatch")
@@ -45,7 +54,10 @@ def reconcile(sha, reports, required):
                 baseline[key] = r
             else:
                 observations[key].append(dict(source=source, test=r["test"], status=r["status"]))
-    if observations.keys() - baseline.keys():
+    if "backend-contracts" in missing:
+        for key in observations:
+            baseline.setdefault(key, {"status": "NOT RUN"})
+    elif observations.keys() - baseline.keys():
         raise ValueError("profile contains a test absent from the ordinary Linux inventory")
     results = []
     for (package, test), row in baseline.items():
@@ -63,7 +75,8 @@ def reconcile(sha, reports, required):
             if test in passed and children <= passed:
                 status = "PASS"
         results.append(dict(package=package, test=test, status=status, ordinary=row["status"], profiles=evidence))
-    return dict(sha=sha, os="Linux", arch=arch, counts=Counter(r["status"] for r in results), inventory=results)
+    return dict(sha=sha, os="Linux", arch=arch, missing_sources=missing,
+                counts=Counter(r["status"] for r in results), inventory=results)
 
 
 def contract_results(contracts, inventory, key):
@@ -89,7 +102,9 @@ def main():
         parser.error("expected a full commit SHA")
     reports, required = {}, {}
     for source, registry in SOURCES.items():
-        reports[source] = json.loads((args.directory / (source + ".json")).read_text(encoding="utf-8"))
+        path = args.directory / (source + ".json")
+        if path.is_file():
+            reports[source] = json.loads(path.read_text(encoding="utf-8"))
         raw = subprocess.check_output(["git", "show", f"{args.sha}:docs/{registry}.tsv"], cwd=ROOT)
         contracts = list(csv.DictReader(raw.decode("utf-8").splitlines(), delimiter="\t"))
         required[source] = {(r["package"], r["test"]) for r in contracts}
@@ -110,7 +125,9 @@ def main():
             if row["status"] != "PASS":
                 print(row["status"], key, row[key], row["test"])
                 unresolved.append(row)
-    return int(bool(unresolved))
+    for source in result["missing_sources"]:
+        print("NOT RUN", "report", source)
+    return int(bool(unresolved or result["missing_sources"]))
 
 
 if __name__ == "__main__":

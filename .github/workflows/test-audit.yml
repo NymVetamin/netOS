@@ -34,9 +34,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for name in backend-contracts linux-api linux-host linux-integration linux-netns linux-awg debian-system; do
-            gh run download "$GITHUB_RUN_ID" -n "$name-$GITHUB_SHA" -D "$RUNNER_TEMP/go-results"
+            gh run download "$GITHUB_RUN_ID" -n "$name-$GITHUB_SHA" -D "$RUNNER_TEMP/go-results" || failed=1
           done
+          exit "${failed:-0}"
       - name: Сверить результаты на одном SHA
+        if: ${{ !cancelled() }}
         run: |
           python3 scripts/audit-go-results.py "$GITHUB_SHA" "$RUNNER_TEMP/go-results" "$RUNNER_TEMP/go-audit.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

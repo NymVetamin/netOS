@@ -18,9 +18,12 @@ def inventory(report):
 
 
 def compare(previous, current):
+    old, new = inventory(previous), inventory(current)
+    if any("backend-contracts" in report.get("missing_sources", []) for report in (previous, current)):
+        return dict(status="incomplete_inventory", previous_sha=previous["sha"], current_sha=current["sha"],
+                    previous_missing=previous.get("missing_sources", []), current_missing=current.get("missing_sources", []))
     if (previous["os"], previous["arch"]) != (current["os"], current["arch"]):
         raise ValueError("different operating systems or architectures")
-    old, new = inventory(previous), inventory(current)
     groups = {key: [] for key in ("added", "removed", "regressed", "now_passing", "still_open")}
     for (package, test), after in new.items():
         before = old.get((package, test))
@@ -49,4 +52,4 @@ if __name__ == "__main__":
     result = compare(*(json.loads(path.read_bytes()) for path in (args.previous, args.current)))
     result.update(previous_run=args.previous_run, current_run=args.current_run)
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({key: len(rows) for key, rows in result["changes"].items()}))
+    print(result["status"], json.dumps({key: len(rows) for key, rows in result.get("changes", {}).items()}))

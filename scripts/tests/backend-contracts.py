@@ -22,6 +22,9 @@ class ContractTest(unittest.TestCase):
                          dict(added=["f"], removed=["e"], regressed=["b"], now_passing=["c"], still_open=["d"]))
         self.assertEqual(groups["still_open"][0]["before"], "SKIP")
         self.assertEqual(groups["still_open"][0]["after"], "NOT RUN")
+        incomplete = compare(old, {**new, "missing_sources": ["backend-contracts"]})
+        self.assertEqual(incomplete["status"], "incomplete_inventory")
+        self.assertNotIn("changes", incomplete)
         with self.assertRaises(ValueError):
             compare(old, {**new, "arch": "arm64"})
         with self.assertRaises(ValueError):
@@ -41,7 +44,7 @@ class ContractTest(unittest.TestCase):
     def test_same_revision_audit(self):
         audit = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-go-results.py"))
         base = dict(package="p", test="TestOne", status="SKIP", skipped_subtests=["two"])
-        def verify(child, outcome="PASS", sha="abc", mandatory=False):
+        def verify(child, outcome="PASS", sha="abc", mandatory=False, missing=()):
             reports, required = {}, {}
             for name in audit["SOURCES"]:
                 row = {**base, "expected": "result", "status": outcome}
@@ -54,11 +57,18 @@ class ContractTest(unittest.TestCase):
                 required[name] = {(row["package"], row["test"])} if "expected" in row else set()
                 reports[name] = dict(sha=sha if name == "linux-awg" else "abc", os="Linux", arch="x86_64",
                                      inventory=[row], counts=Counter([row["status"]]))
-            return audit["reconcile"]("abc", reports, required)["inventory"][0]["status"]
+            for name in missing:
+                del reports[name]
+            result = audit["reconcile"]("abc", reports, required)
+            self.assertEqual(set(result["missing_sources"]), set(missing))
+            return result["inventory"][0]["status"]
         self.assertEqual(verify("two"), "PASS")
         self.assertEqual(verify("other"), "SKIP")
         self.assertEqual(verify("two", mandatory=True), "SKIP")
         self.assertEqual(verify("two", outcome="FAIL"), "FAIL")
+        self.assertEqual(verify("two", missing=["linux-awg"]), "NOT RUN")
+        self.assertEqual(verify("two", missing=["backend-contracts"]), "NOT RUN")
+        self.assertEqual(verify("two", missing=list(audit["SOURCES"])), "NOT RUN")
         with self.assertRaises(ValueError):
             verify("two", sha="wrong")
 
