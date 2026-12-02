@@ -5,6 +5,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -23,10 +24,21 @@ func TestDiagnosticLinuxConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	port := uint16(listener.Addr().(*net.TCPAddr).Port)
-	result, err := readConnections(context.Background(), "local", connectionFilter{ports: [][2]uint16{{port, port}}}, 0)
-	if err != nil || result.Total == 0 || result.Rows[0].State != "LISTEN" {
-		t.Fatal(result, err)
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	s, cookie, _ := newAuthedServer(t)
+	h := s.Routes()
+	const path = "/api/diagnostics/connections"
+	if w := serveAuthed(h, "GET", path+"?source=unknown", nil, cookie, ""); w.Code != 400 {
+		t.Fatal("invalid source accepted", w.Code)
+	}
+	w := serveAuthed(h, "GET", path+"?source=local&protocol=TCP&state=LISTEN&address=127.0.0.1&side=src&ports="+port, nil, cookie, "")
+	var result connectionPage
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Total != 1 || len(result.Rows) != 1 {
+		t.Fatalf("unexpected socket inventory: HTTP %d total=%d rows=%d", w.Code, result.Total, len(result.Rows))
+	}
+	row := result.Rows[0]
+	if row.Protocol != "TCP" || row.State != "LISTEN" || row.Source.Address != "127.0.0.1" || row.Source.Port != port {
+		t.Fatalf("unexpected socket: %+v", row.Source)
 	}
 	// Two namespaces provide real NAT traffic without modifying the host firewall.
 	prefix := fmt.Sprintf("cn%d", os.Getpid())
