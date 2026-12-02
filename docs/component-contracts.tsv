@@ -1,8 +1,8 @@
 component	roles	package	test	expected
 samba	storage,smb	internal/subsys/samba	TestIntegrationVolumeUUIDCase	Подсистема дисков находит и монтирует поддерживаемые тома независимо от регистра UUID
 dnsmasq	dhcp,dns	internal/subsys/services	TestIntegrationDnsmasqReverseOutsideNarrowLAN	Обратный DNS-запрос за границей локальной подсети достигает вышестоящего сервера
-isc-dhcp-server	dhcp	internal/subsys/services	TestDHCPProviderSyntax	dhcpd принимает сгенерированный конфиг
-kea	dhcp	internal/subsys/services	TestDHCPProviderSyntax	kea-dhcp4 принимает сгенерированный конфиг
+isc-dhcp-server	dhcp	internal/subsys/services	TestISCClientLease	Клиент получает резервацию от dhcpd и достигает шлюза
+kea	dhcp	internal/subsys/services	TestKeaClientLease	Клиент получает резервацию от kea-dhcp4 и достигает шлюза
 unbound	dns,dot	internal/subsys/services	TestUnboundDoTUpstreamCarriesPortAndName	В конфиге DNS-over-TLS сохраняются порт и имя вышестоящего сервера
 dnsproxy	dns,dot,doh,doq	internal/subsys/services	TestDnsproxyFiltersAAAA	Фильтр AAAA включается в конфиг только при соответствующей настройке
 wireguard	vpn-client,vpn-server	internal/subsys/channels	TestIntegrationWireGuardPeerChannel	Пакеты проходят через выбранный WireGuard peer

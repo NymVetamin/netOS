@@ -3,12 +3,47 @@
 package services
 
 import (
+	"context"
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
+
+func TestISCClientLease(t *testing.T) { testClientLease(t, "isc-dhcp-server") }
+func TestKeaClientLease(t *testing.T) { testClientLease(t, "kea") }
+
+func testClientLease(t *testing.T, provider string) {
+	t.Helper()
+	if os.Getenv("NETOS_TEST_NETWORK_NAMESPACE") != "1" || os.Geteuid() != 0 {
+		t.Skip("requires the isolated Linux DHCP runner")
+	}
+	cfg := providerTestConfig()
+	cfg.DHCP.Provider = provider
+	cfg.Interfaces[0].Name = "qa-lan"
+	var rendered string
+	switch provider {
+	case "isc-dhcp-server":
+		rendered = NewISCDHCP(nil).Render(cfg)
+	case "kea":
+		rendered = NewKeaDHCP(nil).Render(cfg)
+	default:
+		t.Fatal(provider)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "../../../../scripts/tests/dhcp-lease.sh", provider)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Stdin = strings.NewReader(rendered)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s lease: %v\n%s", provider, err, out)
+	}
+}
 
 func TestDHCPProviderSyntax(t *testing.T) {
 	if os.Getenv("NETOS_INTEGRATION") != "1" {
