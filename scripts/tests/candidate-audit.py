@@ -33,8 +33,16 @@ class CandidateAuditTest(unittest.TestCase):
             data["version"] = "v2"
             self.assertEqual(result()["open"], {"report": "INVALID"})
             data["version"] = "v1"
+            for retry in ("success", "failure"):
+                data["upgrade_retry"] = retry
+                self.assertEqual(result()["open"], {"debian-upgrade": "INVALID"})
             data.update(outcome="failure", upgrade_retry="success")
             self.assertEqual(result()["open"], {"debian-upgrade": "FAIL"})
+            clean = root / "debian-result-sha"
+            clean.mkdir()
+            (clean / "debian-result.json").write_text(json.dumps({**data, "previous_sha256": ""}))
+            group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result"]
+            self.assertEqual(group["open"], {"debian-result": "INVALID"})
             binary.write_bytes(b"other")
             self.assertEqual(result()["open"], {"report": "INVALID"})
             binary.write_bytes(b"candidate")

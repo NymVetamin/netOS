@@ -89,6 +89,11 @@ def summarize(directory, sha, run, workflows, version):
                 or data["sha256"] != hashes[arch] or data["previous_sha256"] != (PREVIOUS[arch] if upgrade else "")):
             raise ValueError("guest build, run or previous release mismatch")
         groups[name] = {"outcome": data["outcome"], "retry": data["upgrade_retry"]}
+        if data["upgrade_retry"] != "" and not (
+            upgrade and data["outcome"] == "failure" and data["upgrade_retry"] in ("success", "failure")
+        ):
+            yield name, "INVALID"
+            return
         yield name, {"success": "PASS", "failure": "FAIL"}.get(data["outcome"], "NOT RUN")
 
     def panel():
