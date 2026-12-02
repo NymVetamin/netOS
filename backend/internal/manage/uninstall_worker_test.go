@@ -184,7 +184,7 @@ func TestDefaultRouteWaitRejectsIPv4LL(t *testing.T) {
 		{"default via 192.0.2.1 dev eth0 proto dhcp", true},
 		{"default dev ppp0 scope link", true},
 	} {
-		if got := usableDefaultRoute(tc.route); got != tc.valid {
+		if got := usableDefaultRoute(tc.route, ""); got != tc.valid {
 			t.Errorf("%s: %v", tc.route, got)
 		}
 	}
@@ -197,7 +197,7 @@ func TestDefaultRouteWaitRejectsIPv4LL(t *testing.T) {
 		}
 		return "default via 192.0.2.1 dev eth0", nil
 	}
-	if !m.waitDefaultRoute(context.Background(), 1) || reads != 2 {
+	if !m.waitDefaultRoute(context.Background(), 1, "") || reads != 2 {
 		t.Fatalf("reads=%d", reads)
 	}
 }

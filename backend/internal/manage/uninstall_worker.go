@@ -94,13 +94,14 @@ func (m *Manager) uninstallResult(start int64) string {
 
 // DHCP can temporarily install an IPv4LL default with no gateway. It is not
 // evidence of restored uplink connectivity. Gatewayless PPP routes remain valid.
-func usableDefaultRoute(output string) bool {
-	for _, line := range strings.Split(output, "\n") {
+func usableDefaultRoute(output, dhcpDevice string) bool {
+	for line := range strings.SplitSeq(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 || fields[0] != "default" {
 			continue
 		}
-		dev, invalid := false, false
+		var dev, proto string
+		invalid := false
 		for i, field := range fields {
 			if field == "linkdown" || field == "dead" {
 				invalid = true
@@ -109,7 +110,10 @@ func usableDefaultRoute(output string) bool {
 				continue
 			}
 			if field == "dev" {
-				dev = fields[i+1] != "lo"
+				dev = fields[i+1]
+			}
+			if field == "proto" {
+				proto = fields[i+1]
 			}
 			if field == "src" || field == "via" {
 				addr, err := netip.ParseAddr(fields[i+1])
@@ -118,7 +122,7 @@ func usableDefaultRoute(output string) bool {
 				}
 			}
 		}
-		if dev && !invalid {
+		if dev != "" && dev != "lo" && !invalid && (dhcpDevice == "" || (dev == dhcpDevice && proto == "dhcp")) {
 			return true
 		}
 	}

@@ -1732,7 +1732,7 @@ func (m *Manager) uninstallRun(ctx context.Context, keepData, takeBackup bool) (
 			}
 		}
 	}
-	if needDefault && !m.waitDefaultRoute(ctx, 3) {
+	if needDefault && !m.waitDefaultRoute(ctx, 3, "") {
 		return m.networkRestoreFailure(ctx, savedRoutes, uplink, fmt.Errorf("шлюз пропал после удаления пакетов"))
 	}
 	if err := releaseSSH(); err != nil {
@@ -2028,7 +2028,7 @@ func (m *Manager) restoreNetworking(ctx context.Context, links []string, ifupdow
 			}
 			// Reload starts DHCP on the restored profile. Reconfiguring the
 			// uplink again can tear down the lease and its working default.
-			if dhcpUplink && link == uplink.device && reloadErr == nil && m.waitDefaultRoute(ctx, 20, "dev", link, "proto", "dhcp") {
+			if dhcpUplink && link == uplink.device && reloadErr == nil && m.waitDefaultRoute(ctx, 20, link) {
 				continue
 			}
 			m.quiet(ctx, "networkctl", "reconfigure", link)
@@ -2039,7 +2039,7 @@ func (m *Manager) restoreNetworking(ctx context.Context, links []string, ifupdow
 			return m.networkRestoreFailure(ctx, saved, uplink, err)
 		}
 	}
-	if !needDefault || m.waitDefaultRoute(ctx, 20) {
+	if !needDefault || m.waitDefaultRoute(ctx, 20, "") {
 		return nil
 	}
 	return m.networkRestoreFailure(ctx, saved, uplink, fmt.Errorf("штатный менеджер сети не вернул шлюз по умолчанию"))
@@ -2054,7 +2054,7 @@ func (m *Manager) networkRestoreFailure(ctx context.Context, saved []defaultRout
 	}
 	// Keep a temporary escape route, but never call that a successful return
 	// to persistent OS networking or delete recovery data afterwards.
-	if !m.waitDefaultRoute(ctx, 0) {
+	if !m.waitDefaultRoute(ctx, 0, "") {
 		// A retry flushes netOS routes before checking the OS network manager.
 		proto := strconv.Itoa(config.RouteProto)
 		for _, route := range saved {
@@ -2064,7 +2064,7 @@ func (m *Manager) networkRestoreFailure(ctx context.Context, saved []defaultRout
 				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "dev", route.dev, "proto", proto)
 			}
 		}
-		if len(saved) > 0 && m.waitDefaultRoute(ctx, 3) {
+		if len(saved) > 0 && m.waitDefaultRoute(ctx, 3, "") {
 			fmt.Fprintln(m.Out, "Временно возвращён прежний шлюз для сохранения доступа.")
 		}
 	}
@@ -2074,14 +2074,14 @@ func (m *Manager) networkRestoreFailure(ctx context.Context, saved []defaultRout
 // waitDefaultRoute ждёт появления дефолтного маршрута, опрашивая таблицу раз в
 // секунду. DHCP-аренда приходит не мгновенно, а проверять сразу после
 // reconfigure означало бы объявить восстановление неудачным раньше времени.
-func (m *Manager) waitDefaultRoute(ctx context.Context, attempts int, filters ...string) bool {
-	args := append([]string{"-4", "route", "show", "default"}, filters...)
+func (m *Manager) waitDefaultRoute(ctx context.Context, attempts int, dhcpDevice string) bool {
 	for i := 0; ; i++ {
 		if ctx.Err() != nil {
 			return false
 		}
-		out, err := m.Output(ctx, "ip", args...)
-		if err == nil && usableDefaultRoute(out) {
+		// iproute2 omits dev from output when the query filters on dev.
+		out, err := m.Output(ctx, "ip", "-4", "route", "show", "default")
+		if err == nil && usableDefaultRoute(out, dhcpDevice) {
 			return true
 		}
 		if i >= attempts {

@@ -195,13 +195,12 @@ func TestUninstallNetworkdPreservesRestoredDHCPDefault(t *testing.T) {
 			}
 			m.Output = func(_ context.Context, name string, args ...string) (string, error) {
 				switch name + " " + strings.Join(args, " ") {
-				case "ip -4 route show default dev wan0 proto dhcp":
+				case "ip -4 route show default":
 					leaseReads++
 					if tc.lease && leaseReads > 1 {
-						return "default via 192.0.2.1 dev wan0", nil
+						return "default via 192.0.2.1 dev wan0 proto dhcp metric 100", nil
 					}
-				case "ip -4 route show default":
-					return "default via 192.0.2.1 dev wan0", nil
+					return "default via 192.0.2.1 dev wan0 proto static\ndefault via 198.51.100.1 dev wan1 proto dhcp", nil
 				}
 				return "", nil
 			}

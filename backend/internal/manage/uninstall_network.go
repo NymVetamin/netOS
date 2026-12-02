@@ -19,19 +19,7 @@ func (b *systemBaseline) hadNetworkdDHCPDefault(dev string) bool {
 		return false
 	}
 	for _, line := range b.DefaultRoutes4 {
-		fields := strings.Fields(line)
-		var device, proto string
-		for i := 1; i+1 < len(fields); i++ {
-			switch fields[i] {
-			case "dev":
-				i++
-				device = fields[i]
-			case "proto":
-				i++
-				proto = fields[i]
-			}
-		}
-		if device == dev && proto == "dhcp" {
+		if usableDefaultRoute(line, dev) {
 			return true
 		}
 	}
