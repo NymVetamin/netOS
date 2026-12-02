@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/netos-router/netos/internal/config"
+	"github.com/netos-router/netos/internal/tlsutil"
 )
 
 func isolatedDNSLoopback(t *testing.T) {
@@ -96,10 +97,7 @@ func TestDnsproxyClientAAAAFilter(t *testing.T) {
 			cfg.IPv6.FilterAAAA = mode == "filtered"
 			cfg.DNS = config.DNS{Enabled: true, Provider: "dnsproxy", Port: 15353,
 				Upstreams: []config.Upstream{{ID: "local", Type: "plain", Enabled: true, Address: "127.0.0.1:15354"}}}
-			if err := os.WriteFile(dnsproxyConfPath, []byte(NewDnsproxy(nil).Render(cfg)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			startDNSDaemon(t, "127.0.0.1:15353", os.Getenv("NETOS_DNSPROXY_TEST_BINARY"), "--config-path="+dnsproxyConfPath)
+			startRenderedDNSProxy(t, cfg)
 			for _, q := range []struct{ kind, address string }{{"A", "192.0.2.9"}, {"AAAA", "2001:db8::9"}} {
 				out, err := exec.CommandContext(t.Context(), "dig", "@127.0.0.1", "-p", "15353", "+tries=1", "+time=2",
 					"+noall", "+comments", "+answer", "dual.example.", q.kind).CombinedOutput()
@@ -117,6 +115,46 @@ func TestDnsproxyClientAAAAFilter(t *testing.T) {
 						t.Fatalf("missing %s answer %s: %s", q.kind, q.address, answer)
 					}
 				}
+			}
+		})
+	}
+}
+
+func startRenderedDNSProxy(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	if err := os.WriteFile(dnsproxyConfPath, []byte(NewDnsproxy(nil).Render(cfg)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startDNSDaemon(t, "127.0.0.1:15353", os.Getenv("NETOS_DNSPROXY_TEST_BINARY"), "--config-path="+dnsproxyConfPath)
+}
+
+func TestDnsproxyEncryptedUpstreams(t *testing.T) {
+	isolatedDNSLoopback(t)
+	startDNSDaemon(t, "127.0.0.1:15354", "dnsmasq", "--no-daemon", "--conf-file=", "--no-resolv", "--no-hosts",
+		"--port=15354", "--listen-address=127.0.0.1", "--bind-interfaces", "--host-record=encrypted.example,192.0.2.19")
+	cert, key, _, err := tlsutil.EnsureSelfSignedForNames(t.TempDir(), "resolver", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startDNSDaemon(t, "127.0.0.1:15853", os.Getenv("NETOS_DNSPROXY_TEST_BINARY"),
+		"-l", "127.0.0.1", "-p", "0", "--tls-port=15853", "--https-port=15443", "--quic-port=15854",
+		"--tls-crt="+cert, "--tls-key="+key, "-u", "127.0.0.1:15354")
+	t.Setenv("SSL_CERT_FILE", cert)
+	for _, upstream := range []config.Upstream{
+		{Enabled: true, ID: "tls", Type: "dot", Address: "127.0.0.1:15853"},
+		{Enabled: true, ID: "https", Type: "doh", Address: "127.0.0.1:15443/dns-query"},
+		{Enabled: true, ID: "quic", Type: "doq", Address: "127.0.0.1:15854"},
+	} {
+		t.Run(upstream.Type, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Networks = nil
+			cfg.DHCP.Enabled = false
+			cfg.DNS = config.DNS{Enabled: true, Provider: "dnsproxy", Port: 15353, Upstreams: []config.Upstream{upstream}}
+			startRenderedDNSProxy(t, cfg)
+			out, err := exec.CommandContext(t.Context(), "dig", "@127.0.0.1", "-p", "15353", "+short", "+tries=1",
+				"+time=5", "encrypted.example.", "A").CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != "192.0.2.19" {
+				t.Fatalf("client query through %s: %s (%v)", upstream.Type, out, err)
 			}
 		})
 	}
