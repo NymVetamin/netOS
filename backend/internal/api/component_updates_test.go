@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -9,6 +11,84 @@ import (
 
 	"github.com/netos-router/netos/internal/subsys/components"
 )
+
+type componentInventoryRunner struct {
+	maintenanceRunner
+	inventory chan error
+}
+
+func (r *componentInventoryRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	switch name {
+	case "dpkg-query":
+		select {
+		case err := <-r.inventory:
+			return "igmpproxy\tii\t1.0\n", err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	case "apt-cache":
+		return "igmpproxy:\n  Candidate: 2.0\n", nil
+	case "apt-get":
+		if len(args) == 0 || args[len(args)-1] != "update" {
+			return "", errors.New("unexpected package operation")
+		}
+		return "", nil
+	case "dpkg":
+		if len(args) != 4 || args[0] != "--compare-versions" || args[2] != "gt" {
+			return "", errors.New("unexpected version comparison")
+		}
+		return "", nil
+	default:
+		return "", errors.New("unavailable test command: " + name)
+	}
+}
+
+func TestComponentCheckHTTPConflictAndRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, cookie, csrf, _ := transactionServer(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		runner := &componentInventoryRunner{inventory: make(chan error, 1)}
+		s.StartComponentUpdates(ctx, components.New(runner, nil), filepath.Join(t.TempDir(), "updates.json"))
+		h := s.Routes()
+		start := func(want int) {
+			t.Helper()
+			w := serveAuthed(h, "POST", "/api/components/updates/check", nil, cookie, csrf)
+			if w.Code != want {
+				t.Fatalf("check: status %d, want %d: %s", w.Code, want, w.Body.String())
+			}
+		}
+		status := func() components.UpdateSnapshot {
+			t.Helper()
+			w := serveAuthed(h, "GET", "/api/components/updates", nil, cookie, "")
+			var snapshot components.UpdateSnapshot
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &snapshot) != nil {
+				t.Fatalf("invalid check status: %d", w.Code)
+			}
+			return snapshot
+		}
+		start(202)
+		synctest.Wait()
+		if !status().Operation.Active {
+			t.Fatal("pending inventory invisible")
+		}
+		start(409)
+		runner.inventory <- errors.New("fixture inventory unavailable")
+		synctest.Wait()
+		if got := status(); got.Operation.Active || got.Error != "fixture inventory unavailable" {
+			t.Fatalf("failed check: %+v", got)
+		}
+		start(202)
+		runner.inventory <- nil
+		synctest.Wait()
+		got := status()
+		row := got.Components["igmpproxy"]
+		if got.Operation.Active || got.Error != "" || got.CheckedAt.IsZero() || !row.UpdateAvailable ||
+			row.Installed != "1.0" || row.Available != "2.0" || row.Token == "" {
+			t.Fatalf("retried check: %+v", got)
+		}
+	})
+}
 
 func TestComponentScheduleRechecksConfigLock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

@@ -1,4 +1,5 @@
 package	test	expected
+internal/api	TestComponentCheckHTTPConflictAndRetry	API показывает ход проверки компонентов, отклоняет одновременный запуск и возвращает доступную версию после повтора
 internal/store	TestHistoricalDatabaseUpgrade	Открытие и повторный запуск с прежними схемами SQLite сохраняют активную ревизию, пользователя, права и записанные настройки панели
 internal/api	TestAdministratorsHaveIndependentDrafts	Две сессии изолируют сохранение, сброс, восстановление и показ данных SOCKS из личных черновиков; устаревшие правки отклоняются
 cmd/netosd	TestCLIOutputAndSubsystemRegistration	Все этапы из реестра зарегистрированы в демоне ровно один раз и соответствуют порядку применения
