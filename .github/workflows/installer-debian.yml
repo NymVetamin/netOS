@@ -84,13 +84,25 @@ jobs:
         id: guest
         env:
           NETOS_UPGRADE_FROM_V01: ${{ inputs.upgrade_from_v01 || false }}
+          NETOS_CHECK_INSTALLED_UI: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 }}
         run: |
+          if [[ "$NETOS_CHECK_INSTALLED_UI" == true ]]; then
+            command -v google-chrome
+            python3 -m venv "$RUNNER_TEMP/installed-ui"
+            "$RUNNER_TEMP/installed-ui/bin/pip" install --only-binary=:all: playwright==1.65.2
+          fi
           sudo apt-get update -qq
           if [[ "$ASSET" == netosd-linux-arm64 ]]; then qemu=(qemu-system-arm qemu-efi-aarch64); else qemu=(qemu-system-x86); fi
           sudo apt-get install -y -qq "${qemu[@]}" qemu-utils cloud-image-utils shellcheck
           shellcheck --severity=warning scripts/tests/installer-debian-vm.sh
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
           NETOS_TEST_BINARY="$RUNNER_TEMP/$ASSET" bash scripts/tests/installer-debian-vm.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && !inputs.arm64 && !inputs.upgrade_from_v01 }}
+        with:
+          name: installed-pages-${{ github.sha }}
+          path: ${{ runner.temp }}/installed-pages.json
+          if-no-files-found: error
       - name: Записать результат проверки бинарника
         if: ${{ !cancelled() }}
         env:

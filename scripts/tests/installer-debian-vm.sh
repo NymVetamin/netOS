@@ -214,6 +214,11 @@ echo 'Debian12 activation failure and retry: SQLite, service, readiness and API 
 GUEST
 
 guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
+if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
+    ssh "${ssh_args[@]}" -o ExitOnForwardFailure=yes -fN -L 127.0.0.1:18443:127.0.0.1:8443 debian@127.0.0.1
+    guest 'sudo cat /var/lib/netos/initial-credentials' | PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" \
+        "$RUNNER_TEMP/installed-ui/bin/python" "$repo/scripts/tests/debian-panel.py" "$RUNNER_TEMP/installed-pages.json" "$digest"
+fi
 
 guest 'cat >/tmp/netos-system.test && chmod 700 /tmp/netos-system.test' < "$system_test"
 guest 'sudo env NETOS_PACKAGE_CGROUP=/sys/fs/cgroup/system.slice/netosd.service/packages /tmp/netos-system.test -test.v -test.run "^Test(PackageCancellationStopsDetachedChild|ExecTimeoutStopsDescendants)$"'

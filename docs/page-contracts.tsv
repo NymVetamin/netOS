@@ -1,0 +1,17 @@
+page	label
+dashboard	Сводка
+map	Карта сети
+clients	Клиенты
+network	Сеть
+routing	Маршрутизация
+channels	Интернет-каналы
+vpn-servers	VPN-доступ
+wifi	Wi-Fi
+traffic	Скорость и QoS
+firewall	Защита сети
+services	Сетевые службы
+components	Компоненты
+storage	Диски и файлы
+system	Система
+history	История
+diagnostics	Диагностика
