@@ -877,7 +877,7 @@ func renderPassive(iface config.Interface, suppressIPv6 bool, dns ...string) str
 // passiveFiles собирает описания для режима прямого управления.
 func passiveFiles(cfg *config.Config) map[string]string {
 	dns := staticWANDNS(cfg)
-	files := map[string]string{}
+	files := HostapdPortProfiles(cfg)
 	seen := map[string]bool{}
 	for _, iface := range cfg.Interfaces {
 		if iface.Name == "" || seen[iface.Name] {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/system"
 )
 
@@ -68,6 +69,7 @@ func TestApplyNetworkdIsExactlyIdempotent(t *testing.T) {
 	r.masked["systemd-networkd.socket"] = false
 	cfg := routerConfig()
 	cfg.System.NetworkBackend = "networkd"
+	cfg.WiFi = []config.WiFiRadio{{Device: "wlan0", Enabled: true, SSIDs: []config.WiFiSSID{{Enabled: true}, {Enabled: true}}}}
 	s := New(r, nil)
 	if err := s.Apply(context.Background(), cfg); err != nil {
 		t.Fatal(err)
@@ -82,6 +84,17 @@ func TestApplyNetworkdIsExactlyIdempotent(t *testing.T) {
 				t.Fatalf("clean Apply mutated runtime: %s (all commands: %v)", command, r.commands)
 			}
 		}
+	}
+	port := filepath.Join(networkdDir, networkdPrefix+"wlan0-n1.network")
+	if _, err := os.Stat(port); err != nil {
+		t.Fatal(err)
+	}
+	cfg.WiFi = nil
+	if err := s.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(port); !os.IsNotExist(err) {
+		t.Fatalf("disabled AP left a networkd profile: %v", err)
 	}
 }
 

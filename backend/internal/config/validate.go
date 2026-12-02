@@ -3533,7 +3533,7 @@ func (c *Config) validateWiFi(r *ValidationResult) {
 		}
 		if radio.Enabled && len(devices) > 1 {
 			for bss := 1; bss < enabledSSIDs; bss++ {
-				name := radio.Device + "-n" + strconv.Itoa(bss)
+				name := radio.BSSDevice(bss)
 				if owner, exists := devices[name]; exists {
 					r.errf(path+".device", "имя дополнительного интерфейса %q занято радио %q", name, c.WiFi[owner].ID)
 				}

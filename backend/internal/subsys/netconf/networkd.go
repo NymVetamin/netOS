@@ -2,6 +2,8 @@ package netconf
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/netos-router/netos/internal/config"
@@ -13,13 +15,41 @@ import (
 // раньше, чем на них ссылаются сети.
 func renderNetworkd(cfg *config.Config) map[string]string {
 	p := buildPlan(cfg)
-	files := map[string]string{}
+	files := HostapdPortProfiles(cfg)
 
 	for _, iface := range p.Order {
 		if netdev := renderNetdev(iface); netdev != "" {
 			files[fmt.Sprintf("%s%s.netdev", networkdPrefix, iface.Name)] = netdev
 		}
 		files[fmt.Sprintf("%s%s.network", networkdPrefix, iface.Name)] = renderNetwork(p, iface)
+	}
+	return files
+}
+
+var literalPortPattern = strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[")
+
+// HostapdPortProfiles keeps networkd from detaching transient secondary BSSes.
+// Explicit interface configurations overwrite these defaults in both backends.
+func HostapdPortProfiles(cfg *config.Config) map[string]string {
+	files := map[string]string{}
+	for _, radio := range cfg.WiFi {
+		if !radio.Enabled {
+			continue
+		}
+		index := 0
+		for _, ssid := range radio.SSIDs {
+			if !ssid.Enabled {
+				continue
+			}
+			if index > 0 {
+				device := radio.BSSDevice(index)
+				// Property matches a shell pattern. Treat punctuation in device names literally.
+				pattern := literalPortPattern.Replace(device)
+				files[networkdPrefix+url.PathEscape(device)+".network"] = "[Match]\nProperty=" + strconv.Quote("INTERFACE="+pattern) +
+					"\n\n[Network]\nDHCP=no\nKeepMaster=yes\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Link]\nActivationPolicy=manual\nRequiredForOnline=no\n"
+			}
+			index++
+		}
 	}
 	return files
 }

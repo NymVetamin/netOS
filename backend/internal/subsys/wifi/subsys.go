@@ -411,10 +411,7 @@ func (s *Subsystem) bridgePortsForwarding(radio config.WiFiRadio) bool {
 		if !ssid.Enabled {
 			continue
 		}
-		device := radio.Device
-		if index > 0 {
-			device = fmt.Sprintf("%s-n%d", radio.Device, index)
-		}
+		device := radio.BSSDevice(index)
 		index++
 		// As with radioRuntimeMatches, absent devices are handled by the
 		// runner in tests on hosts without Wi-Fi hardware.
@@ -487,10 +484,7 @@ func (s *Subsystem) radioRuntimeMatches(ctx context.Context, bridges map[string]
 		if !ssid.Enabled {
 			continue
 		}
-		device := radio.Device
-		if bssIndex > 0 {
-			device = fmt.Sprintf("%s-n%d", radio.Device, bssIndex)
-		}
+		device := radio.BSSDevice(bssIndex)
 		info, err := s.Runner.Run(ctx, "iw", "dev", device, "info")
 		if bssIndex == 0 {
 			primaryInfo = info

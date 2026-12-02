@@ -15,6 +15,7 @@ import (
 
 	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
+	"github.com/netos-router/netos/internal/subsys/netconf"
 	"github.com/netos-router/netos/internal/system"
 )
 
@@ -108,6 +109,35 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 	if result := cfg.Validate(); result.HasErrors() {
 		t.Fatalf("integration config is invalid: %+v", result.Problems)
 	}
+	// In the daemon netconf installs these files before the Wi-Fi stage.
+	if _, err := runner.Run(ctx, "systemctl", "is-active", "--quiet", "systemd-networkd.service"); err == nil {
+		var installed []string
+		t.Cleanup(func() {
+			for _, name := range installed {
+				if err := os.Remove(name); err != nil {
+					t.Error(err)
+				}
+			}
+			if _, err := runner.Run(ctx, "networkctl", "reload"); err != nil {
+				t.Error(err)
+			}
+		})
+		for name, content := range netconf.HostapdPortProfiles(cfg) {
+			path := filepath.Join("/run/systemd/network", name)
+			file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			installed = append(installed, path)
+			_, err = file.WriteString(content)
+			if err := errors.Join(err, file.Close()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := runner.Run(ctx, "networkctl", "reload"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	second := cfg.WiFi[0]
 	second.ID, second.Device = "integration-missing", "wqa404"
 	if _, err := os.Stat(filepath.Join("/sys/class/net", second.Device)); !os.IsNotExist(err) {
@@ -179,7 +209,7 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 			}
 		}
 		// The failing runners applied dracut's DHCP defaults. Match only one hwsim BSS.
-		profile, err := os.CreateTemp("/run/systemd/network", "00-netos-qa-*.network")
+		profile, err := os.CreateTemp("/run/systemd/network", "90-netos-qa-*.network")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,8 +234,8 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 		// networkctl acknowledges scheduling before networkd finishes.
 		time.Sleep(3 * time.Second)
 		after := masters()
-		if out, err := runner.Run(ctx, "networkctl", "--no-pager", "status", target); err != nil || !strings.Contains(out, profile.Name()) {
-			t.Fatalf("networkctl did not report the test profile on %s (%v)", target, err)
+		if out, err := runner.Run(ctx, "networkctl", "--no-pager", "status", target); err != nil || !strings.Contains(out, "/run/systemd/network/05-netos-"+target+".network") {
+			t.Fatalf("networkctl did not select the netOS profile on %s (%v)", target, err)
 		}
 		if trace := os.Getenv("NETOS_WIFI_TRACE"); trace != "" {
 			data, err := os.ReadFile(filepath.Join(trace, "trace"))

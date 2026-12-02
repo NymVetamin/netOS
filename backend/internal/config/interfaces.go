@@ -4,6 +4,14 @@ import (
 	"strconv"
 )
 
+// BSSDevice names hostapd interfaces in enabled SSID order, starting at zero.
+func (radio WiFiRadio) BSSDevice(index int) string {
+	if index == 0 {
+		return radio.Device
+	}
+	return radio.Device + "-n" + strconv.Itoa(index)
+}
+
 // BondMode is shared by direct runtime management and both boot renderers.
 // Preserve the mode used by existing netOS bonds; LACP requires peer setup.
 const BondMode = "balance-rr"

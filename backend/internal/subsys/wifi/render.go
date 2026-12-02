@@ -97,7 +97,7 @@ func renderRadio(radio config.WiFiRadio, bridges map[string]networkBridge) ([]by
 	}
 	renderSSID(&b, ssids[0], bridges[ssids[0].Network].configured)
 	for i, ssid := range ssids[1:] {
-		fmt.Fprintf(&b, "\nbss=%s-n%d\n", radio.Device, i+1)
+		fmt.Fprintf(&b, "\nbss=%s\n", radio.BSSDevice(i+1))
 		renderSSID(&b, ssid, bridges[ssid.Network].configured)
 	}
 	return []byte(b.String()), nil
