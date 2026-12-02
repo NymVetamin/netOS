@@ -1,0 +1,5 @@
+package	test	expected
+internal/manage	TestIntegrationRestoreEarlyStartFailure	Ошибка запуска systemd при восстановлении сохраняет исходное состояние и допускает повтор
+internal/subsys/wifi	TestIntegrationHostapdLifecycle	На эмулируемом радио работают жизненный цикл hostapd и восстановление после отсутствия адаптера
+internal/subsys/wifi	TestIntegrationSelectedRadioPowerDiscovery	На двух эмулируемых радио сохраняется результат расчёта мощности при сокращении числа команд с восьми до четырёх
+internal/subsys/samba	TestIntegrationVolumeUUIDCase	Устройство находится по UUID при разном регистре и монтируется для ext2, ext3, ext4, vfat, exfat и ntfs

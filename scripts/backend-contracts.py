@@ -80,14 +80,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("events", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--listed", type=Path, required=True)
+    scope = parser.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--listed", type=Path, help="full list from the ordinary backend run")
+    scope.add_argument("--contracts", type=Path, help="required scenarios for a dedicated environment")
     parser.add_argument("--sha", required=True, help="commit checked out when the run started")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{40}", args.sha):
         parser.error("--sha requires a full commit SHA")
-    with args.listed.open(encoding="utf-8-sig") as listing:
-        discovered = discovered_tests(listing)
-    with (ROOT / "docs/backend-contracts.tsv").open(encoding="utf-8") as registry:
+    discovered = set()
+    if args.listed:
+        with args.listed.open(encoding="utf-8-sig") as listing:
+            discovered = discovered_tests(listing)
+    with (args.contracts or ROOT / "docs/backend-contracts.tsv").open(encoding="utf-8") as registry:
         with args.events.open(encoding="utf-8-sig") as events:
             rows = report(csv.DictReader(registry, delimiter="\t"), events, discovered)
     mandatory = [row for row in rows if "expected" in row]
