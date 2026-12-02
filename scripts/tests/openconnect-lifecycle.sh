@@ -35,7 +35,16 @@ for _ in $(seq 1 50); do
     sleep 0.1
 done
 ss -H -ltn 'sport = :19443' | grep -q '127.0.0.1:19443'
-sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_OC_SERVER=https://127.0.0.1:19443 \
+if ! sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_OC_SERVER=https://127.0.0.1:19443 \
     NETOS_OC_SERVERCERT="pin-sha256:$pin" NETOS_OC_PASSWORD="$password" \
     "$(command -v go)" test ./internal/subsys/channels -run '^TestIntegrationOpenConnectLifecycle$' -count=1 -json \
-    > "$RUNNER_TEMP/openconnect.jsonl"
+    > "$RUNNER_TEMP/openconnect.jsonl"; then
+    for service in "$unit" netos-openconnect-ch997; do
+        echo "$service"
+        sudo journalctl -b -u "$service" --no-pager -o cat -n 100 | grep -Eio \
+            'permission denied|no such file or directory|connection refused|connection reset|certificate verification failed|server certificate verify failed|authentication (failed|error|succeeded)|failed to (connect|open|read|write|execute)|cannot (open|connect)|TLS handshake failed|failed to complete authentication|HTTP/1\.[01] [0-9]{3}|connected to HTTPS|CSTP connected|got CONNECT response|sec-mod socket|worker process|script failed' | sort | uniq -c || true
+    done
+    jq -r 'select(.Test=="TestIntegrationOpenConnectLifecycle" and .Action=="output") | .Output' \
+        "$RUNNER_TEMP/openconnect.jsonl" | grep -Fo 'OpenConnect не подготовил интерфейс tun-ch997 (UP и IPv4-адрес)' || true
+    exit 1
+fi
