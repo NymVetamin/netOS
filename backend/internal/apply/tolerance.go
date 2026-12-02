@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"slices"
 	"sort"
@@ -235,6 +236,7 @@ func (e *Engine) ApplyStartup(ctx context.Context, cfg *config.Config) (degraded
 	if err != nil {
 		return nil, err
 	}
+	e.linksAppeared(runtime)
 	degraded, err = e.applyAll(ctx, runtime, Order)
 	if err == nil {
 		e.mu.Lock()
@@ -338,8 +340,13 @@ func (e *Engine) convergeOnce(ctx context.Context, due bool) (attempted, unfinis
 	e.mu.Lock()
 	pending := e.pending != nil
 	unfinished = len(e.problems) > 0 || len(e.failed) > 0
+	current := e.current
 	e.mu.Unlock()
-	if pending || !unfinished || !due {
+	if pending || current == nil {
+		return false, unfinished
+	}
+	appeared := e.linksAppeared(current)
+	if !appeared && (!unfinished || !due) {
 		return false, unfinished
 	}
 	e.opMu.Lock()
@@ -353,7 +360,11 @@ func (e *Engine) convergeOnce(ctx context.Context, due bool) (attempted, unfinis
 	}
 	runtime := current.RuntimeNetworkConfig()
 	names := failed
-	if len(problems) > 0 {
+	if appeared {
+		e.log.Infof("появился порт из конфигурации, применяю конфигурацию повторно")
+		names = Order
+	}
+	if len(problems) > 0 && !appeared {
 		unready := e.unready(ctx, runtime)
 		for key := range problems {
 			if !unready[key] {
@@ -373,4 +384,54 @@ func (e *Engine) convergeOnce(ctx context.Context, due bool) (attempted, unfinis
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return true, len(e.problems) > 0 || len(e.failed) > 0
+}
+
+// linksAppeared запоминает индексы настроенных физических портов и сообщает,
+// появился ли порт или сменил индекс (вынут и вставлен) с прошлой проверки.
+// Порт, которого не было при применении, не попадает ни в мост, ни под
+// клиент DHCP: его юнит связан с устройством и с ним же останавливается.
+// Пропажа порта сама по себе ничего не требует; порт, только что добавленный
+// в конфигурацию, применён вместе с ней.
+func (e *Engine) linksAppeared(cfg *config.Config) bool {
+	if e.dryRun || e.scanLinks == nil {
+		return false
+	}
+	now := e.scanLinks(cfg)
+	if now == nil {
+		return false // Ядро не ответило: сравнивать не с чем.
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	before := e.links
+	e.links = now
+	for name, index := range now {
+		if previous, known := before[name]; known && index != 0 && index != previous {
+			return true
+		}
+	}
+	return false
+}
+
+// physicalLinks — один запрос списка интерфейсов к ядру. Отсутствующий порт
+// записывается нулём.
+func physicalLinks(cfg *config.Config) map[string]int {
+	out := map[string]int{}
+	for _, i := range cfg.Interfaces {
+		if i.Enabled && i.Type == "physical" {
+			out[i.Name] = 0
+		}
+	}
+	if len(out) == 0 {
+		return out
+	}
+	links, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	for _, link := range links {
+		if _, wanted := out[link.Name]; wanted {
+			out[link.Name] = link.Index
+		}
+	}
+	return out
 }

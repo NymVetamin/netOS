@@ -215,6 +215,10 @@ type Engine struct {
 	// startup переносит итог раннего восстановления в ApplyStartup, чтобы один
 	// недоступный аплинк не ждали дважды. Защищён opMu.
 	startup *tolerance
+	// links — индексы настроенных физических портов на прошлой проверке
+	// Converge; scanLinks подменяется в тестах. Защищены mu.
+	links     map[string]int
+	scanLinks func(*config.Config) map[string]int
 }
 
 type pendingCommit struct {
@@ -241,6 +245,7 @@ func NewEngine(log Logger, dryRun bool) *Engine {
 		subsystems: map[string]Subsystem{},
 		log:        log,
 		dryRun:     dryRun,
+		scanLinks:  physicalLinks,
 	}
 }
 

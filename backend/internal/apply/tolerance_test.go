@@ -3,6 +3,7 @@ package apply
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -232,4 +233,41 @@ func TestToleranceIgnoresCancelledApply(t *testing.T) {
 	if Tolerate(ForLink(context.Background(), WANKey("main")), errors.New("нет адреса")) {
 		t.Fatal("strict apply continued")
 	}
+}
+
+func TestConvergeReappliesWhenPortAppears(t *testing.T) {
+	ports := map[string]int{"eth0": 2, "eth1": 0}
+	scan := func(*config.Config) map[string]int { return maps.Clone(ports) }
+	applies := 0
+	e := NewEngine(testLogger{}, false)
+	e.scanLinks = scan
+	if err := e.Register(flexibleSubsystem{name: "interfaces", apply: func(context.Context, *config.Config) error { applies++; return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ApplyStartup(context.Background(), twoUplinks()); err != nil || applies != 1 {
+		t.Fatalf("startup: err=%v applies=%d", err, applies)
+	}
+	step := func(want int) {
+		t.Helper()
+		e.convergeOnce(context.Background(), false)
+		if applies != want {
+			t.Fatalf("applies=%d, want %d (ports %v)", applies, want, ports)
+		}
+	}
+	step(1) // ничего не изменилось
+	ports["eth1"] = 5
+	step(2) // порт появился после запуска — без ожидания паузы повтора
+	step(2)
+	ports["eth1"] = 0
+	step(2) // пропажа ничего не требует
+	ports["eth1"] = 7
+	step(3)
+	ports["eth1"] = 9
+	step(4) // вынут и вставлен между проверками
+	ports["eth2"] = 4
+	step(4) // порт, которого не было в прошлой проверке, применён вместе с конфигурацией
+	e.scanLinks = func(*config.Config) map[string]int { return nil }
+	step(4)
+	e.scanLinks = scan
+	step(4) // сбой чтения не считается появлением
 }
