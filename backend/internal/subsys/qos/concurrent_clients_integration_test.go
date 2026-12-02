@@ -88,6 +88,18 @@ func TestIntegrationRateUpdatePreservesOtherClientTraffic(t *testing.T) {
 		t.Cleanup(func() { _ = client.Process.Kill() })
 	}
 	time.Sleep(3 * time.Second)
+	// The shaper matches destination MAC, while iperf connects to an IP.
+	for i, client := range cfg.Clients {
+		ip := fmt.Sprintf("192.0.2.%d", i+2)
+		neighbor, err := runner.Run(ctx, "ip", "-4", "-j", "neigh", "show", "to", ip, "dev", "qos-two0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entries []struct{ LLAddr string }
+		if err := json.Unmarshal([]byte(neighbor), &entries); err != nil || len(entries) != 1 || entries[0].LLAddr != client.MAC {
+			t.Fatalf("client %s needs MAC %s, kernel neighbor %q", ip, client.MAC, neighbor)
+		}
+	}
 	cfg.Clients[0].DownKbit = 2000
 	if err := s.Apply(ctx, cfg); err != nil {
 		t.Fatal(err)
