@@ -332,7 +332,9 @@ if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
 fi
 if [[ "$arch" == amd64 ]]; then
     recovery=${NETOS_UPGRADE_FROM_V01:-false}
+    units=(qa-netos-removal)
     if [[ "$recovery" == true ]]; then
+        units+=(qa-netos-removal-still-no-gateway)
         echo 'uninstall_recovery=FAIL' >> "$GITHUB_OUTPUT"
         guest 'sudo bash -se' <<'GUEST'
 set -o pipefail -o noclobber
@@ -345,7 +347,7 @@ GUEST
         echo 'uninstall=FAIL' >> "$GITHUB_OUTPUT"
     fi
     # Keep the CLI exit status across a possible SSH disconnect during network restoration.
-    for unit in qa-netos-removal qa-netos-removal-retry; do
+    for unit in "${units[@]}" qa-netos-removal-retry; do
         guest "sudo systemd-run --no-block --unit=$unit --property=Type=oneshot --property=RemainAfterExit=yes --setenv=\"SSH_CONNECTION=\$SSH_CONNECTION\" /usr/local/bin/netos uninstall --yes --no-backup"
         deadline=$((SECONDS + 480))
         state=""
@@ -355,8 +357,14 @@ GUEST
             sleep 3
         done
         if [[ "$state" == exited ]]; then
-            if [[ "$recovery" == true && "$unit" == qa-netos-removal ]]; then
-                echo 'Uninstall unexpectedly completed during the missing-gateway scenario' >&2
+            if [[ "$recovery" == true && "$unit" != qa-netos-removal-retry ]]; then
+                echo "Uninstall unexpectedly completed during the missing-gateway scenario: $unit" >&2
+                guest 'sudo bash -se' <<'GUEST'
+if test -s /var/lib/netos/netos.db; then echo 'Recovery database present'; else echo 'Recovery database absent'; fi
+dev=$(ip -j -4 route get 192.0.2.1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["dev"])')
+if LC_ALL=C networkctl --no-pager status "$dev" | grep -F 'Network File: /run/systemd/network/00-qa-without-default.network' >/dev/null; then echo 'Missing-gateway profile still selected'; fi
+ip -j -4 route show default | python3 -c 'import json,sys; print("Default route protocols:", [r.get("protocol", "boot") for r in json.load(sys.stdin)])'
+GUEST
                 exit 1
             fi
             break
@@ -378,7 +386,7 @@ GUEST
             echo 'Original default route could not be checked'
         fi
         echo "Uninstall did not finish successfully: $state" >&2
-        [[ "$state" == failed && "$unit" == qa-netos-removal ]] || exit 1
+        [[ "$state" == failed && "$unit" != qa-netos-removal-retry ]] || exit 1
         guest 'sudo test -x /usr/local/bin/netos && sudo test -x /usr/local/bin/netosd && sudo test -s /var/lib/netos/netos.db && sudo test -s /var/lib/netos-system-baseline/state.json'
         if [[ "$recovery" == true ]]; then
             [[ "$summary" == 'Uninstall result=default-route-timeout handover=1 '* && "$summary" == *' temporary-gateway=1 '* && "$route" == "$initial_route" ]]
@@ -386,8 +394,10 @@ GUEST
 set -o pipefail
 dev=$(ip -j -4 route get 192.0.2.1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["dev"])')
 LC_ALL=C networkctl --no-pager status "$dev" | grep -F 'Network File: /run/systemd/network/00-qa-without-default.network' >/dev/null
-rm /run/systemd/network/00-qa-without-default.network
 GUEST
+            if [[ "$unit" == qa-netos-removal-still-no-gateway ]]; then
+                guest 'sudo rm /run/systemd/network/00-qa-without-default.network'
+            fi
         else
             echo 'uninstall_retry=FAIL' >> "$GITHUB_OUTPUT"
         fi
