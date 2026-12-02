@@ -97,24 +97,28 @@ class CandidateAuditTest(unittest.TestCase):
             directory.mkdir()
             data = dict(sha="sha", run_id="1", version="v1", guest="Debian 12 amd64", ci_artifact=True,
                         sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
-                        previous_sha256=audit["PREVIOUS"]["amd64"], outcome="success", upgrade_retry="", backup_restore="PASS")
+                        previous_sha256=audit["PREVIOUS"]["amd64"], outcome="success", upgrade_retry="", backup_restore="PASS", uninstall_recovery="PASS")
             def result():
                 (directory / "debian-result.json").write_text(json.dumps(data))
                 summary = audit["summarize"](root, "sha", "1", workflows, "v1")
                 self.assertEqual(summary["status"], "FAIL")
                 return summary["groups"]["debian-upgrade"]
-            self.assertEqual(result()["passed"], 2)
+            self.assertEqual(result()["passed"], 3)
+            for value, expected in (("", "NOT RUN"), ("FAIL", "FAIL")):
+                data["uninstall_recovery"] = value
+                self.assertEqual(result()["open"], {"uninstall after missing gateway": expected})
+            data["uninstall_recovery"] = "PASS"
             for value, expected in (("", "NOT RUN"), ("FAIL", "FAIL")):
                 data["backup_restore"] = value
                 self.assertEqual(result()["open"], {"CLI backup and restore": expected})
             data["backup_restore"] = "PASS"
             data["version"] = "v2"
-            invalid = {"report": "INVALID", "debian-upgrade": "NOT RUN", "CLI backup and restore": "NOT RUN"}
+            invalid = {"report": "INVALID", "debian-upgrade": "NOT RUN", "CLI backup and restore": "NOT RUN", "uninstall after missing gateway": "NOT RUN"}
             self.assertEqual(result()["open"], invalid)
             data["version"] = "v1"
             for retry in ("success", "failure"):
                 data["upgrade_retry"] = retry
-                self.assertEqual(result()["open"], {"debian-upgrade": "INVALID", "CLI backup and restore": "NOT RUN"})
+                self.assertEqual(result()["open"], {"debian-upgrade": "INVALID", "CLI backup and restore": "NOT RUN", "uninstall after missing gateway": "NOT RUN"})
             data.update(outcome="failure", upgrade_retry="success")
             self.assertEqual(result()["open"], {"debian-upgrade": "FAIL"})
             clean = root / "debian-result-sha"
