@@ -184,6 +184,13 @@ func TestPanelPasswordLimitsAreUniform(t *testing.T) {
 	if w := serveAuthed(h, http.MethodPost, "/api/panel-users", user, cookie, csrf); w.Code != http.StatusOK {
 		t.Fatalf("minimal panel user password: %d %s", w.Code, w.Body.String())
 	}
+	w := serveAuthed(h, http.MethodGet, "/api/panel-users", nil, cookie, "")
+	var users []store.PanelUser
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &users) != nil || len(users) != 2 ||
+		users[0].Username != "admin" || users[1].Username != "operator" || users[1].Role != "limited" ||
+		!users[1].Enabled || users[1].Permissions == nil || len(users[1].Permissions) != 0 {
+		t.Fatal("created operator missing or returned with incorrect access")
+	}
 	change, _ := json.Marshal(map[string]string{"current": "initial-password-123", "new": strings.Repeat("b", MinPasswordBytes)})
 	if w := serveAuthed(h, http.MethodPost, "/api/password", change, cookie, csrf); w.Code != http.StatusOK {
 		t.Fatalf("minimal own password: %d %s", w.Code, w.Body.String())

@@ -106,10 +106,8 @@ func TestReadOnlyRoutesAndKeypairHandlers(t *testing.T) {
 		path string
 		want int
 	}{
-		{"/api/ping", http.StatusOK},
 		{"/api/session", http.StatusOK},
 		{"/api/catalog", http.StatusOK},
-		{"/api/ddns/status", http.StatusOK},
 		{"/api/statistics?hours=168", http.StatusOK},
 		{"/api/maintenance/status", http.StatusOK},
 		{"/api/backups", http.StatusServiceUnavailable},
@@ -130,6 +128,33 @@ func TestReadOnlyRoutesAndKeypairHandlers(t *testing.T) {
 				t.Fatalf("GET %s Cache-Control=%q", tc.path, got)
 			}
 		})
+	}
+
+	for _, path := range []string{"/api/ping", "/api/ddns/status", "/api/certificates"} {
+		w := serveAuthed(h, http.MethodGet, path, nil, cookie, "")
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("GET %s: %d", path, w.Code)
+		}
+		switch path {
+		case "/api/ping":
+			var data struct {
+				Service string
+				OK      bool
+			}
+			if json.Unmarshal(w.Body.Bytes(), &data) != nil || data.Service != "netos" || !data.OK {
+				t.Fatal("invalid ping response")
+			}
+		case "/api/ddns/status":
+			var data struct{ Enabled *bool }
+			if json.Unmarshal(w.Body.Bytes(), &data) != nil || data.Enabled == nil || *data.Enabled {
+				t.Fatal("missing or incorrect DDNS state")
+			}
+		case "/api/certificates":
+			var entries []json.RawMessage
+			if json.Unmarshal(w.Body.Bytes(), &entries) != nil || entries == nil || len(entries) != 0 {
+				t.Fatal("missing certificate manager must return an empty list")
+			}
+		}
 	}
 
 	generated := serveAuthed(h, http.MethodPost, "/api/xray/keypair", []byte(`{}`), cookie, csrf)
