@@ -55,6 +55,17 @@ class ContractTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker["report"](rows, [])
 
+    def test_failed_subtest_location_excludes_output_text(self):
+        events = []
+        for action, child, output in [("output", "a", "    a_test.go:12: private fixture"),
+                                      ("output", "b", "    b_test.go:31: another fixture"),
+                                      ("pass", "b", ""), ("fail", "a", "")]:
+            events.append(json.dumps(dict(Package=checker["MODULE"] + contract["package"],
+                                          Test="TestRestore/" + child, Action=action, Output=output)))
+        row = checker["report"]([contract], events)[0]
+        self.assertEqual(row["failure_sites"], [dict(test="TestRestore/a", last_location="a_test.go:12")])
+        self.assertNotIn("fixture", json.dumps(row))
+
     def test_exact_subtest_needs_its_own_result(self):
         required = {**contract, "test": "TestRestore/selected"}
         package = checker["MODULE"] + contract["package"]

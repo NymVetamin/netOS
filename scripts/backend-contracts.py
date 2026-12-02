@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = (ROOT / "backend/go.mod").read_text().splitlines()[0].split()[1] + "/"
+TEST_LOCATION = re.compile(r"^\s+([A-Za-z0-9_.-]+_test\.go:[1-9][0-9]*):")
 
 
 def discovered_tests(lines):
@@ -39,11 +40,17 @@ def report(contracts, events, discovered=()):
             results[key] = {"expected": None, "outcomes": set()}
 
     finished = set()
+    locations = {}
     for line in events:
         event = json.loads(line)
         package = event.get("Package")
         name = event.get("Test", "")
         action = event["Action"]
+        if action == "output" and name:
+            match = TEST_LOCATION.match(event.get("Output", ""))
+            if match:
+                locations[package, name] = match[1]
+            continue
         if not name:
             if action == "pass":
                 finished.add(package)
@@ -51,6 +58,7 @@ def report(contracts, events, discovered=()):
                 finished.discard(package)
         if action not in {"pass", "fail", "skip"}:
             continue
+        location = locations.pop((package, name), None)
         candidate = name
         while candidate:
             result = results.get((package, candidate))
@@ -59,6 +67,8 @@ def report(contracts, events, discovered=()):
                     result["outcomes"].add(action)
                 if action == "skip" and candidate != name:
                     result.setdefault("skipped_subtests", []).append(name[len(candidate) + 1:])
+                if action == "fail" and location:
+                    result.setdefault("failure_sites", []).append(dict(test=name, last_location=location))
             candidate = candidate.rpartition("/")[0]
     rows = []
     for (package, test), result in results.items():
@@ -76,6 +86,8 @@ def report(contracts, events, discovered=()):
             record["expected"] = result["expected"]
         if "skipped_subtests" in result:
             record["skipped_subtests"] = result["skipped_subtests"]
+        if "failure_sites" in result:
+            record["failure_sites"] = result["failure_sites"]
         rows.append(record)
     return rows
 
@@ -108,6 +120,8 @@ def main():
     for row in rows:
         if row["status"] != "PASS" and ("expected" in row or row["status"] != "SKIP"):
             print(row["status"], row["package"], row["test"])
+            for site in row.get("failure_sites", []):
+                print(" ", site["test"], site["last_location"])
             failures += 1
     passed = sum(row["status"] == "PASS" for row in mandatory)
     print(f"{passed}/{len(mandatory)} mandatory backend scenarios passed")
