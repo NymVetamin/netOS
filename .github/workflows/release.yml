@@ -11,108 +11,81 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  audit_tag:
+    if: github.ref_type == 'tag' && (!inputs.tag || inputs.tag == github.ref_name)
+    uses: ./.github/workflows/test-audit.yml
+
+  audit_other_tag:
+    if: github.event_name == 'workflow_dispatch' && (github.ref_type != 'tag' || inputs.tag != github.ref_name)
     runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      run_id: ${{ steps.audit.outputs.run_id }}
+    steps:
+      - name: Дождаться полного аудита выбранного тега
+        id: audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "$endpoint/workflows/test-audit.yml/dispatches" -f ref="$TAG" --jq .workflow_run_id)
+          [[ "$run" =~ ^[1-9][0-9]*$ ]]
+          echo "Audit: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          while true; do
+            result=$(gh api "$endpoint/runs/$run" --jq '[.status,.conclusion] | join("/")')
+            case "$result" in
+              completed/success) break ;;
+              completed/*) echo "$result"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "run_id=$run" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: [audit_tag, audit_other_tag]
+    if: ${{ !cancelled() && (needs.audit_tag.result == 'success' || needs.audit_other_tag.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      AUDIT_RUN: ${{ needs.audit_other_tag.outputs.run_id || github.run_id }}
     steps:
-      - name: проверить тег релиза
-        run: |
-          if [[ ! "$TAG" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]]; then
-            echo "Недопустимое имя тега релиза" >&2
-            exit 1
-          fi
-
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      # Порядок обязателен: vite кладёт файлы в backend/internal/api/webdist,
-      # откуда их забирает go:embed. Сборка бэкенда до фронтенда дала бы
-      # бинарник с панелью от прошлого раза или вовсе без неё.
-      - name: сборка фронтенда
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
-
-      # Релиз собирается из тега, а CI проверял ветку: без своего прогона
-      # тестов тег, поставленный на непроверенный коммит, ушёл бы на роутеры.
-      - name: тесты панели
-        working-directory: web
-        run: npm test
-
-      - name: панель действительно попала в сборку
-        run: |
-          test -s backend/internal/api/webdist/app.js
-          test -s backend/internal/api/webdist/index.html
-
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-
-      # Тесты бэкенда проверяют встроенную панель, поэтому идут после её сборки.
-      - name: тесты бэкенда
-        working-directory: backend
-        run: |
-          go vet ./...
-          go test ./...
-
-      # CGO выключен намеренно: sqlite взят в чистой реализации на Go, поэтому
-      # бинарник получается статическим и не зависит от версии libc на машине,
-      # куда его поставят.
-      - name: сборка бинарников
-        working-directory: backend
+      - name: Проверить точные файлы протестированного кандидата
         env:
-          CGO_ENABLED: "0"
-          GOOS: linux
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p ../dist
+          sha=$(git rev-parse HEAD)
+          gh run download "$AUDIT_RUN" -n "candidate-audit-$sha" -D "$RUNNER_TEMP/audit"
           for arch in amd64 arm64; do
-            GOARCH=$arch go build \
-              -trimpath \
-              -ldflags "-s -w -X main.version=$TAG" \
-              -o "../dist/netosd-linux-$arch" ./cmd/netosd
+            gh run download "$AUDIT_RUN" -n "netosd-linux-$arch" -D dist
           done
-
-      # Имена файлов и формат суммы должны совпадать с тем, что ждёт
-      # install.sh: он берёт netosd-linux-<arch> и рядом лежащий файл .sha256,
-      # из которого читает первое поле.
-      - name: контрольные суммы
-        working-directory: dist
-        run: |
-          for f in netosd-linux-*; do
-            sha256sum "$f" > "$f.sha256"
-          done
-          ls -l
-
-      - name: проверка собранного
-        working-directory: dist
-        run: |
-          chmod +x netosd-linux-amd64
-          # Версия обязана совпасть с тегом: иначе netos update не поймёт,
-          # что машина уже обновлена.
-          got=$(./netosd-linux-amd64 -version)
-          echo "$got"
-          test "$got" = "netOS $TAG"
-          # Суммы должны сходиться ровно так, как их будет считать установщик.
-          sha256sum -c netosd-linux-amd64.sha256
-          sha256sum -c netosd-linux-arm64.sha256
+          python3 scripts/verify-release-candidate.py "$RUNNER_TEMP/audit/candidate-audit.json" dist "$sha" "$TAG" "$AUDIT_RUN"
 
       - name: публикация релиза
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          assets=(dist/netosd-linux-{amd64,arm64}{,.sha256})
           flags=()
           update="sudo netos update"
           # netos update без версии берёт последний стабильный релиз, а
@@ -132,7 +105,7 @@ jobs:
             if [[ ${#flags[@]} -gt 0 && "$existing" == false ]]; then
               gh release edit "$TAG" --prerelease
             fi
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" "${assets[@]}" --clobber
           else
-            gh release create "$TAG" dist/* --title "netOS $TAG" --notes "$notes" "${flags[@]}"
+            gh release create "$TAG" "${assets[@]}" --title "netOS $TAG" --notes "$notes" "${flags[@]}"
           fi

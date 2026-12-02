@@ -1,6 +1,7 @@
 name: test-audit
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       candidate_version:
@@ -17,7 +18,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       check_upgrade: true
-      candidate_version: ${{ inputs.candidate_version }}
+      candidate_version: ${{ inputs.candidate_version || '' }}
   linux:
     uses: ./.github/workflows/integration.yml
   awg:
@@ -90,6 +91,7 @@ jobs:
           CANDIDATE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.candidate_version }}
         run: |
           python3 scripts/tests/candidate-audit.py
+          python3 scripts/tests/release-candidate.py
           mkdir "$RUNNER_TEMP/candidate"
           gh run download "$GITHUB_RUN_ID" -D "$RUNNER_TEMP/candidate" -p 'netosd-linux-*' \
             -p "go-audit-$GITHUB_SHA" -p "node-tests-$GITHUB_SHA" -p "browser-contracts-$GITHUB_SHA" \
