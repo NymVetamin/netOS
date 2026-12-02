@@ -80,9 +80,20 @@ if [[ "${NETOS_UPGRADE_FROM_V01:-false}" == true ]]; then
     # The historical installer validates checksums using awk interval expressions.
     guest 'sudo apt-get update -qq && sudo apt-get install -y -qq gawk'
     guest 'sudo bash -se' <<'GUEST'
-NETOS_BINARY_URL=http://10.0.2.2:18080/v0.1/netosd-linux-amd64 bash /tmp/install-v01.sh >/root/install-v01.log 2>&1
-test "$(sha256sum /usr/local/bin/netosd | cut -d' ' -f1)" = 4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50
-test "$(/usr/local/bin/netosd -version)" = 'netOS v0.1'
+if NETOS_BINARY_URL=http://10.0.2.2:18080/v0.1/netosd-linux-amd64 bash /tmp/install-v01.sh >/root/install-v01.log 2>&1; then
+    echo 'Historical installer v0.1 finished'
+else
+    status=$?
+    # Only the historical installer's own final error, never its credentials or system journal.
+    sed -E 's/\x1b\[[0-9;]*m//g' /root/install-v01.log | grep '^Ошибка:' | tail -1 || true
+    systemctl show netosd -p ActiveState -p SubState -p NRestarts
+    echo "Historical installer exited $status" >&2
+    exit "$status"
+fi
+actual=$(sha256sum /usr/local/bin/netosd | cut -d' ' -f1)
+[[ "$actual" == 4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50 ]] || { echo "Unexpected v0.1 digest $actual"; exit 1; }
+version=$(/usr/local/bin/netosd -version)
+[[ "$version" == 'netOS v0.1' ]] || { echo "Unexpected v0.1 version: $version"; exit 1; }
 install -m 600 /var/lib/netos/initial-credentials /root/v01-credentials
 GUEST
     guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_PHASE=seed python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
