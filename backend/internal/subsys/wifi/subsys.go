@@ -3,6 +3,8 @@ package wifi
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -144,6 +146,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 	for i, radio := range radios {
 		next = append(next, ownedRadio{ID: radio.ID, Unit: unitName(radio)})
 		if err := s.applyRadio(ctx, bridges, radio, configs[i], powerLimits); err != nil {
+			if s.absentTolerated(ctx, radio, bridges, err) {
+				continue
+			}
 			return s.cleanupNewRadios(ctx, next, owned, ownedIDs, fmt.Errorf("радио %s: %w", radio.Device, err))
 		}
 	}
@@ -301,6 +306,9 @@ func (s *Subsystem) health(ctx context.Context, cfg *config.Config, attempts int
 		if err != nil || strings.TrimSpace(enabled) != "enabled" {
 			return fmt.Errorf("unit hostapd для %s не включён", radio.Device)
 		}
+		if s.absentTolerated(ctx, radio, bridges, fmt.Errorf("Wi-Fi-адаптер %s отсутствует", radio.Device)) {
+			continue
+		}
 		ready := false
 		powerLimit := -1
 		if radio.PowerPercent > 0 {
@@ -339,6 +347,56 @@ func (s *Subsystem) health(ctx context.Context, cfg *config.Config, attempts int
 		}
 	}
 	return nil
+}
+
+// Пропавший адаптер — то же, что недоступный провайдер: изменения, не
+// затронувшие радио, применяются без него, а Converge повторит применение,
+// когда адаптер вернётся. Новое и изменённое радио проверяется строго.
+// Ключ включает всю конфигурацию радио; она содержит пароль, а ключ пишется
+// в журнал, поэтому сумма солится случайным значением процесса.
+var radioKeySalt = func() []byte {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		panic(err)
+	}
+	return salt
+}()
+
+func (s *Subsystem) radioKey(radio config.WiFiRadio, bridges map[string]networkBridge) string {
+	conf, _ := renderRadio(radio, bridges)
+	confPath, _ := s.paths(radio)
+	mac := hmac.New(sha256.New, radioKeySalt)
+	mac.Write(conf)
+	mac.Write([]byte(renderUnit(radio, confPath, bridges)))
+	return "wifi:" + radio.ID + ":" + hex.EncodeToString(mac.Sum(nil)[:8])
+}
+
+func (s *Subsystem) deviceAbsent(radio config.WiFiRadio) bool {
+	root := s.SysClassNet
+	if root == "" {
+		root = "/sys/class/net"
+	}
+	_, err := os.Stat(filepath.Join(root, radio.Device))
+	return os.IsNotExist(err)
+}
+
+func (s *Subsystem) absentTolerated(ctx context.Context, radio config.WiFiRadio, bridges map[string]networkBridge, err error) bool {
+	return s.deviceAbsent(radio) && apply.Tolerate(apply.ForLink(ctx, s.radioKey(radio, bridges)), err)
+}
+
+// Unready перечисляет включённые радио, адаптера которых сейчас нет.
+func (s *Subsystem) Unready(_ context.Context, cfg *config.Config) map[string]bool {
+	out := map[string]bool{}
+	var bridges map[string]networkBridge
+	for _, radio := range enabledRadios(cfg) {
+		if s.deviceAbsent(radio) {
+			if bridges == nil {
+				bridges = radioBridges(cfg)
+			}
+			out[s.radioKey(radio, bridges)] = true
+		}
+	}
+	return out
 }
 
 func (s *Subsystem) bridgePortsForwarding(radio config.WiFiRadio) bool {
