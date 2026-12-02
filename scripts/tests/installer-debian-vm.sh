@@ -165,12 +165,30 @@ if ! NETOS_BINARY_URL="http://10.0.2.2:18080/netosd-linux-$(dpkg --print-archite
         if [[ "$packages" =~ ^[a-z0-9][a-z0-9+.-]*(\ [a-z0-9][a-z0-9+.-]*)*$ ]]; then
             read -ra package_list <<< "$packages"
             dns_failed=0
-            for attempt in original qemu_dns; do
+            for attempt in original saved_packages qemu_dns; do
+                cache_options=()
+                if [[ "$attempt" == saved_packages ]]; then
+                    if (( ! dns_failed )); then continue; fi
+                    cache=$(mktemp -d)
+                    mkdir "$cache/partial"
+                    apt-get --print-uris -y install "${package_list[@]}" > "$cache/plan"
+                    while read -r uri archive bytes checksum; do
+                        [[ "$uri" == \'* && "$archive" =~ ^[a-z0-9][A-Za-z0-9_+.%:~-]*\.deb$ ]] || continue
+                        source="/var/lib/netos-package-state/original-components/$archive"
+                        if [[ -f "$source" && ! -L "$source" ]]; then
+                            cp --reflink=auto "$source" "$cache/$archive"
+                            echo "Original package cache contains $archive"
+                        else
+                            echo "Original package cache lacks $archive"
+                        fi
+                    done < "$cache/plan"
+                    cache_options=(-o "Dir::Cache::archives=$cache")
+                fi
                 if [[ "$attempt" == qemu_dns ]]; then
                     device=$(ip -4 route show default | awk 'NR==1 {for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}')
                     resolvectl dns "$device" 10.0.2.3
                 fi
-                if LC_ALL=C timeout 60 apt-get --download-only --no-remove -o Acquire::Retries=0 -y install "${package_list[@]}" >"/root/apt-$attempt.log" 2>&1; then
+                if LC_ALL=C timeout 60 apt-get "${cache_options[@]}" --download-only --no-remove -o Acquire::Retries=0 -y install "${package_list[@]}" >"/root/apt-$attempt.log" 2>&1; then
                     echo "Upgrade dependency download $attempt PASS"
                     if [[ "$attempt" == qemu_dns && "$dns_failed" == 1 ]]; then
                         test "$(sha256sum /usr/local/bin/netosd | cut -d' ' -f1)" = "$EXPECTED_PREVIOUS"
@@ -184,6 +202,7 @@ if ! NETOS_BINARY_URL="http://10.0.2.2:18080/netosd-linux-$(dpkg --print-archite
                         if [[ "$attempt" == original ]]; then dns_failed=1; fi
                     fi
                 fi
+                if [[ "$attempt" == saved_packages ]]; then rm -rf "$cache"; fi
             done
         fi
     fi
