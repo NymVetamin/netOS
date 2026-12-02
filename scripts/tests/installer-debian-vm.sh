@@ -157,5 +157,7 @@ test "$(curl -kfsS --max-time 10 https://127.0.0.1:8443/api/ping)" = '{"ok":true
 echo 'Debian12 activation failure and retry: SQLite, service, readiness and API PASS'
 GUEST
 
+guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
+
 guest 'cat >/tmp/netos-system.test && chmod 700 /tmp/netos-system.test' < "$system_test"
 guest 'sudo env NETOS_PACKAGE_CGROUP=/sys/fs/cgroup/system.slice/netosd.service/packages /tmp/netos-system.test -test.v -test.run "^Test(PackageCancellationStopsDetachedChild|ExecTimeoutStopsDescendants)$"'

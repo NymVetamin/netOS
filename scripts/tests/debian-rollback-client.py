@@ -1,0 +1,105 @@
+"""Exercise timed rollback from a second network namespace in the installer VM."""
+
+import copy
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import sqlite3
+import ssl
+import subprocess
+import time
+import urllib.request
+
+
+if os.environ.get("NETOS_DISPOSABLE_INSTALLER_VM") != "1":
+    raise SystemExit("requires the disposable installer guest")
+
+client = "qa-client"
+bridge = "qaretry"
+http = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+csrf = ""
+
+
+def api(method, path, body=None, version=None):
+    headers = {"Content-Type": "application/json", "X-NetOS-CSRF": csrf}
+    if version is not None:
+        headers["If-Match"] = str(version)
+    req = urllib.request.Request("https://127.0.0.1:8443/api/" + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(), headers=headers)
+    with http.open(req, timeout=180) as response:
+        return json.load(response)
+
+
+def apply(cfg):
+    version = api("GET", "config")["draft_version"]
+    draft = api("PUT", "config", cfg, version)
+    result = api("POST", "config/apply", {"draft_version": draft["draft_version"]})
+    assert result["needs_confirm"], "segment change lost confirmation"
+    return result["revision"]
+
+
+def ip(*args):
+    subprocess.run(["ip", *args], check=True)
+
+
+def client_connected():
+    ping = subprocess.run(["ip", "netns", "exec", client, "curl", "--noproxy", "*", "-kfs",
+                           "--max-time", "2", "https://198.18.97.1:8443/api/ping"], capture_output=True)
+    return ping.returncode == 0 and json.loads(ping.stdout).get("service") == "netos"
+
+
+def wait_for(check, seconds, message):
+    deadline = time.monotonic() + seconds
+    while not check():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(message)
+        time.sleep(2)
+
+
+credentials = Path("/var/lib/netos/initial-credentials").read_text()
+password = next(line.split(": ", 1)[1] for line in credentials.splitlines() if line.startswith("Пароль: "))
+csrf = api("POST", "login", {"username": "admin", "password": password})["csrf_token"]
+base = api("GET", "config")["config"]
+ip("netns", "add", client)
+ip("link", "add", "qaport", "type", "veth", "peer", "name", "qapeer", "netns", client)
+ip("-n", client, "link", "set", "qapeer", "up")
+ip("-n", client, "addr", "add", "198.18.97.2/24", "dev", "qapeer")
+with_segment = copy.deepcopy(base)
+with_segment["interfaces"] += [
+    dict(id="qa-port", name="qaport", type="physical", enabled=True),
+    dict(id="qa-bridge", name=bridge, type="bridge", members=["qa-port"], enabled=True)]
+with_segment["networks"].append(dict(id="qa-net", name="QA", interface="qa-bridge", enabled=True,
+                                     router_address="198.18.97.1/24", zone="lan"))
+confirmed = apply(with_segment)
+api("POST", "config/confirm", version=confirmed)
+assert client_connected(), "client had no access before provisional change"
+
+provisional = apply(base)
+ip("link", "add", bridge, "type", "dummy")
+assert not client_connected(), "removing segment did not disconnect the client"
+since = str(int(time.time()) - 1)
+
+
+def restore_failed():
+    journal = subprocess.run(["journalctl", "-u", "netosd", "--since", "@" + since,
+                              "-g", "автоматический откат не удался", "--no-pager"],
+                             stdout=subprocess.PIPE, text=True)
+    if journal.returncode not in (0, 1):
+        raise RuntimeError(f"journalctl failed with {journal.returncode}")
+    return bridge in journal.stdout
+
+
+wait_for(restore_failed, base["system"]["panel"]["commit_timeout"] + 150,
+         "did not observe the temporary bridge conflict during timed rollback")
+ip("link", "del", bridge)
+wait_for(client_connected, 210, "client did not regain HTTPS access automatically")
+wait_for(lambda: not api("GET", "config")["pending_confirmation"], 120, "revision remained pending")
+with sqlite3.connect("file:/var/lib/netos/netos.db?mode=ro", uri=True) as db:
+    assert db.execute("SELECT id FROM revisions WHERE state='active'").fetchall() == [(confirmed,)]
+    assert db.execute("SELECT state FROM revisions WHERE id=?", (provisional,)).fetchone() == ("rolled_back",)
+api("POST", "config/confirm", version=apply(base))
+ip("netns", "del", client)
+print("Debian12 timed rollback: observed failure, client HTTPS restored, revision restored, next apply PASS")
