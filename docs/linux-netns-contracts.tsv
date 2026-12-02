@@ -1,4 +1,5 @@
 package	test	expected
+internal/subsys/services	TestDnsmasqClientLease	Клиент dnsmasq получает зарезервированный IPv4, маску, DNS и шлюз и достигает адреса роутера
 internal/subsys/services	TestISCClientLease	Клиент ISC получает зарезервированный IPv4, маску, DNS и шлюз и достигает адреса роутера
 internal/subsys/services	TestKeaClientLease	Клиент Kea получает зарезервированный IPv4, маску, DNS и шлюз и достигает адреса роутера
 internal/subsys/firewall	TestIntegrationAnnotationConfirmation	Изменение аннотации сохраняет ожидаемое поведение подтверждения

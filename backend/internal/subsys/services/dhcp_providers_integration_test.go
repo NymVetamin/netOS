@@ -14,8 +14,9 @@ import (
 	"time"
 )
 
-func TestISCClientLease(t *testing.T) { testClientLease(t, "isc-dhcp-server") }
-func TestKeaClientLease(t *testing.T) { testClientLease(t, "kea") }
+func TestISCClientLease(t *testing.T)     { testClientLease(t, "isc-dhcp-server") }
+func TestKeaClientLease(t *testing.T)     { testClientLease(t, "kea") }
+func TestDnsmasqClientLease(t *testing.T) { testClientLease(t, "dnsmasq") }
 
 var installedKeaLeasePath = keaLeasePath // captured before TestMain redirects service files
 
@@ -30,6 +31,8 @@ func testClientLease(t *testing.T, provider string) {
 	var rendered string
 	var profileDir string
 	switch provider {
+	case "dnsmasq":
+		rendered = NewDnsmasq(nil).Render(cfg)
 	case "isc-dhcp-server":
 		rendered = NewISCDHCP(nil).Render(cfg)
 	case "kea":

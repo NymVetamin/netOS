@@ -17,6 +17,10 @@ ip link set qa-lan up
 ip -n lease-client link set lo up
 ip -n lease-client link set qa-client address 02:00:00:00:00:01 up
 case "$1" in
+    dnsmasq)
+        cat > /run/dnsmasq-test.conf
+        dnsmasq --keep-in-foreground --log-facility=- --conf-file=/run/dnsmasq-test.conf &
+        ;;
     isc-dhcp-server)
         mount -t tmpfs -o mode=0755 tmpfs /etc/dhcp
         mount -t tmpfs -o mode=0755 tmpfs /var/lib/dhcp
