@@ -234,9 +234,6 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 		// networkctl acknowledges scheduling before networkd finishes.
 		time.Sleep(3 * time.Second)
 		after := masters()
-		if out, err := runner.Run(ctx, "networkctl", "--no-pager", "status", target); err != nil || !strings.Contains(out, "/run/systemd/network/05-netos-"+target+".network") {
-			t.Fatalf("networkctl did not select the netOS profile on %s (%v)", target, err)
-		}
 		if trace := os.Getenv("NETOS_WIFI_TRACE"); trace != "" {
 			data, err := os.ReadFile(filepath.Join(trace, "trace"))
 			if err != nil {
@@ -244,11 +241,23 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 			}
 			t.Logf("bridge calls after applying DHCP profile to %s: %s", target, data)
 		}
-		if err := s.Health(ctx, cfg); err != nil {
-			t.Fatalf("networkctl reconfigure %s: bridge membership before=%q after=%q final=%q: %v",
-				target, before, after, masters(), err)
+		if !t.Run("networkd_keeps_bss", func(t *testing.T) {
+			if out, err := runner.Run(ctx, "networkctl", "--no-pager", "status", target); err != nil || !strings.Contains(out, "/run/systemd/network/05-netos-"+target+".network") {
+				t.Fatalf("networkctl did not select the netOS profile on %s (%v)", target, err)
+			}
+			for _, master := range after {
+				if master != bridge {
+					t.Fatalf("networkctl reconfigure %s: bridge membership before=%q after=%q", target, before, after)
+				}
+			}
+			if err := s.Health(ctx, cfg); err != nil {
+				t.Fatalf("networkctl reconfigure %s: bridge membership before=%q after=%q final=%q: %v",
+					target, before, after, masters(), err)
+			}
+			t.Logf("networkctl reconfigure %s: bridge membership before=%q after=%q final=%q", target, before, after, masters())
+		}) {
+			return
 		}
-		t.Logf("networkctl reconfigure %s: bridge membership before=%q after=%q final=%q", target, before, after, masters())
 	}
 	info, err := runner.Run(ctx, "iw", "dev", device, "info")
 	if err != nil || !strings.Contains(info, "type AP") || !strings.Contains(info, "channel 1") {

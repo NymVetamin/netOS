@@ -1,4 +1,5 @@
 package	test	expected
+internal/subsys/wifi	TestIntegrationHostapdLifecycle/networkd_keeps_bss	При резервном DHCP-профиле networkd выбирает профиль netOS, все четыре порта сохраняют мост после перенастройки и проходят Health
 internal/subsys/channels	TestIntegrationOpenConnectLifecycle	Клиент подключается к ocserv, создаёт маршруты канала и удаляет интерфейс после отключения
 internal/subsys/vpnservers	TestIntegrationIKEv2EAPAndXFRM	Клиент IKEv2 устанавливает EAP-сессию и передаёт трафик через XFRM; повтор применения сохраняет службу
 internal/api	TestXrayProfilesRealConnections	Клиент из экспортированного профиля передаёт запрос через работающий Xray

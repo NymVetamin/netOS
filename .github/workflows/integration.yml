@@ -94,8 +94,6 @@ jobs:
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash
         working-directory: backend
-        env:
-          REPEAT_WIFI: ${{ inputs.repeat_wifi }}
         run: |
           sudo apt-get install -y -qq hostapd iw wireless-regdb
           if ! modinfo mac80211_hwsim >/dev/null 2>&1; then
@@ -114,8 +112,7 @@ jobs:
             if (( i == 0 )); then test=SelectedRadioPowerDiscovery; fi
             echo "Wi-Fi: $test ($i/$WIFI_CYCLES)"
             sudo tee "$trace/trace" </dev/null >/dev/null
-            probe=0
-            if [[ "$REPEAT_WIFI" == true && "$i" == 1 ]]; then probe=1; fi
+            probe=$(( i == 1 ))
             sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_WIFI_NETWORKD_PROBE="$probe" NETOS_WIFI_TRACE="$trace" \
               "$(command -v go)" test ./internal/subsys/wifi -run "^TestIntegration${test}$" -count=1 -json \
               | tee -a "$RUNNER_TEMP/wifi.jsonl" | jq -rj '.Output // empty' || failed=1
