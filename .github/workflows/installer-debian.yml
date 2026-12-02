@@ -61,9 +61,10 @@ jobs:
           go build -trimpath -ldflags "-X main.version=qa-$GITHUB_SHA" -o "$RUNNER_TEMP/$ASSET" ./cmd/netosd
       - name: Скачать бинарник текущего прогона CI
         if: inputs.use_ci_artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -n "$ASSET" -D "$RUNNER_TEMP"
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ env.ASSET }}
+          path: ${{ runner.temp }}
       - name: Проверить версию устанавливаемого бинарника на его архитектуре
         run: |
           chmod +x "$RUNNER_TEMP/$ASSET"
@@ -92,16 +93,14 @@ jobs:
           printf '%s  %s\n' "$digest" "$ASSET" > "$ASSET.sha256"
           sha256sum -c "$ASSET.sha256"
       - name: Получить манифест файлов панели для проверки через HTTPS
-        if: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FROM_CI: ${{ inputs.use_ci_artifact }}
-        run: |
-          if [[ "$FROM_CI" == true ]]; then
-            gh run download "$GITHUB_RUN_ID" -n "panel-assets-$GITHUB_SHA" -D "$RUNNER_TEMP"
-          else
-            python3 scripts/browser-contracts.py --assets > "$RUNNER_TEMP/panel-assets.json"
-          fi
+        if: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 && inputs.use_ci_artifact }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: panel-assets-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Получить манифест локальной сборки панели
+        if: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 && !inputs.use_ci_artifact }}
+        run: python3 scripts/browser-contracts.py --assets > "$RUNNER_TEMP/panel-assets.json"
       - name: Установщик в одноразовой Debian12 VM
         id: guest
         env:
