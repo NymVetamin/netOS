@@ -186,7 +186,6 @@ with sqlite3.connect("file:/var/lib/netos/netos.db?mode=ro", uri=True) as db:
     assert db.execute("SELECT id FROM revisions WHERE state='active'").fetchall() == [(confirmed,)]
     assert db.execute("SELECT state FROM revisions WHERE id=?", (provisional,)).fetchone() == ("rolled_back",)
 api("POST", "config/confirm", version=apply(base))
-ip("netns", "del", client)
 print("Debian12 timed rollback: observed failure, client HTTPS restored, revision restored, next apply PASS")
 
 # Exercise the first scheduled check separately, after the unmodified rollback scenario.
@@ -206,8 +205,7 @@ if not upgraded and os.uname().machine == "aarch64":
         before = api("GET", "config")
         version = before["draft_version"]
         assert not before["dirty"] and not before["pending_confirmation"]
-        edit = copy.deepcopy(before["config"])
-        edit["system"]["hostname"] = "qa-check" if edit["system"]["hostname"] != "qa-check" else "qa-check-alt"
+        assert not client_connected(), "client still reached the removed segment"
 
         def checking_packages():
             op = api("GET", "components/updates")["operation"]
@@ -215,7 +213,7 @@ if not upgraded and os.uname().machine == "aarch64":
 
         wait_for(checking_packages, 150, "first scheduled package check did not start")
         try:
-            api("PUT", "config", edit, version)
+            api("PUT", "config", with_segment, version)
         except urllib.error.HTTPError as error:
             assert error.code == 409 and json.load(error)["error"] == "идёт применение конфигурации"
         else:
@@ -226,10 +224,22 @@ if not upgraded and os.uname().machine == "aarch64":
         hold.unlink(missing_ok=True)
         hook.unlink(missing_ok=True)
     wait_for(lambda: not api("GET", "components/updates")["operation"]["active"], 240, "scheduled check did not finish")
-    saved = api("PUT", "config", edit, version)
-    assert saved["dirty"] and saved["config"]["system"]["hostname"] == edit["system"]["hostname"]
-    api("POST", "config/discard", version=saved["draft_version"])
+    saved = api("PUT", "config", with_segment, version)
+    assert saved["dirty"]
+    result = api("POST", "config/apply", {"draft_version": saved["draft_version"]})
+    assert result["needs_confirm"]
+    wait_for(client_connected, 30, "client could not reach segment after scheduled check")
+    api("POST", "config/confirm", version=result["revision"])
+    active = api("GET", "config")
+    assert not active["dirty"] and not active["pending_confirmation"] and active["config"] == saved["config"]
+    removal = api("PUT", "config", base, active["draft_version"])
+    assert removal["dirty"]
+    api("POST", "config/discard", version=removal["draft_version"])
     restored = api("GET", "config")
-    assert not restored["dirty"] and restored["config"] == before["config"]
-    print("Debian12 arm64 scheduled package check: 409 observed, original version accepted after check, discard PASS")
+    assert not restored["dirty"] and restored["config"] == active["config"] and client_connected()
+    api("POST", "config/confirm", version=apply(base))
+    assert not client_connected(), "client retained access after segment removal"
+    print("Debian12 arm64 scheduled package check: segment PUT 409, same version applied, client HTTPS, confirm and discard PASS")
     print("scheduled_conflict=PASS", flush=True)
+
+ip("netns", "del", client)
