@@ -150,6 +150,15 @@ jobs:
           path: dist/netosd-linux-arm64
           retention-days: 7
 
+  debian:
+    needs: binary
+    uses: ./.github/workflows/installer-debian.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      use_ci_artifact: true
+
   frontend:
     runs-on: ubuntu-latest
     steps:

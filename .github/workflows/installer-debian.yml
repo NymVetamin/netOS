@@ -2,9 +2,15 @@ name: installer-debian
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      use_ci_artifact:
+        type: boolean
+        required: true
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   debian12:
@@ -17,21 +23,32 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: ${{ !inputs.use_ci_artifact }}
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Собрать панель
+        if: ${{ !inputs.use_ci_artifact }}
         working-directory: web
         run: |
           npm ci
           npm run build
       - name: Собрать бинарник для гостя
+        if: ${{ !inputs.use_ci_artifact }}
         working-directory: backend
         run: |
           go build -trimpath -ldflags "-X main.version=qa-$GITHUB_SHA" -o "$RUNNER_TEMP/netosd-linux-amd64" ./cmd/netosd
-          go test -c -o "$RUNNER_TEMP/netos-system.test" ./internal/system
+      - name: Скачать бинарник текущего прогона CI
+        if: inputs.use_ci_artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -n netosd-linux-amd64 -D "$RUNNER_TEMP"
+      - name: Собрать системные тесты гостя
+        working-directory: backend
+        run: go test -c -o "$RUNNER_TEMP/netos-system.test" ./internal/system
       - name: Установщик в одноразовой Debian12 VM
+        id: guest
         env:
           NETOS_TEST_BINARY: ${{ runner.temp }}/netosd-linux-amd64
         run: |
@@ -40,3 +57,20 @@ jobs:
           shellcheck --severity=warning scripts/tests/installer-debian-vm.sh
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
           bash scripts/tests/installer-debian-vm.sh
+      - name: Записать результат проверки бинарника
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOME: ${{ steps.guest.outcome }}
+          FROM_CI: ${{ inputs.use_ci_artifact || false }}
+        run: |
+          cd "$RUNNER_TEMP"
+          digest=$(sha256sum netosd-linux-amd64)
+          jq -n --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" --arg run "$GITHUB_RUN_ID" \
+            --arg outcome "$OUTCOME" --argjson ci "$FROM_CI" \
+            '{sha:$sha,run_id:$run,sha256:$digest,ci_artifact:$ci,guest:"Debian 12 amd64",outcome:$outcome}' > debian-result.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: debian-result-${{ github.sha }}
+          path: ${{ runner.temp }}/debian-result.json
+          if-no-files-found: error
