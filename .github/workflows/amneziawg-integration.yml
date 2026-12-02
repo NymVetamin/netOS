@@ -44,15 +44,33 @@ jobs:
           done
 
       - name: Проверить handshake, drift и восстановление трафика
+        shell: bash
         working-directory: backend
         run: |
           sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_AWG_INTEGRATION=1 \
-            "$(command -v go)" test ./internal/subsys/vpnservers -run '^TestIntegration(WireGuard|AmneziaWG)ServerHandshake$' -count=1 -v
+            "$(command -v go)" test ./internal/subsys/vpnservers -run '^TestIntegration(WireGuard|AmneziaWG)ServerHandshake$' -count=1 -json \
+            | tee "$RUNNER_TEMP/awg-events.jsonl" | jq -rj '.Output // empty'
 
       - name: Проверить статус выбранного peer в API
+        shell: bash
         working-directory: backend
         run: |
           # Compile before isolation: the network namespace has no Internet.
           sudo --preserve-env=PATH "$(command -v go)" test -c ./internal/api -o "$RUNNER_TEMP/netos-awg-api.test"
-          sudo unshare --net --mount env NETOS_AWG_INTEGRATION=1 \
-            "$RUNNER_TEMP/netos-awg-api.test" -test.run '^TestIntegrationSharedWireGuardStatus$' -test.v
+          go tool test2json -p "$(go list ./internal/api)" sudo unshare --net --mount env NETOS_AWG_INTEGRATION=1 \
+            "$RUNNER_TEMP/netos-awg-api.test" -test.run '^TestIntegrationSharedWireGuardStatus$' -test.v=test2json \
+            | tee -a "$RUNNER_TEMP/awg-events.jsonl" | jq -rj '.Output // empty'
+
+      - name: Сверка результатов WireGuard и AmneziaWG
+        if: ${{ !cancelled() }}
+        run: |
+          touch "$RUNNER_TEMP/awg-events.jsonl"
+          python3 scripts/backend-contracts.py "$RUNNER_TEMP/awg-events.jsonl" "$RUNNER_TEMP/linux-awg.json" \
+            --contracts docs/linux-awg-contracts.tsv --sha "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-awg-${{ github.sha }}
+          path: ${{ runner.temp }}/linux-awg.json
+          if-no-files-found: error
