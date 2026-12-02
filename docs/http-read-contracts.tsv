@@ -22,7 +22,7 @@ GET /api/vpn-endpoint	HTTP	internal/api	TestVPNEndpointSuggestion	Для адр�
 GET /api/statistics	обработчик	internal/api	TestStatisticsStrictQueryValidationAndFiltering	Недопустимые параметры статистики отклоняются
 GET /api/statistics/clients	обработчик	internal/api	TestClientStatisticsPointsOptOut	Детальные точки клиентской статистики можно исключить из ответа
 GET /api/statistics/realtime	обработчик	internal/api	TestRealtimeWaitsForNextSharedSnapshot	Запрос ожидает следующий общий снимок
-GET /api/statistics/realtime/history	права	internal/api	TestSecondHistoryUsesStatisticsPermissions	Чтение разрешено по правам панели мониторинга или трафика
+GET /api/statistics/realtime/history	HTTP	internal/api	TestSecondHistoryHTTPWindow	Ответ содержит только точки указанного интервала, их значения, шаг и срок хранения
 GET /api/maintenance/status	HTTP	internal/api	TestMaintenanceRoutesCompleteLifecycle	Запрос состояния обслуживания принимается во время штатного сценария администратора
 GET /api/backups	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Без службы обслуживания возвращается 503
 GET /api/backups/{name}	HTTP	internal/api	TestMaintenanceRoutesCompleteLifecycle	Скачивание возвращает байты архива, после удаления возвращается 404

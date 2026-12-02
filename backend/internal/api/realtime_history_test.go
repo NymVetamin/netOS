@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,46 @@ import (
 func historyFrame(at, value float64) realtimeSnapshot {
 	tx := value / 2
 	return realtimeSnapshot{At: at, Values: []realtimeValue{{ID: "if:test", Name: "test", At: at, RXBPS: &value, TXBPS: &tx}}}
+}
+
+func TestSecondHistoryHTTPWindow(t *testing.T) {
+	s, cookie, _ := newAuthedServer(t)
+	handler := s.Routes()
+	const path = "/api/statistics/realtime/history"
+	if w := serveAuthed(handler, "GET", path, nil, cookie, ""); w.Code != 503 {
+		t.Fatal("missing history", w.Code)
+	}
+	h, err := openSecondHistory(filepath.Join(t.TempDir(), "seconds.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.close()
+	s.realtime.history = h
+	start := time.Now().Unix() - 10
+	for i := range 3 {
+		if err := h.append(historyFrame(float64(start+int64(i)), float64(10+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := serveAuthed(handler, "GET", path+"?minutes=0", nil, cookie, ""); w.Code != 400 {
+		t.Fatal("invalid window accepted", w.Code)
+	}
+	w := serveAuthed(handler, "GET", fmt.Sprintf("%s?from=%d&to=%d", path, start+1, start+2), nil, cookie, "")
+	var body struct {
+		Points    []realtimeSnapshot
+		Interval  int `json:"interval_seconds"`
+		Retention int `json:"retention_seconds"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Points) != 2 ||
+		body.Interval != 1 || body.Retention != 7*86400 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("invalid history window: %d %s", w.Code, w.Body.String())
+	}
+	for i, point := range body.Points {
+		if point.At != float64(start+1+int64(i)) || len(point.Values) != 1 ||
+			point.Values[0].ID != "if:test" || point.Values[0].RXBPS == nil || *point.Values[0].RXBPS != float64(11+i) {
+			t.Fatalf("wrong measurement: %+v", point)
+		}
+	}
 }
 
 func TestSecondHistoryFullWeek(t *testing.T) {
