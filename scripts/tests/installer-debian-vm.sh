@@ -432,6 +432,7 @@ GUEST
         echo 'Debian12 full uninstall: CLI, cleanup, original uplink, SSH and external fixture PASS'
     fi
     if [[ "$recovery" != true ]]; then echo 'uninstall_reboot=FAIL' >> "$GITHUB_OUTPUT"; fi
+    guest 'sudo awk -f - /var/log/netos-uninstall.log' < "$repo/scripts/tests/uninstall-result.awk"
     previous_boot=$(guest 'cat /proc/sys/kernel/random/boot_id')
     [[ -n "$previous_boot" ]]
     guest 'sudo systemd-run --on-active=1s --unit=qa-reboot-after-uninstall systemctl reboot'

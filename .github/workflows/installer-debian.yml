@@ -1,28 +1,6 @@
 name: installer-debian
 
-on:
-  workflow_dispatch:
-    inputs:
-      arm64:
-        type: boolean
-        default: false
-      upgrade_from_v01:
-        type: boolean
-        default: false
-  workflow_call:
-    inputs:
-      arm64:
-        type: boolean
-        default: false
-      use_ci_artifact:
-        type: boolean
-        required: true
-      candidate_version:
-        type: string
-        default: ''
-      upgrade_from_v01:
-        type: boolean
-        default: false
+on: workflow_dispatch
 
 permissions:
   contents: read
@@ -30,41 +8,31 @@ permissions:
 
 jobs:
   debian12:
-    runs-on: ${{ inputs.arm64 && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     env:
-      ASSET: ${{ inputs.arm64 && 'netosd-linux-arm64' || 'netosd-linux-amd64' }}
-      EXPECTED_VERSION: ${{ inputs.use_ci_artifact && inputs.candidate_version || format('qa-{0}', github.sha) }}
-    # На arm64 одно только восстановление клиентского доступа в QEMU занимало 11 минут.
-    timeout-minutes: ${{ inputs.arm64 && 60 || 40 }}
+      ASSET: netosd-linux-amd64
+      EXPECTED_VERSION: dev-025308a
+      SOURCE_SHA: 025308a5e4c3465e10dd2fe60a47797b02bbd14a
+      SOURCE_RUN: '46928320827'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: ${{ !inputs.use_ci_artifact }}
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Собрать панель
-        if: ${{ !inputs.use_ci_artifact }}
-        working-directory: web
+      - name: Скачать исходные бинарник и манифест панели
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npm ci
-          npm run build
-      - name: Собрать бинарник для гостя
-        if: ${{ !inputs.use_ci_artifact }}
-        working-directory: backend
-        run: |
-          go build -trimpath -ldflags "-X main.version=qa-$GITHUB_SHA" -o "$RUNNER_TEMP/$ASSET" ./cmd/netosd
-      - name: Скачать бинарник текущего прогона CI
-        if: inputs.use_ci_artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: ${{ env.ASSET }}
-          path: ${{ runner.temp }}
+          cd "$RUNNER_TEMP"
+          gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n "$ASSET" -D .
+          gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n "panel-assets-$SOURCE_SHA" -D .
+          echo "cf484c48a3a7d0864cf3a60deb43e8a84dc56ab50ad216b1f30fa5bcf4270a5c  $ASSET" | sha256sum -c
       - name: Проверить версию устанавливаемого бинарника на его архитектуре
         run: |
           chmod +x "$RUNNER_TEMP/$ASSET"
@@ -74,38 +42,11 @@ jobs:
         run: |
           go test -c -o "$RUNNER_TEMP/netos-system.test" ./internal/system
           go test -c -o "$RUNNER_TEMP/netos-eventlog.test" ./internal/eventlog
-      - name: Получить проверенную сборку и установщик v0.1
-        if: inputs.upgrade_from_v01
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir "$RUNNER_TEMP/v0.1"
-          gh release download v0.1 -p "$ASSET" -D "$RUNNER_TEMP/v0.1"
-          git fetch --no-tags --depth=1 origin refs/tags/v0.1
-          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = 01041039b52b2034c46a85361b1edee66a1886f1
-          git show FETCH_HEAD:install.sh > "$RUNNER_TEMP/v0.1/install.sh"
-          cd "$RUNNER_TEMP/v0.1"
-          case "$ASSET" in
-            netosd-linux-amd64) digest=4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50 ;;
-            netosd-linux-arm64) digest=b9e9b147ed9f80b0d879f199fdc000aa0a5ec3151a317d38356c1a9f28cf9c39 ;;
-            *) exit 1 ;;
-          esac
-          printf '%s  %s\n' "$digest" "$ASSET" > "$ASSET.sha256"
-          sha256sum -c "$ASSET.sha256"
-      - name: Получить манифест файлов панели для проверки через HTTPS
-        if: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 && inputs.use_ci_artifact }}
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: panel-assets-${{ github.sha }}
-          path: ${{ runner.temp }}
-      - name: Получить манифест локальной сборки панели
-        if: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 && !inputs.use_ci_artifact }}
-        run: python3 scripts/browser-contracts.py --assets > "$RUNNER_TEMP/panel-assets.json"
       - name: Установщик в одноразовой Debian12 VM
         id: guest
         env:
-          NETOS_UPGRADE_FROM_V01: ${{ inputs.upgrade_from_v01 || false }}
-          NETOS_CHECK_INSTALLED_UI: ${{ !inputs.arm64 && !inputs.upgrade_from_v01 }}
+          NETOS_UPGRADE_FROM_V01: 'false'
+          NETOS_CHECK_INSTALLED_UI: 'true'
         run: |
           if [[ "$NETOS_CHECK_INSTALLED_UI" == true ]]; then
             command -v google-chrome
@@ -118,52 +59,23 @@ jobs:
           shellcheck --severity=warning scripts/tests/installer-debian-vm.sh
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
           NETOS_TEST_BINARY="$RUNNER_TEMP/$ASSET" bash scripts/tests/installer-debian-vm.sh
-      - name: Сверить системные сценарии гостя
-        if: ${{ !cancelled() }}
-        run: |
-          touch "$RUNNER_TEMP/debian-system.jsonl"
-          python3 scripts/backend-contracts.py "$RUNNER_TEMP/debian-system.jsonl" "$RUNNER_TEMP/debian-system.json" \
-            --contracts docs/debian-system-contracts.tsv --sha "$GITHUB_SHA"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !cancelled() }}
-        with:
-          name: debian-system${{ inputs.arm64 && '-arm64' || '' }}${{ inputs.upgrade_from_v01 && '-upgrade' || '' }}-${{ github.sha }}
-          path: ${{ runner.temp }}/debian-system.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !cancelled() && !inputs.arm64 && !inputs.upgrade_from_v01 }}
-        with:
-          name: installed-pages-${{ github.sha }}
-          path: ${{ runner.temp }}/installed-pages.json
-          if-no-files-found: error
-      - name: Записать результат проверки бинарника
+      - name: Сохранить результат диагностической попытки
         if: ${{ !cancelled() }}
         env:
           OUTCOME: ${{ steps.guest.outcome }}
-          FROM_CI: ${{ inputs.use_ci_artifact || false }}
-          UPGRADE: ${{ inputs.upgrade_from_v01 || false }}
-          UPGRADE_RETRY: ${{ steps.guest.outputs.upgrade_retry }}
+          FIRST: ${{ steps.guest.outputs.uninstall }}
+          RETRY: ${{ steps.guest.outputs.uninstall_retry }}
+          REBOOT: ${{ steps.guest.outputs.uninstall_reboot }}
           IMAGE_SHA512: ${{ steps.guest.outputs.image_sha512 }}
-          UNINSTALL: ${{ steps.guest.outputs.uninstall }}
-          UNINSTALL_RETRY: ${{ steps.guest.outputs.uninstall_retry }}
-          UNINSTALL_REBOOT: ${{ steps.guest.outputs.uninstall_reboot }}
-          UNINSTALL_RECOVERY: ${{ steps.guest.outputs.uninstall_recovery }}
-          BACKUP_RESTORE: ${{ steps.guest.outputs.backup_restore }}
-          SCHEDULED_CONFLICT: ${{ steps.guest.outputs.scheduled_conflict }}
         run: |
           cd "$RUNNER_TEMP"
           digest=$(sha256sum "$ASSET")
-          previous=""
-          if [[ "$UPGRADE" == true ]]; then previous=$(sha256sum "v0.1/$ASSET"); fi
-          jq -n --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" --arg run "$GITHUB_RUN_ID" --arg previous "${previous%% *}" \
-            --arg outcome "$OUTCOME" --arg guest "Debian 12 ${ASSET##*-}" --argjson ci "$FROM_CI" \
-            --arg retry "$UPGRADE_RETRY" --arg uninstall "$UNINSTALL" --arg restore "$BACKUP_RESTORE" \
-            --arg version "$EXPECTED_VERSION" --arg conflict "$SCHEDULED_CONFLICT" --arg uninstall_retry "$UNINSTALL_RETRY" --arg reboot "$UNINSTALL_REBOOT" \
-            --arg recovery "$UNINSTALL_RECOVERY" --arg image "$IMAGE_SHA512" \
-            '{sha:$sha,run_id:$run,sha256:$digest,version:$version,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,image_sha512:$image,outcome:$outcome,upgrade_retry:$retry,uninstall:$uninstall,uninstall_retry:$uninstall_retry,uninstall_reboot:$reboot,uninstall_recovery:$recovery,backup_restore:$restore,scheduled_conflict:$conflict}' > debian-result.json
+          jq -n --arg harness "$GITHUB_SHA" --arg source "$SOURCE_SHA" --arg run "$SOURCE_RUN" --arg digest "${digest%% *}" --arg image "$IMAGE_SHA512" \
+            --arg outcome "$OUTCOME" --arg first "$FIRST" --arg retry "$RETRY" --arg reboot "$REBOOT" \
+            '{harness:$harness,source:$source,source_run:$run,sha256:$digest,image_sha512:$image,outcome:$outcome,uninstall:$first,retry:$retry,reboot:$reboot}' > replay.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:
-          name: ${{ inputs.upgrade_from_v01 && 'debian-upgrade' || 'debian-result' }}${{ inputs.arm64 && '-arm64' || '' }}-${{ github.sha }}
-          path: ${{ runner.temp }}/debian-result.json
+          name: replay-025308a-${{ matrix.trial }}
+          path: ${{ runner.temp }}/replay.json
           if-no-files-found: error
