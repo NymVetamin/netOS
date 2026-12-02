@@ -66,6 +66,19 @@ def reconcile(sha, reports, required):
     return dict(sha=sha, os="Linux", arch=arch, counts=Counter(r["status"] for r in results), inventory=results)
 
 
+def stage_results(contracts, inventory):
+    results = {(r["package"], r["test"]): r["status"] for r in inventory}
+    stages = {}
+    for row in contracts:
+        stage = row["stage"]
+        if not all(row.values()) or stage in stages:
+            raise ValueError(f"invalid or duplicate apply stage: {stage}")
+        stages[stage] = {**row, "status": results.get((row["package"], row["test"]), "NOT RUN")}
+    if not stages:
+        raise ValueError("empty apply registry")
+    return list(stages.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha")
@@ -83,12 +96,18 @@ def main():
         if not contracts or len(required[source]) != len(contracts):
             raise ValueError(f"{registry}: invalid registry")
     result = reconcile(args.sha, reports, required)
+    raw = subprocess.check_output(["git", "show", f"{args.sha}:docs/apply-contracts.tsv"], cwd=ROOT)
+    stages = stage_results(csv.DictReader(raw.decode("utf-8").splitlines(), delimiter="\t"), result["inventory"])
+    result["apply_stages"] = stages
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result["counts"], sort_keys=True))
     unresolved = [r for r in result["inventory"] if r["status"] != "PASS"]
     for row in unresolved:
         print(row["status"], row["package"], row["test"])
-    return int(bool(unresolved))
+    for row in stages:
+        if row["status"] != "PASS":
+            print(row["status"], "apply", row["stage"], row["test"])
+    return int(bool(unresolved) or any(row["status"] != "PASS" for row in stages))
 
 
 if __name__ == "__main__":

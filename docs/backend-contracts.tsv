@@ -1,4 +1,5 @@
 package	test	expected
+cmd/netosd	TestCLIOutputAndSubsystemRegistration	Все этапы из реестра зарегистрированы в демоне ровно один раз и соответствуют порядку применения
 cmd/netosd	TestMainCLIEndToEnd	Штатные команды CLI выдают предусмотренный результат
 cmd/netosd	TestStartupRequiresRecordedActiveRevision	Готовность требует существующей успешно активированной ревизии, после отказа базы запуск можно повторить
 internal/api	TestServerReplaysRollbackOnStartup	При старте сервера история получает сохранённое событие отката

@@ -395,6 +395,16 @@ func TestStartupRequiresRecordedActiveRevision(t *testing.T) {
 	}
 }
 
+type registrationRecorder struct {
+	*apply.Engine
+	registered map[string]int
+}
+
+func (r registrationRecorder) Register(s apply.Subsystem) error {
+	r.registered[s.Name()]++
+	return r.Engine.Register(s)
+}
+
 func TestCLIOutputAndSubsystemRegistration(t *testing.T) {
 	cfg := config.Default()
 	for _, artifact := range renderableArtifacts {
@@ -434,8 +444,23 @@ func TestCLIOutputAndSubsystemRegistration(t *testing.T) {
 	mw := multiwan.New(runner, t.TempDir(), logger)
 	ch := channels.New(runner, t.TempDir(), logger)
 	dynamicDNS := ddns.New(logger)
-	if err := registerSubsystems(engine, runner, logger, mw, ch, dynamicDNS); err != nil {
+	recorder := registrationRecorder{engine, make(map[string]int)}
+	if err := registerSubsystems(recorder, runner, logger, mw, ch, dynamicDNS); err != nil {
 		t.Fatal(err)
+	}
+	catalog, err := os.ReadFile("../../../docs/apply-contracts.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(catalog)), "\n")[1:]
+	if len(lines) != len(apply.Order) || len(lines) != len(recorder.registered) {
+		t.Fatalf("stage counts: catalog=%d order=%d registered=%d", len(lines), len(apply.Order), len(recorder.registered))
+	}
+	for i, line := range lines {
+		stage, _, _ := strings.Cut(line, "\t")
+		if stage != apply.Order[i] || recorder.registered[stage] != 1 {
+			t.Fatalf("stage %d: catalog=%s order=%s registrations=%d", i, stage, apply.Order[i], recorder.registered[stage])
+		}
 	}
 	if err := registerSubsystems(engine, runner, logger, mw, ch, dynamicDNS); err != nil {
 		t.Fatalf("idempotent registration failed: %v", err)

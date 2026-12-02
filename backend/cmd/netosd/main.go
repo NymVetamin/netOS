@@ -613,7 +613,12 @@ type daemonServices struct {
 	PKI          *vpnpki.Store
 }
 
-func registerSubsystems(engine *apply.Engine, runner system.Runner, logger apply.Logger, multiWAN *multiwan.Controller, channelMonitor *channels.Subsystem, ddnsController *ddns.Controller, options ...daemonServices) error {
+type subsystemRegistry interface {
+	Register(apply.Subsystem) error
+	Current() *config.Config
+}
+
+func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger apply.Logger, multiWAN *multiwan.Controller, channelMonitor *channels.Subsystem, ddnsController *ddns.Controller, options ...daemonServices) error {
 	svc := services.NewManager(runner)
 	svc.Logger = logger
 	componentSubsystem := components.New(runner, logger)

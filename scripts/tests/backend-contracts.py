@@ -10,6 +10,15 @@ contract = dict(package="internal/example", test="TestRestore", expected="restor
 
 
 class ContractTest(unittest.TestCase):
+    def test_apply_stage_needs_its_named_scenario(self):
+        check = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-go-results.py"))["stage_results"]
+        stage = {**contract, "stage": "restore"}
+        self.assertEqual(check([stage], [{**contract, "test": "TestOther", "status": "PASS"}])[0]["status"], "NOT RUN")
+        for outcome in ("PASS", "SKIP", "FAIL", "FLAKY"):
+            self.assertEqual(check([stage], [{**contract, "status": outcome}])[0]["status"], outcome)
+        with self.assertRaises(ValueError):
+            check([stage, stage], [])
+
     def test_same_revision_audit(self):
         audit = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-go-results.py"))
         base = dict(package="p", test="TestOne", status="SKIP", skipped_subtests=["two"])

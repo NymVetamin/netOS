@@ -1,0 +1,32 @@
+stage	package	test	expected
+iptv-prepare	internal/subsys/services	TestIPTVLifecycleAndLinkRecovery	Подготовка останавливает слушатель при выключении IPTV
+socks-prepare	internal/subsys/socks	TestPreparedDisable	Остановка перед изменением firewall допускает откат
+components	internal/subsys/components	TestBatchFailureStopsQueueAndAllowsRetry	Ошибка пакетной операции останавливает очередь и позволяет повторить
+system	internal/subsys/hostsettings	TestApplyIsIdempotentWhenLiveStateMatches	Повтор сохраняет совпадающие системные настройки
+sysctl	internal/subsys/sysctl	TestCoreApplyStopsAtFileAndKernelErrors	Отказ записи файла или параметра ядра возвращается вызывающему коду
+bridge-ipv6	internal/subsys/firewall	TestIntegrationBridgeIPv6Suppression	Правила ограничения IPv6 работают на Linux-мосту
+netconf	internal/subsys/netconf	TestIfupdownRestorePreservesLaterEdits	Восстановление ifupdown сохраняет последующие изменения
+interfaces	internal/subsys/netiface	TestApplyBridgeMemberStateRefreshAndRetry	При повторе учитывается актуальный состав моста
+ipv6	internal/subsys/sysctl	TestPassthroughRestoresIPv6Autoconfiguration	Восстанавливается автоконфигурация IPv6
+networks	internal/subsys/netiface	TestNetworksApplyAddsAndThenRemovesOnlyOwnedAddress	Удаление сети снимает только принадлежащий ей адрес
+wan	internal/subsys/netiface	TestApplyStaticPreservesUnownedAddresses	Применение статического аплинка сохраняет чужие адреса
+multiwan	internal/subsys/multiwan	TestApplyRestoresRouteAfterDaemonCrash	Маршрут восстанавливается после аварии демона
+qos	internal/subsys/qos	TestIntegrationRateUpdatePreservesOtherClientTraffic	Изменение лимита одного клиента сохраняет поток второго
+routing	internal/subsys/routing	TestApplyRoutesDeletesUnconfiguredStaticRoutes	Убираются отсутствующие в конфигурации статические маршруты
+channels	internal/subsys/channels	TestMonitorAppliesBlockAndRestoresChannel	Монитор блокирует неисправный канал и восстанавливает его
+vpn-servers	internal/subsys/vpnservers	TestWireGuardPeerQueryFailureAndRetry	После ошибки опроса WireGuard допускается повтор
+peer-channels	internal/subsys/channels	TestIntegrationWireGuardPeerChannel	Проверяется фактическая маршрутизация канала через пир WireGuard
+tunnel-routes	internal/subsys/routing	TestIntegrationChannelRouteLifecycle	Маршруты туннельного канала проходят жизненный цикл на Linux
+policy	internal/subsys/policy	TestDomainChangePreservesReferencedSetAndRollsBackEntries	Обновление доменного правила сохраняет используемый набор и откатывает записи
+firewall	internal/subsys/firewall	TestApplyFailureRestoresPreviousFilesAndRuntime	Отказ применения восстанавливает предыдущие файлы и рабочие правила
+ipv6-discovery	internal/subsys/sysctl	TestRouterDiscoveryUsesOnlyUnconfiguredWANLinks	Обнаружение маршрутизатора ограничено подходящими WAN-интерфейсами
+traffic-monitor	internal/subsys/monitor	TestAccountingDisabledAndReapply	Учёт учитывает отключение и повторное применение
+socks	internal/subsys/socks	TestSocksRenderAndLifecycle	Сгенерированная конфигурация сопровождает жизненный цикл SOCKS
+iptv	internal/subsys/services	TestIPTVRetryUnitRemoval	Повтор завершает удаление службы IPTV
+policy-cleanup	internal/subsys/policy	TestCleanupFailureRestoresOnlySetsAlreadyDestroyed	При отказе восстанавливаются только уже уничтоженные наборы
+dhcp	internal/subsys/services	TestDHCPProviderSyntax	Оба штатных демона DHCP принимают сгенерированный конфиг
+dns	internal/subsys/services	TestDNSBlocklistFailureRestoresProviderAndCacheBytes	После сбоя восстанавливаются конфигурация DNS и содержимое кеша
+ddns	internal/subsys/ddns	TestApplyPreservesScheduleUntilDDNSChanges	Постороннее применение сохраняет расписание DDNS
+wifi	internal/subsys/wifi	TestAbsentAdapterDoesNotBlockUnrelatedChanges	Отсутствующее радио позволяет применять независимые изменения
+samba	internal/subsys/samba	TestBusyUnmountFailsAndRollbackRecovers	Занятый том возвращает ошибку, а откат восстанавливает состояние
+components-cleanup	internal/subsys/components	TestIPSetRemovalWaitsForConsumers	Удаление ipset отложено до завершения работы его потребителей
