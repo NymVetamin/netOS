@@ -21,7 +21,10 @@ func (quietLogger) Errorf(string, ...any) {}
 // и не ждёт минуту проверки hostapd.
 func TestAbsentAdapterDoesNotBlockUnrelatedChanges(t *testing.T) {
 	root := t.TempDir()
-	runner := &fakeRunner{errors: map[string]error{"iw dev wlan0 info": errors.New("No such device")}}
+	missing := errors.New("No such device")
+	runner := &fakeRunner{errors: map[string]error{
+		"iw dev wlan0 info": missing, "iw dev wlan0 set txpower fixed 1800": missing,
+	}}
 	s := New(runner, filepath.Join(root, "state"))
 	s.UnitDir = filepath.Join(root, "units")
 	s.SysClassNet = filepath.Join(root, "net")
@@ -58,6 +61,28 @@ func TestAbsentAdapterDoesNotBlockUnrelatedChanges(t *testing.T) {
 	}
 	if got := s.Unready(context.Background(), next); len(got) != 0 {
 		t.Fatalf("present adapter reported unready: %v", got)
+	}
+}
+
+func TestAbsentAdapterPreservesUnitSetupErrors(t *testing.T) {
+	root := t.TempDir()
+	refused := errors.New("reload refused")
+	runner := &fakeRunner{enabled: true, errors: map[string]error{"systemctl daemon-reload": refused}}
+	s := New(runner, filepath.Join(root, "state"))
+	s.UnitDir = filepath.Join(root, "units")
+	s.SysClassNet = filepath.Join(root, "net")
+	e := apply.NewEngine(quietLogger{}, false)
+	if err := e.Register(s); err != nil {
+		t.Fatal(err)
+	}
+	cfg := wifiConfig()
+	degraded, err := e.ApplyStartup(context.Background(), cfg)
+	if err != nil || !errors.Is(degraded, refused) {
+		t.Fatalf("reload failure while adapter absent: degraded=%v err=%v", degraded, err)
+	}
+	delete(runner.errors, "systemctl daemon-reload")
+	if degraded, err := e.ApplyStartup(context.Background(), cfg); err != nil || degraded != nil {
+		t.Fatalf("retry: degraded=%v err=%v", degraded, err)
 	}
 }
 

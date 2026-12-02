@@ -33,6 +33,7 @@ internal/subsys/socks	TestPlanRestoresSocksFiles	План учитывает в�
 internal/subsys/sysctl	TestPassthroughRestoresIPv6Autoconfiguration	Режим passthrough восстанавливает автоконфигурацию IPv6
 internal/subsys/vpnservers	TestWireGuardPeerQueryFailureAndRetry	После ошибки чтения WireGuard peer повтор получает состояние
 internal/subsys/wifi	TestAbsentAdapterDoesNotBlockUnrelatedChanges	Отсутствующее радио допускает постороннюю правку в условиях штатного теста
+internal/subsys/wifi	TestAbsentAdapterPreservesUnitSetupErrors	Отсутствие адаптера сохраняет ошибку подготовки systemd и допускает повтор после устранения отказа
 internal/system	TestComponentBaselineCaptureRestoreAndRetry	Исходное состояние компонента можно сохранить, восстановить и повторить операцию
 internal/tlsutil	TestValidatePairForNamesRejectsDrift	Проверка TLS-пары выявляет несовпадение имён
 internal/vpnpki	TestPublishAllowlistAndFailedWriteRecovery	Публикация списка разрешений восстанавливается после ошибки записи

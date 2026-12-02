@@ -146,9 +146,6 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 	for i, radio := range radios {
 		next = append(next, ownedRadio{ID: radio.ID, Unit: unitName(radio)})
 		if err := s.applyRadio(ctx, bridges, radio, configs[i], powerLimits); err != nil {
-			if s.absentTolerated(ctx, radio, bridges, err) {
-				continue
-			}
 			return s.cleanupNewRadios(ctx, next, owned, ownedIDs, fmt.Errorf("радио %s: %w", radio.Device, err))
 		}
 	}
@@ -198,6 +195,21 @@ func (s *Subsystem) applyRadio(ctx context.Context, bridges map[string]networkBr
 			return err
 		}
 	}
+	if changed {
+		if _, err := s.Runner.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+	}
+	name := unitName(radio)
+	enabled, _ := s.Runner.Run(ctx, "systemctl", "is-enabled", name)
+	if strings.TrimSpace(enabled) != "enabled" {
+		if _, err := s.Runner.Run(ctx, "systemctl", "enable", name); err != nil {
+			return err
+		}
+	}
+	if s.absentTolerated(ctx, radio, conf, unit) {
+		return nil
+	}
 	apReady, info := s.radioRuntimeMatches(ctx, bridges, radio)
 	powerTarget := radioPowerTarget(info, radio.Device)
 	switch {
@@ -214,18 +226,6 @@ func (s *Subsystem) applyRadio(ctx context.Context, bridges map[string]networkBr
 		// всю конфигурацию: мощность — не связность, а команда идемпотентна и
 		// повторится при следующем применении.
 		_, _ = s.Runner.Run(ctx, "iw", append(powerTarget, "set", "txpower", "auto")...)
-	}
-	if changed {
-		if _, err := s.Runner.Run(ctx, "systemctl", "daemon-reload"); err != nil {
-			return err
-		}
-	}
-	name := unitName(radio)
-	enabled, _ := s.Runner.Run(ctx, "systemctl", "is-enabled", name)
-	if strings.TrimSpace(enabled) != "enabled" {
-		if _, err := s.Runner.Run(ctx, "systemctl", "enable", name); err != nil {
-			return err
-		}
 	}
 	active, _ := s.Runner.Run(ctx, "systemctl", "is-active", name)
 	if changed || strings.TrimSpace(active) != "active" || !apReady {
@@ -306,7 +306,7 @@ func (s *Subsystem) health(ctx context.Context, cfg *config.Config, attempts int
 		if err != nil || strings.TrimSpace(enabled) != "enabled" {
 			return fmt.Errorf("unit hostapd для %s не включён", radio.Device)
 		}
-		if s.absentTolerated(ctx, radio, bridges, fmt.Errorf("Wi-Fi-адаптер %s отсутствует", radio.Device)) {
+		if s.absentTolerated(ctx, radio, conf, unit) {
 			continue
 		}
 		ready := false
@@ -362,12 +362,10 @@ var radioKeySalt = func() []byte {
 	return salt
 }()
 
-func (s *Subsystem) radioKey(radio config.WiFiRadio, bridges map[string]networkBridge) string {
-	conf, _ := renderRadio(radio, bridges)
-	confPath, _ := s.paths(radio)
+func radioKey(radio config.WiFiRadio, conf, unit []byte) string {
 	mac := hmac.New(sha256.New, radioKeySalt)
 	mac.Write(conf)
-	mac.Write([]byte(renderUnit(radio, confPath, bridges)))
+	mac.Write(unit)
 	return "wifi:" + radio.ID + ":" + hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
@@ -380,8 +378,11 @@ func (s *Subsystem) deviceAbsent(radio config.WiFiRadio) bool {
 	return os.IsNotExist(err)
 }
 
-func (s *Subsystem) absentTolerated(ctx context.Context, radio config.WiFiRadio, bridges map[string]networkBridge, err error) bool {
-	return s.deviceAbsent(radio) && apply.Tolerate(apply.ForLink(ctx, s.radioKey(radio, bridges)), err)
+func (s *Subsystem) absentTolerated(ctx context.Context, radio config.WiFiRadio, conf, unit []byte) bool {
+	if !s.deviceAbsent(radio) {
+		return false
+	}
+	return apply.Tolerate(apply.ForLink(ctx, radioKey(radio, conf, unit)), fmt.Errorf("Wi-Fi-адаптер %s отсутствует", radio.Device))
 }
 
 // Unready перечисляет включённые радио, адаптера которых сейчас нет.
@@ -393,7 +394,9 @@ func (s *Subsystem) Unready(_ context.Context, cfg *config.Config) map[string]bo
 			if bridges == nil {
 				bridges = radioBridges(cfg)
 			}
-			out[s.radioKey(radio, bridges)] = true
+			conf, _ := renderRadio(radio, bridges)
+			confPath, _ := s.paths(radio)
+			out[radioKey(radio, conf, []byte(renderUnit(radio, confPath, bridges)))] = true
 		}
 	}
 	return out

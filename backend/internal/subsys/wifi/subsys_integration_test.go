@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/system"
 )
@@ -103,6 +104,18 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 		if pathExists(conf) || pathExists(unit) {
 			t.Fatalf("radio %s survived rollback", radio.ID)
 		}
+	}
+	missing := *cfg
+	missing.WiFi = []config.WiFiRadio{second}
+	engine := apply.NewEngine(quietLogger{}, false)
+	if err := engine.Register(s); err != nil {
+		t.Fatal(err)
+	}
+	if degraded, err := engine.ApplyStartup(ctx, &missing); err != nil || degraded != nil {
+		t.Fatalf("startup with absent adapter: degraded=%v err=%v", degraded, err)
+	}
+	if enabled, err := runner.Run(ctx, "systemctl", "is-enabled", unitName(second)); err != nil || strings.TrimSpace(enabled) != "enabled" {
+		t.Fatalf("absent adapter unit: %s %v", enabled, err)
 	}
 	if err := s.Apply(ctx, cfg); err != nil {
 		t.Fatal(err)
