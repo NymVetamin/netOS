@@ -99,7 +99,7 @@ jobs:
           mkdir "$RUNNER_TEMP/candidate"
           gh run download "$GITHUB_RUN_ID" -D "$RUNNER_TEMP/candidate" -p 'netosd-linux-*' \
             -p "go-audit-$GITHUB_SHA" -p "go-changes-$GITHUB_SHA" -p "node-tests-$GITHUB_SHA" -p "browser-contracts-$GITHUB_SHA" \
-            -p "installed-pages-$GITHUB_SHA" -p "debian-result-*" -p "debian-upgrade-*" || download_failed=1
+            -p "benchmarks-$GITHUB_SHA" -p "installed-pages-$GITHUB_SHA" -p "debian-result-*" -p "debian-upgrade-*" || download_failed=1
           python3 scripts/candidate-audit.py "$RUNNER_TEMP/candidate" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
             "$WORKFLOWS" "${CANDIDATE_VERSION:-dev-${GITHUB_SHA::7}}" "$RUNNER_TEMP/candidate-audit.json"
           exit "${download_failed:-0}"

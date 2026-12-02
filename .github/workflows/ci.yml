@@ -72,6 +72,24 @@ jobs:
         working-directory: backend
         run: go test -race ./internal/api -run '^(TestPrivateDraft|TestAdministratorsHaveIndependentDrafts)' -count=1
 
+      - name: Измерить опрос клиентов, проверку маршрутов и объединение истории
+        if: inputs.check_upgrade
+        working-directory: backend
+        run: |
+          status=0
+          go test -run '^$' -bench '^(BenchmarkClientPollSnapshot|BenchmarkValidateStaticRouteMetrics|BenchmarkMergeHistory)$' \
+            -benchmem -benchtime=100ms -count=3 -p=1 ./internal/api ./internal/config ./internal/eventlog > "$RUNNER_TEMP/bench.txt" || status=$?
+          jq -n --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg go "$(go version)" --rawfile output "$RUNNER_TEMP/bench.txt" \
+            '{sha:$sha,run_id:$run,go:$go,output:$output}' > "$RUNNER_TEMP/benchmarks.json"
+          exit "$status"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && inputs.check_upgrade }}
+        with:
+          name: benchmarks-${{ github.sha }}
+          path: ${{ runner.temp }}/benchmarks.json
+          if-no-files-found: error
+
       - name: Гонки подтверждения и отката
         working-directory: backend
         run: go test -race ./internal/apply -run 'Rollback|Confirm' -count=1

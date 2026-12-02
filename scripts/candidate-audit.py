@@ -5,6 +5,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -33,6 +34,32 @@ def candidate_outcome(groups, findings_path):
             findings[row["id"]] = row
     checks = "FAIL" if any(g["open"] for g in groups.values()) else "PASS"
     return dict(checks_status=checks, open_findings=findings, status="FAIL" if findings else checks)
+
+
+def benchmark_results(output, contracts):
+    samples = Counter()
+    packages = {}
+    package = ""
+    for line in output.splitlines():
+        fields = line.split()
+        if line.startswith("pkg: "):
+            package = line.removeprefix("pkg: ").removeprefix("github.com/netos-router/netos/")
+        elif len(fields) >= 2 and fields[0] in ("ok", "FAIL"):
+            packages[fields[1].removeprefix("github.com/netos-router/netos/")] = fields[0]
+        elif line.startswith("Benchmark"):
+            case = re.sub(r"-\d+$", "", fields[0])
+            if (len(fields) != 8 or fields[3::2] != ["ns/op", "B/op", "allocs/op"]
+                    or int(fields[1]) <= 0 or not 0 < float(fields[2]) < float("inf")
+                    or min(int(fields[4]), int(fields[6])) < 0 or contracts.get(case) != package):
+                raise ValueError(f"invalid benchmark result: {case}")
+            samples[case] += 1
+    for case, package in contracts.items():
+        if packages.get(package) == "FAIL":
+            yield case, "FAIL"
+        elif samples[case] == 3 and packages.get(package) == "ok":
+            yield case, "PASS"
+        else:
+            yield case, "NOT RUN" if samples[case] <= 3 else "INVALID"
 
 
 def summarize(directory, sha, run, workflows, version):
@@ -170,6 +197,16 @@ def summarize(directory, sha, run, workflows, version):
             cases = dict.fromkeys(sorted(expected_groups[name]), "NOT RUN")
             groups[name] = dict(total=len(cases), executed=0, passed=0, open=cases, cases=cases)
     record("node", node())
+    with (ROOT / "docs/benchmark-contracts.tsv").open(encoding="utf-8") as file:
+        benchmarks = {r["case"]: r["package"] for r in csv.DictReader(file, delimiter="\t")}
+
+    def measured():
+        data = report("benchmarks")
+        if data["run_id"] != run:
+            raise ValueError("benchmark run mismatch")
+        yield from benchmark_results(data["output"], benchmarks)
+
+    record("benchmarks", measured(), set(benchmarks))
     record("browser", browser(), registry("browser-contracts.tsv", "scenario"))
     for arch in PREVIOUS:
         record("binary-" + arch, binary(arch), {"netosd-linux-" + arch})

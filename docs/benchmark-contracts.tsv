@@ -1,0 +1,10 @@
+case	package
+BenchmarkClientPollSnapshot/leases16/combinedfalse	internal/api
+BenchmarkClientPollSnapshot/leases16/combinedtrue	internal/api
+BenchmarkClientPollSnapshot/leases2048/combinedfalse	internal/api
+BenchmarkClientPollSnapshot/leases2048/combinedtrue	internal/api
+BenchmarkValidateStaticRouteMetrics/16	internal/config
+BenchmarkValidateStaticRouteMetrics/2048	internal/config
+BenchmarkMergeHistory/100	internal/eventlog
+BenchmarkMergeHistory/1000	internal/eventlog
+BenchmarkMergeHistory/9000	internal/eventlog

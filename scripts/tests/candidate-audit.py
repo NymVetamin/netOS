@@ -11,6 +11,21 @@ compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "compare-cand
 
 
 class CandidateAuditTest(unittest.TestCase):
+    def test_benchmark_requires_complete_measurements_and_package_success(self):
+        case = "BenchmarkClientPollSnapshot/leases16/combinedtrue"
+        row = f"{case}-4 20 123 ns/op 345 B/op 8 allocs/op\n"
+        package = "github.com/netos-router/netos/internal/api"
+        def result(rows, outcome):
+            output = f"pkg: {package}\n{rows}{outcome} {package}\n"
+            return dict(audit["benchmark_results"](output, {case: "internal/api"}))[case]
+        self.assertEqual(result(row * 3, "ok"), "PASS")
+        self.assertEqual(result(row * 2, "ok"), "NOT RUN")
+        self.assertEqual(result(row * 3, ""), "NOT RUN")
+        self.assertEqual(result(row * 3, "FAIL"), "FAIL")
+        self.assertEqual(result(row * 4, "ok"), "INVALID")
+        with self.assertRaises(ValueError):
+            result(row.replace("ns/op", "ms/op"), "ok")
+
     def test_passing_rerun_keeps_unresolved_findings(self):
         source = audit["ROOT"] / "docs/open-qa-findings.tsv"
         with tempfile.TemporaryDirectory() as temp:
@@ -45,7 +60,7 @@ class CandidateAuditTest(unittest.TestCase):
             self.assertEqual(groups["apply"]["total"], len(stages))
             self.assertEqual(groups["apply"]["open"], dict.fromkeys(stages - {stage}, "NOT RUN"))
             self.assertEqual(groups["go"]["passed"], 1)
-            for name in ("browser", "components", "background", "cli", "http-writes", "http-reads", "installed-pages", "node", "debian-result"):
+            for name in ("benchmarks", "browser", "components", "background", "cli", "http-writes", "http-reads", "installed-pages", "node", "debian-result"):
                 group = groups[name]
                 self.assertGreater(group["total"], 0)
                 self.assertEqual(group["executed"], 0)
