@@ -2,6 +2,7 @@ package	test	expected
 cmd/netosd	TestMainCLIEndToEnd	Штатные команды CLI выдают предусмотренный результат
 cmd/netosd	TestStartupRequiresRecordedActiveRevision	Готовность требует существующей успешно активированной ревизии, после отказа базы запуск можно повторить
 internal/api	TestServerReplaysRollbackOnStartup	При старте сервера история получает сохранённое событие отката
+internal/api	TestHTTPAnonymousContracts	Каждая зарегистрированная операция HTTP отвечает на запрос без сессии согласно реестру HTTP
 internal/apply	TestFailedManualRollbackCannotConfirm	После неудачного ручного отката ревизию нельзя подтвердить
 internal/apply	TestExpiredRollbackRetriesUntilRestored	После временных отказов автоматического отката движок возвращает прежнюю конфигурацию и принимает следующую операцию
 internal/bootstrap	TestDetectKeepsUnnumberedWANOutOfLAN	Аплинк без адреса не становится портом LAN при установке

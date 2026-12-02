@@ -189,14 +189,18 @@ func (s *Server) discardDraft() {
 // Routes собирает маршрутизацию.
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+	s.registerRoutes(mux.Handle)
+	return s.withCommonHeaders(mux)
+}
 
+func (s *Server) registerRoutes(handle func(string, http.Handler)) {
 	// --- без аутентификации ---
-	mux.HandleFunc("POST /api/login", s.handleLogin)
-	mux.HandleFunc("GET /api/ping", s.handlePing)
+	handle("POST /api/login", http.HandlerFunc(s.handleLogin))
+	handle("GET /api/ping", http.HandlerFunc(s.handlePing))
 
 	// --- требуют входа ---
 	auth := func(pattern string, h http.HandlerFunc) {
-		mux.Handle(pattern, s.requireAuth(h))
+		handle(pattern, s.requireAuth(h))
 	}
 
 	auth("POST /api/logout", s.handleLogout)
@@ -283,9 +287,7 @@ func (s *Server) Routes() http.Handler {
 	auth("GET /api/render/{kind}", s.handleRender)
 
 	// --- сам интерфейс ---
-	mux.Handle("/", s.spaHandler())
-
-	return s.withCommonHeaders(mux)
+	handle("/", s.spaHandler())
 }
 
 // spaHandler отдаёт собранный интерфейс, а неизвестные пути возвращает на
