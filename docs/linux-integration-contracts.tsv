@@ -1,5 +1,9 @@
 package	test	expected
 internal/manage	TestIntegrationRestoreEarlyStartFailure	Ошибка запуска systemd при восстановлении сохраняет исходное состояние и допускает повтор
+internal/api	TestMaintenanceRealSystemdLifecycle	Планировщик обслуживания отражает состояния временного systemd unit и позволяет повтор после отказа
+internal/system	TestPlanUnitReadsRealSystemd	Снимок состояний systemd совпадает с прямыми чтениями до и после изменения unit
+internal/api	TestSecondHistoryFullWeek	Детальная недельная история доступна после открытия SQLite заново, обзор ограничен 1440 кадрами
+internal/runtime	TestIdleHistoryStorageCosts	Отчёты на 4 и 327 неактивных клиентах сохраняют нулевой трафик и ожидаемое число клиентов
 internal/subsys/wifi	TestIntegrationHostapdLifecycle	На эмулируемом радио работают жизненный цикл hostapd и восстановление после отсутствия адаптера
 internal/subsys/wifi	TestIntegrationSelectedRadioPowerDiscovery	На двух эмулируемых радио сохраняется результат расчёта мощности при сокращении числа команд с восьми до четырёх
 internal/subsys/samba	TestIntegrationVolumeUUIDCase	Устройство находится по UUID при разном регистре и монтируется для ext2, ext3, ext4, vfat, exfat и ntfs

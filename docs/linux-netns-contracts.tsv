@@ -31,3 +31,4 @@ internal/subsys/channels	TestFallbackResolverKernel	При отказе и во�
 internal/subsys/services	TestKeaNetlinkRealEventsAndCancellation	Наблюдатель Kea получает изменения интерфейсов через netlink и завершает подписку при отмене
 internal/system	TestChannelRouteStateKernel	Чтение таблицы ядра различает состояния маршрута канала
 internal/system	TestNFTSetCountersKernel	Счётчики набора nftables отражают пакеты, переданные через loopback
+internal/manage	TestIntegrationRestorePartialFirewallSnapshot	При повторном восстановлении частичного снимка возвращаются прежние правила IPv4 и IPv6 и сохраняются посторонние таблицы

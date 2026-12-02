@@ -33,3 +33,6 @@ internal/subsys/vpnservers	TestIntegrationL2TPChannelPreservesSession	Приме
 internal/subsys/vpnservers	TestIntegrationL2TPIPsecGuard	Защита L2TP требует настроенного IPsec
 internal/subsys/vpnservers	TestIntegrationOcservAndOpenConnect	Клиент OpenConnect устанавливает соединение с ocserv
 internal/subsys/vpnservers	TestIntegrationWireGuardServerHandshake	Клиент WireGuard устанавливает соединение с сервером и передаёт трафик
+internal/subsys/netiface	TestL2TPDialsUpAgainstRealConcentrator	Клиент L2TP устанавливает соединение с реальным концентратором на стенде
+internal/subsys/qos	TestIntegrationClientRateLimits	Передача трафика клиента учитывает настроенные ограничения скорости
+internal/subsys/qos	TestIntegrationRateUpdatePreservesOtherClientTraffic	Изменение скорости одного клиента сохраняет передачу трафика другого

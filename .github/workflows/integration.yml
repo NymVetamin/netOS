@@ -39,7 +39,7 @@ jobs:
       - name: зависимости стенда
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ppp pppoe ifupdown iproute2 systemd-timesyncd nftables iputils-ping
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ppp pppoe ifupdown iproute2 systemd-timesyncd nftables iputils-ping iperf3
           # Пакеты компонентов netOS (каталог в config/catalog.go), которые
           # нужны тестам VPN, каналов и политик: без них тесты пропускаются
           # или падают на отсутствующей утилите.
@@ -66,16 +66,25 @@ jobs:
           isolated=$(awk -F '\t' 'NR>1 {sub(/\/.*/, "", $2); print $2}' ../docs/linux-netns-contracts.tsv | paste -sd '|')
           test -n "$isolated"
           sudo --preserve-env=PATH env NETOS_INTEGRATION=1 \
-            "$(command -v go)" test -p 1 ./internal/subsys/... -run "PPPoE|Integration" -skip "^($isolated)$" -count=1 -json \
+            "$(command -v go)" test -p 1 ./internal/subsys/... -run 'PPPoE|Integration|^TestL2TPDialsUpAgainstRealConcentrator$' -skip "^($isolated)$" -count=1 -json \
             | tee "$RUNNER_TEMP/host-events.jsonl" | jq -rj '.Output // empty'
 
-      - name: ошибки запуска после раннего отказа restore
+      - name: Восстановление, обслуживание и планирование с systemd
         shell: bash
         working-directory: backend
         run: |
-          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 \
-            "$(command -v go)" test ./internal/manage -run '^TestIntegrationRestoreEarlyStartFailure$' -count=1 -json \
+          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_TEST_SYSTEMD_MAINTENANCE=1 NETOS_PLAN_SYSTEMD_TEST=1 \
+            "$(command -v go)" test -p 1 ./internal/manage ./internal/api ./internal/system \
+            -run '^Test(IntegrationRestoreEarlyStartFailure|MaintenanceRealSystemdLifecycle|PlanUnitReadsRealSystemd)$' -count=1 -json \
             | tee "$RUNNER_TEMP/restore.jsonl" | jq -rj '.Output // empty'
+
+      - name: Недельная история и нагрузка SQLite
+        shell: bash
+        working-directory: backend
+        run: |
+          NETOS_SECOND_HISTORY_SCALE=1 NETOS_HISTORY_COST=1 go test -p 1 ./internal/api ./internal/runtime \
+            -run '^Test(SecondHistoryFullWeek|IdleHistoryStorageCosts)$' -count=1 -json \
+            | tee "$RUNNER_TEMP/history.jsonl" | jq -rj '.Output // empty'
 
       - name: Wi-Fi с настоящими hostapd и iw
         shell: bash
@@ -99,11 +108,11 @@ jobs:
             "$(command -v go)" test ./internal/subsys/samba -run '^TestIntegrationVolumeUUIDCase$' -count=1 -json \
             | tee "$RUNNER_TEMP/storage.jsonl" | jq -rj '.Output // empty'
 
-      - name: Сверка результатов restore, Wi-Fi и Samba
+      - name: Сверка результатов systemd, истории, Wi-Fi и Samba
         if: ${{ !cancelled() }}
         run: |
           cd "$RUNNER_TEMP"
-          for file in restore wifi storage; do
+          for file in restore history wifi storage; do
             if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
           done > dedicated.jsonl
           cd "$GITHUB_WORKSPACE"
