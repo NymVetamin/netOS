@@ -34,8 +34,7 @@ def api(method, path, body=None, version=None):
         return json.load(response)
 
 
-def apply(cfg):
-    before = api("GET", "config")
+def save_draft(cfg, before, *, allow_scheduled_check=False, release_check=None):
     version = before["draft_version"]
     try:
         draft = api("PUT", "config", cfg, version)
@@ -52,9 +51,11 @@ def apply(cfg):
                 reason = "unreadable"
             print("PUT config conflict:", reason, "expected", version,
                   "pending before", before["pending_confirmation"], flush=True)
+            checking = False
             if reason in {"applying", "changed_during_validation"}:
                 try:
                     op = api("GET", "components/updates")["operation"]
+                    checking = op["active"] is True and op.get("kind") == "check"
                     print("Component operation after conflict: active", op["active"] is True,
                           "checking", op.get("kind") == "check", flush=True)
                 except (OSError, ValueError, TypeError, KeyError) as read_error:
@@ -65,7 +66,27 @@ def apply(cfg):
                       "pending", after["pending_confirmation"], flush=True)
             except (OSError, ValueError, KeyError) as read_error:
                 print("After conflict: snapshot unavailable", type(read_error).__name__, flush=True)
+                after = None
+            if allow_scheduled_check and reason == "applying" and checking and after is not None:
+                def check_unchanged(snapshot):
+                    assert not snapshot["pending_confirmation"] and not snapshot["dirty"]
+                    assert snapshot["draft_version"] == version and snapshot["config"] == before["config"]
+
+                check_unchanged(before)
+                check_unchanged(after)
+                if release_check is not None:
+                    release_check()
+                wait_for(lambda: not api("GET", "components/updates")["operation"]["active"],
+                         240, "scheduled check did not finish")
+                check_unchanged(api("GET", "config"))
+                return api("PUT", "config", cfg, version)
         raise
+    assert release_check is None, "saved a draft while component check held the configuration"
+    return draft
+
+
+def apply(cfg, *, allow_scheduled_check=False):
+    draft = save_draft(cfg, api("GET", "config"), allow_scheduled_check=allow_scheduled_check)
     result = api("POST", "config/apply", {"draft_version": draft["draft_version"]})
     assert result["needs_confirm"], "segment change lost confirmation"
     return result["revision"]
@@ -149,7 +170,8 @@ with_segment["interfaces"] += [
     dict(id="qa-bridge", name=bridge, type="bridge", members=["qa-port"], enabled=True)]
 with_segment["networks"].append(dict(id="qa-net", name="QA", interface="qa-bridge", enabled=True,
                                      router_address="198.18.97.1/24", zone="lan"))
-confirmed = apply(with_segment)
+clean_arm64 = not upgraded and os.uname().machine == "aarch64"
+confirmed = apply(with_segment, allow_scheduled_check=clean_arm64)
 api("POST", "config/confirm", version=confirmed)
 try:
     wait_for(client_connected, 30, "client had no access before provisional change")
@@ -188,8 +210,8 @@ with sqlite3.connect("file:/var/lib/netos/netos.db?mode=ro", uri=True) as db:
 api("POST", "config/confirm", version=apply(base))
 print("Debian12 timed rollback: observed failure, client HTTPS restored, revision restored, next apply PASS")
 
-# Exercise the first scheduled check separately, after the unmodified rollback scenario.
-if not upgraded and os.uname().machine == "aarch64":
+# Force the first-save conflict even when the ordinary rollback run missed the scheduling window.
+if clean_arm64:
     print("scheduled_conflict=FAIL", flush=True)
     hook = Path("/etc/apt/apt.conf.d/99netos-qa-check")
     hold = Path("/run/netos-qa-hold-check")
@@ -203,7 +225,6 @@ if not upgraded and os.uname().machine == "aarch64":
         wait_for(Path("/run/netosd.ready").is_file, 180, "daemon not ready for scheduled check")
         csrf = api("POST", "login", {"username": "admin", "password": password})["csrf_token"]
         before = api("GET", "config")
-        version = before["draft_version"]
         assert not before["dirty"] and not before["pending_confirmation"]
         assert not client_connected(), "client still reached the removed segment"
 
@@ -212,19 +233,10 @@ if not upgraded and os.uname().machine == "aarch64":
             return op["active"] and op.get("kind") == "check" and op.get("stage") == "Проверка репозиториев Debian"
 
         wait_for(checking_packages, 150, "first scheduled package check did not start")
-        try:
-            api("PUT", "config", with_segment, version)
-        except urllib.error.HTTPError as error:
-            assert error.code == 409 and json.load(error)["error"] == "идёт применение конфигурации"
-        else:
-            raise AssertionError("saved a draft while component check held the configuration")
-        after = api("GET", "config")
-        assert after["draft_version"] == version and not after["dirty"] and after["config"] == before["config"]
+        saved = save_draft(with_segment, before, allow_scheduled_check=True, release_check=hold.unlink)
     finally:
         hold.unlink(missing_ok=True)
         hook.unlink(missing_ok=True)
-    wait_for(lambda: not api("GET", "components/updates")["operation"]["active"], 240, "scheduled check did not finish")
-    saved = api("PUT", "config", with_segment, version)
     assert saved["dirty"]
     result = api("POST", "config/apply", {"draft_version": saved["draft_version"]})
     assert result["needs_confirm"]
