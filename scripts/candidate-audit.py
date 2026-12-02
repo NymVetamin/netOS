@@ -1,6 +1,7 @@
 """Summarize artifacts downloaded from one full test-audit run."""
 
 import csv
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -34,9 +35,14 @@ def summarize(directory, sha, run, workflows, version):
 
     def record(name, checks):
         open_cases = {}
+        cases = {}
         count = passed = executed = 0
         try:
             for case, status in checks:
+                if name != "go":
+                    if case in cases:
+                        raise ValueError(f"duplicate check: {case}")
+                    cases[case] = status
                 count += 1
                 passed += status == "PASS"
                 executed += status in {"PASS", "FAIL", "FLAKY"}
@@ -48,6 +54,8 @@ def summarize(directory, sha, run, workflows, version):
             open_cases["report"] = "NOT RUN" if isinstance(exc, FileNotFoundError) else "INVALID"
             groups[name] = {"reason": str(exc)}
         groups.setdefault(name, {}).update(total=count, executed=executed, passed=passed, open=open_cases)
+        if name != "go":
+            groups[name]["cases"] = cases
 
     def go():
         data = report("go-audit")
@@ -61,12 +69,18 @@ def summarize(directory, sha, run, workflows, version):
         data = report("node-tests")
         files = set(subprocess.check_output(["git", "ls-files", "--", "*.test.cjs", "*.test.mjs"],
                                             cwd=ROOT / "web", text=True).splitlines())
+        groups["node"] = {"inventory_complete": not data["missing"] and files == data["files"].keys()
+                          and all(data["files"].values())}
         for name in sorted(files | data["files"].keys()):
             rows = data["files"].get(name, [])
             if not rows or name not in files:
                 yield name, "NOT RUN"
+            names = Counter(row["name"] for row in rows)
             for row in rows:
-                yield f"{name}:{row['line']} {row['name']}", row["status"]
+                label = row["name"]
+                if names[label] > 1:
+                    label += f" (line {row['line']})"
+                yield f"{name}: {label}", row["status"]
         if data["status"] != "PASS" or data["missing"]:
             yield "report", "FAIL"
 

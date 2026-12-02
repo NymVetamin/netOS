@@ -98,7 +98,7 @@ jobs:
           python3 scripts/tests/release-candidate.py
           mkdir "$RUNNER_TEMP/candidate"
           gh run download "$GITHUB_RUN_ID" -D "$RUNNER_TEMP/candidate" -p 'netosd-linux-*' \
-            -p "go-audit-$GITHUB_SHA" -p "node-tests-$GITHUB_SHA" -p "browser-contracts-$GITHUB_SHA" \
+            -p "go-audit-$GITHUB_SHA" -p "go-changes-$GITHUB_SHA" -p "node-tests-$GITHUB_SHA" -p "browser-contracts-$GITHUB_SHA" \
             -p "installed-pages-$GITHUB_SHA" -p "debian-result-*" -p "debian-upgrade-*" || download_failed=1
           python3 scripts/candidate-audit.py "$RUNNER_TEMP/candidate" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
             "$WORKFLOWS" "${CANDIDATE_VERSION:-dev-${GITHUB_SHA::7}}" "$RUNNER_TEMP/candidate-audit.json"
@@ -108,4 +108,28 @@ jobs:
         with:
           name: candidate-audit-${{ github.sha }}
           path: ${{ runner.temp }}/candidate-audit.json
+          if-no-files-found: error
+      - name: Сравнить проверки кандидата с предыдущим аудитом
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          selection="candidate/go-changes-$GITHUB_SHA/go-changes.json"
+          if [[ -f "$selection" ]] && jq -e '.previous_run' "$selection" >/dev/null; then
+            run=$(jq -r .previous_run "$selection")
+            sha=$(jq -r .previous_sha "$selection")
+            name="candidate-audit-$sha"
+            available=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" -f name="$name" --jq '[.artifacts[] | select(.expired == false)] | length')
+            if [[ "$available" != 0 ]]; then
+              gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D previous-candidate
+            fi
+          fi
+          python3 "$GITHUB_WORKSPACE/scripts/compare-candidate-audits.py" candidate-audit.json "$selection" \
+            previous-candidate/candidate-audit.json candidate-changes.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: candidate-changes-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate-changes.json
           if-no-files-found: error

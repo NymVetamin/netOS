@@ -7,9 +7,25 @@ import unittest
 
 
 audit = runpy.run_path(str(Path(__file__).resolve().parents[1] / "candidate-audit.py"))
+compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "compare-candidate-audits.py"))["compare"]
 
 
 class CandidateAuditTest(unittest.TestCase):
+    def test_candidate_history(self):
+        source = dict(sha="old", run_id="1", groups={"browser": {"cases": dict(a="PASS", b="FAIL", c="SKIP", d="PASS")}})
+        current = dict(sha="new", run_id="2", groups={"browser": {"cases": dict(a="FAIL", b="PASS", c="FAIL", e="PASS")}})
+        selection = dict(previous_sha="old", previous_run="1", current_sha="new", current_run="2")
+        changes = compare(current, selection, source)["changes"]
+        self.assertEqual([(r["case"], r["change"]) for r in changes],
+                         list(zip("abcde", ["regressed", "now_passing", "still_open", "removed", "added"])))
+        current["groups"]["browser"]["inventory_complete"] = False
+        self.assertEqual(compare(current, selection, source)["changes"], [])
+        self.assertEqual(compare(current, selection, source)["incomplete"], ["browser"])
+        self.assertEqual(compare(current, selection, None)["status"], "previous_report_unavailable")
+        source["run_id"] = "9"
+        with self.assertRaises(ValueError):
+            compare(current, selection, source)
+
     def test_guest_requires_same_binary_run_and_first_attempt(self):
         workflows = {key: {"result": "success"} for key in ("ci", "linux", "awg", "audit")}
         with tempfile.TemporaryDirectory() as temp:
