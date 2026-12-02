@@ -8,7 +8,7 @@ GET /api/vpn-servers/{id}/certificates	обработчик	internal/api	TestOCP
 GET /api/vpn-servers/{id}/peers/{peer}/certificate/{action}	обработчик	internal/api	TestOCProfileExplicitAdminExportAndRedaction	После отзыва недоступны пароль и экспорт PKCS#12
 GET /api/vpn-servers/{id}/peers/{peer}/profile	обработчик	internal/api	TestVPNProfileRetainedAcrossStoreReloadAndRedactedEdits	Клиентский профиль сохраняется после повторного открытия хранилища и правки скрытых данных
 GET /api/vpn-servers/{id}/peers/{peer}/xray-profile	обработчик	internal/api	TestXrayProfileAfterReloadAndAuthorization	Экспорт учитывает права и сохранённую конфигурацию Xray
-GET /api/vpn-servers/{id}/clients	данные	internal/api	TestVPNClientTelemetry	Телеметрия WireGuard сопоставляется с настроенными клиентами
+GET /api/vpn-servers/{id}/clients	HTTP	internal/api	TestVPNClientTelemetry	Телеметрия WireGuard сопоставляется с настроенными клиентами
 GET /api/config	HTTP	internal/api	TestAdministratorsHaveIndependentDrafts	Каждый администратор получает собственный черновик
 GET /api/revisions	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Запрос с лимитом доступен вошедшему администратору и возвращает no-store
 GET /api/revisions/{id}	обработчик	internal/api	TestRestoreRevisionReadFailureAndRetry	При недоступной базе чтение ревизии возвращает ошибку сервера
@@ -18,7 +18,7 @@ GET /api/storage/devices	HTTP	internal/api	TestStorageDevicesHTTPFailureAndRecov
 GET /api/status	обработчик	internal/api	TestDashboardOverviewIsOptInAndPermissionScoped	Обзор выдаётся только по запросу и при наличии прав
 GET /api/logs	обработчик	internal/api	TestLogsLongPollWakesOnlyForItsTopic	Долгий запрос пробуждается при событии выбранной темы
 GET /api/ddns/status	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Без контроллера DDNS возвращается явный признак отключения
-GET /api/vpn-endpoint	данные	internal/api	TestVPNEndpointSuggestion	Для адреса VPN учитываются DDNS, публичный WAN и внешний адрес
+GET /api/vpn-endpoint	HTTP	internal/api	TestVPNEndpointSuggestion	Для адреса VPN учитываются DDNS, публичный WAN и внешний адрес
 GET /api/statistics	обработчик	internal/api	TestStatisticsStrictQueryValidationAndFiltering	Недопустимые параметры статистики отклоняются
 GET /api/statistics/clients	обработчик	internal/api	TestClientStatisticsPointsOptOut	Детальные точки клиентской статистики можно исключить из ответа
 GET /api/statistics/realtime	обработчик	internal/api	TestRealtimeWaitsForNextSharedSnapshot	Запрос ожидает следующий общий снимок

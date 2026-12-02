@@ -132,12 +132,27 @@ func (r vpnTelemetryRunner) RunInput(ctx context.Context, _ string, name string,
 
 func TestVPNClientTelemetry(t *testing.T) {
 	now := time.Unix(10000, 0)
-	srv := config.VPNServer{Type: "wireguard", Index: 1, Enabled: true}
+	srv := config.VPNServer{ID: "wg", Type: "wireguard", Index: 1, Enabled: true}
 	for _, key := range []string{"recent", "idle", "never", "missing", "disabled"} {
 		srv.Peers = append(srv.Peers, config.VPNPeer{ID: key, Enabled: key != "disabled", Credentials: map[string]string{"public_key": key, "private_key": "must-not-leak"}})
 	}
 	runner := vpnTelemetryRunner{outputs: map[string]string{"latest-handshakes": "recent 9999\nidle 9000\nnever 0\n", "endpoints": "recent [2001:db8::1]:51820\nidle 192.0.2.2:1234\nnever (none)\n", "transfer": "recent 1048576 2097152\nidle 1 2\nnever 0 0\n"}}
-	s := &Server{Collector: &runtime.Collector{Runner: runner}}
+	s, cookie, _ := newAuthedServer(t)
+	initializeAPIEngine(t, s)
+	s.Engine.Current().VPNServers = []config.VPNServer{srv}
+	s.Collector = &runtime.Collector{Runner: runner}
+	h := s.Routes()
+	w := serveAuthed(h, "GET", "/api/vpn-servers/wg/clients", nil, cookie, "")
+	var observed []vpnClientStatus
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &observed) != nil || len(observed) != len(srv.Peers) ||
+		observed[0].ID != "recent" || observed[0].Received != 1048576 || observed[0].Sent != 2097152 ||
+		w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "must-not-leak") {
+		t.Fatal("invalid WireGuard client response", w.Code)
+	}
+	w = serveAuthed(h, "GET", "/api/vpn-servers/missing/clients", nil, cookie, "")
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatal("unknown server must return an empty client list", w.Code)
+	}
 	rows := s.wireGuardClients(context.Background(), srv, now)
 	for i, want := range []string{"recent", "idle", "never", "unknown", "disabled"} {
 		if rows[i].State != want {

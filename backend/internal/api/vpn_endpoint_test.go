@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/netos-router/netos/internal/config"
@@ -13,6 +15,10 @@ import (
 )
 
 func TestVPNEndpointSuggestion(t *testing.T) {
+	s, cookie, _ := newAuthedServer(t)
+	initializeAPIEngine(t, s)
+	cfg := s.Engine.Current()
+	h := s.Routes()
 	for _, tc := range []struct {
 		name, domain, iface, external, want, source string
 		fail                                        bool
@@ -26,12 +32,11 @@ func TestVPNEndpointSuggestion(t *testing.T) {
 		{name: "invalid external", iface: "10.0.0.1", external: "127.0.0.1", calls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Default()
 			cfg.DDNS = config.DDNS{Enabled: tc.domain != "", Hostname: tc.domain, Token: "must remain unchanged"}
 			cfg.WANs = []config.WAN{{ID: "disabled", Metric: 0}, {ID: "backup", Enabled: true, Metric: 100}, {ID: "primary", Enabled: true, Metric: 10}}
 			original := cfg.DDNS
 			calls := 0
-			resolver := &ddns.Controller{ResolveAddress: func(ctx context.Context, c *config.Config) (string, error) {
+			s.DDNS = &ddns.Controller{ResolveAddress: func(ctx context.Context, c *config.Config) (string, error) {
 				calls++
 				if c.DDNS.AddressSource == "interface" {
 					if c.DDNS.WAN != "primary" {
@@ -44,12 +49,17 @@ func TestVPNEndpointSuggestion(t *testing.T) {
 				}
 				return tc.external, nil
 			}}
-			got, err := suggestVPNEndpoint(context.Background(), cfg, resolver)
-			if got.Host != tc.want || got.Source != tc.source || calls != tc.calls {
-				t.Fatalf("got %+v calls%d", got, calls)
+			w := serveAuthed(h, "GET", "/api/vpn-endpoint", nil, cookie, "")
+			var body struct{ Host, Source, Error string }
+			if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Host != tc.want || body.Source != tc.source || calls != tc.calls {
+				t.Fatalf("invalid response: %s (%d resolver calls)", w.Body.String(), calls)
 			}
-			if (err != nil) != (tc.want == "") {
-				t.Fatalf("unexpected error %v", err)
+			if tc.want == "" {
+				if w.Code != 503 || body.Error == "" || strings.Contains(body.Error, "secret transport detail") {
+					t.Fatalf("invalid error: %d %s", w.Code, body.Error)
+				}
+			} else if w.Code != 200 || body.Error != "" {
+				t.Fatalf("unexpected response: %d %s", w.Code, body.Error)
 			}
 			if !reflect.DeepEqual(cfg.DDNS, original) {
 				t.Fatal("discovery changed configuration")
