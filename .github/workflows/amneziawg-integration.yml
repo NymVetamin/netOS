@@ -32,8 +32,8 @@ jobs:
           pathlib.Path('/etc/apt/keyrings/netos-amnezia.asc').write_text(key)
           pathlib.Path('/etc/apt/sources.list.d/netos-amnezia.list').write_text(repo)
           PY
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq "linux-headers-$(uname -r)" amneziawg-dkms amneziawg-tools wireguard-tools iproute2 iptables iputils-ping conntrack
+          sudo apt-get -o Acquire::Retries=6 update --error-on=any -qq
+          sudo apt-get -o Acquire::Retries=6 install -y -qq "linux-headers-$(uname -r)" amneziawg-dkms amneziawg-tools wireguard-tools iproute2 iptables iputils-ping conntrack
           sudo modprobe amneziawg
           sudo modinfo amneziawg
           awg --version
