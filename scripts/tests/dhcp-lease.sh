@@ -25,6 +25,17 @@ case "$1" in
         dhcpd -4 -d --no-pid -cf /etc/dhcp/dhcpd.conf -lf /var/lib/dhcp/dhcpd.leases qa-lan &
         ;;
     kea)
+        [[ ${NETOS_DISPOSABLE_KEA_PROFILE:-} == 1 && -d ${2:-} ]]
+        profile=/etc/apparmor.d/usr.sbin.kea-dhcp4
+        # The private sysfs above hides the runner's securityfs submount.
+        mount -t securityfs securityfs /sys/kernel/security
+        grep -Fxq 'kea-dhcp4 (enforce)' /sys/kernel/security/apparmor/profiles
+        mount --bind "$2" /etc/apparmor.d
+        restore_profile() {
+            umount /etc/apparmor.d && apparmor_parser -r -T "$profile"
+        }
+        trap restore_profile EXIT
+        apparmor_parser -r -T "$profile"
         mount -t tmpfs -o mode=0755 tmpfs /etc/kea
         mount -t tmpfs -o mode=0755 tmpfs /var/lib/kea
         mkdir /run/kea
@@ -34,7 +45,13 @@ case "$1" in
     *) exit 2 ;;
 esac
 server=$!
-trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; ip netns del lease-client' EXIT
+cleanup() {
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+    if [[ $1 == kea ]]; then restore_profile || exit 1; fi
+    ip netns del lease-client || exit 1
+}
+trap 'cleanup "$1"' EXIT
 cat > /run/check-lease <<'HOOK'
 #!/bin/sh
 set -eu

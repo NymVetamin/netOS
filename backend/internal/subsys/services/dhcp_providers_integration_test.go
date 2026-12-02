@@ -4,6 +4,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 func TestISCClientLease(t *testing.T) { testClientLease(t, "isc-dhcp-server") }
 func TestKeaClientLease(t *testing.T) { testClientLease(t, "kea") }
 
+var installedKeaLeasePath = keaLeasePath // captured before TestMain redirects service files
+
 func testClientLease(t *testing.T, provider string) {
 	t.Helper()
 	if os.Getenv("NETOS_TEST_NETWORK_NAMESPACE") != "1" || os.Geteuid() != 0 {
@@ -25,17 +28,33 @@ func testClientLease(t *testing.T, provider string) {
 	cfg.DHCP.Provider = provider
 	cfg.Interfaces[0].Name = "qa-lan"
 	var rendered string
+	var profileDir string
 	switch provider {
 	case "isc-dhcp-server":
 		rendered = NewISCDHCP(nil).Render(cfg)
 	case "kea":
+		if os.Getenv("NETOS_DISPOSABLE_KEA_PROFILE") != "1" {
+			t.Skip("requires a disposable runner for the Kea AppArmor profile")
+		}
+		profileDir = t.TempDir()
+		if out, err := exec.Command("cp", "-a", "/etc/apparmor.d/.", profileDir).CombinedOutput(); err != nil {
+			t.Fatalf("copy package profiles: %s (%v)", out, err)
+		}
+		oldDir, oldLease := dhcpArmorDir, keaLeasePath
+		t.Cleanup(func() { dhcpArmorDir, keaLeasePath = oldDir, oldLease })
+		dhcpArmorDir, keaLeasePath = profileDir, installedKeaLeasePath
+		if err := ensureDHCPArmor(context.Background(), provider, func(context.Context, string, ...string) (string, error) {
+			return "", errors.New("profile must only be loaded inside the isolated fixture")
+		}); err != nil {
+			t.Fatal(err)
+		}
 		rendered = NewKeaDHCP(nil).Render(cfg)
 	default:
 		t.Fatal(provider)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "../../../../scripts/tests/dhcp-lease.sh", provider)
+	cmd := exec.CommandContext(ctx, "bash", "../../../../scripts/tests/dhcp-lease.sh", provider, profileDir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second

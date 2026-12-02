@@ -178,7 +178,7 @@ jobs:
             pattern="^${test%%/*}\$"
             if [[ "$test" == */* ]]; then pattern+="/^${test#*/}\$"; fi
             sudo --preserve-env=PATH unshare --net --mount env NETOS_INTEGRATION=1 \
-              NETOS_TEST_NETWORK_NAMESPACE=1 NETOS_TEST_INTERFACE_NAMESPACE=1 NETOS_WOL_TEST=1 NETOS_TEST_KEA_NETLINK=1 \
+              NETOS_TEST_NETWORK_NAMESPACE=1 NETOS_TEST_INTERFACE_NAMESPACE=1 NETOS_WOL_TEST=1 NETOS_TEST_KEA_NETLINK=1 NETOS_DISPOSABLE_KEA_PROFILE=1 \
               "$go" test "./$dir" -run "$pattern" -count=1 -json </dev/null \
               | tee -a "$RUNNER_TEMP/netns.jsonl" | jq -rj '.Output // empty' || failed="$failed $test"
           done < <(tail -n +2 ../docs/linux-netns-contracts.tsv)
