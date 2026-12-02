@@ -184,16 +184,24 @@ jobs:
     with:
       use_ci_artifact: true
 
-  debian_upgrade:
+  debian_candidate:
     if: inputs.check_upgrade
     needs: binary
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arm64: false, upgrade: true}
+          - {arm64: true, upgrade: false}
+          - {arm64: true, upgrade: true}
     uses: ./.github/workflows/installer-debian.yml
     permissions:
       actions: read
       contents: read
     with:
       use_ci_artifact: true
-      upgrade_from_v01: true
+      arm64: ${{ matrix.arm64 }}
+      upgrade_from_v01: ${{ matrix.upgrade }}
 
   frontend:
     runs-on: ubuntu-latest

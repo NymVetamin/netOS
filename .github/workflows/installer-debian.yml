@@ -3,11 +3,17 @@ name: installer-debian
 on:
   workflow_dispatch:
     inputs:
+      arm64:
+        type: boolean
+        default: false
       upgrade_from_v01:
         type: boolean
         default: false
   workflow_call:
     inputs:
+      arm64:
+        type: boolean
+        default: false
       use_ci_artifact:
         type: boolean
         required: true
@@ -21,7 +27,9 @@ permissions:
 
 jobs:
   debian12:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arm64 && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    env:
+      ASSET: ${{ inputs.arm64 && 'netosd-linux-arm64' || 'netosd-linux-amd64' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -45,12 +53,12 @@ jobs:
         if: ${{ !inputs.use_ci_artifact }}
         working-directory: backend
         run: |
-          go build -trimpath -ldflags "-X main.version=qa-$GITHUB_SHA" -o "$RUNNER_TEMP/netosd-linux-amd64" ./cmd/netosd
+          go build -trimpath -ldflags "-X main.version=qa-$GITHUB_SHA" -o "$RUNNER_TEMP/$ASSET" ./cmd/netosd
       - name: Скачать бинарник текущего прогона CI
         if: inputs.use_ci_artifact
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -n netosd-linux-amd64 -D "$RUNNER_TEMP"
+        run: gh run download "$GITHUB_RUN_ID" -n "$ASSET" -D "$RUNNER_TEMP"
       - name: Собрать системные тесты гостя
         working-directory: backend
         run: go test -c -o "$RUNNER_TEMP/netos-system.test" ./internal/system
@@ -60,24 +68,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir "$RUNNER_TEMP/v0.1"
-          gh release download v0.1 -p netosd-linux-amd64 -D "$RUNNER_TEMP/v0.1"
+          gh release download v0.1 -p "$ASSET" -D "$RUNNER_TEMP/v0.1"
           git fetch --no-tags --depth=1 origin refs/tags/v0.1
           test "$(git rev-parse 'FETCH_HEAD^{commit}')" = 01041039b52b2034c46a85361b1edee66a1886f1
           git show FETCH_HEAD:install.sh > "$RUNNER_TEMP/v0.1/install.sh"
           cd "$RUNNER_TEMP/v0.1"
-          echo '4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50  netosd-linux-amd64' > netosd-linux-amd64.sha256
-          sha256sum -c netosd-linux-amd64.sha256
+          case "$ASSET" in
+            netosd-linux-amd64) digest=4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50 ;;
+            netosd-linux-arm64) digest=b9e9b147ed9f80b0d879f199fdc000aa0a5ec3151a317d38356c1a9f28cf9c39 ;;
+            *) exit 1 ;;
+          esac
+          printf '%s  %s\n' "$digest" "$ASSET" > "$ASSET.sha256"
+          sha256sum -c "$ASSET.sha256"
       - name: Установщик в одноразовой Debian12 VM
         id: guest
         env:
-          NETOS_TEST_BINARY: ${{ runner.temp }}/netosd-linux-amd64
           NETOS_UPGRADE_FROM_V01: ${{ inputs.upgrade_from_v01 || false }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils shellcheck
+          if [[ "$ASSET" == netosd-linux-arm64 ]]; then qemu=(qemu-system-arm qemu-efi-aarch64); else qemu=(qemu-system-x86); fi
+          sudo apt-get install -y -qq "${qemu[@]}" qemu-utils cloud-image-utils shellcheck
           shellcheck --severity=warning scripts/tests/installer-debian-vm.sh
           if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
-          bash scripts/tests/installer-debian-vm.sh
+          NETOS_TEST_BINARY="$RUNNER_TEMP/$ASSET" bash scripts/tests/installer-debian-vm.sh
       - name: Записать результат проверки бинарника
         if: ${{ !cancelled() }}
         env:
@@ -86,15 +99,15 @@ jobs:
           UPGRADE: ${{ inputs.upgrade_from_v01 || false }}
         run: |
           cd "$RUNNER_TEMP"
-          digest=$(sha256sum netosd-linux-amd64)
+          digest=$(sha256sum "$ASSET")
           previous=""
-          if [[ "$UPGRADE" == true ]]; then previous=$(sha256sum v0.1/netosd-linux-amd64); fi
+          if [[ "$UPGRADE" == true ]]; then previous=$(sha256sum "v0.1/$ASSET"); fi
           jq -n --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" --arg run "$GITHUB_RUN_ID" --arg previous "${previous%% *}" \
-            --arg outcome "$OUTCOME" --argjson ci "$FROM_CI" \
-            '{sha:$sha,run_id:$run,sha256:$digest,ci_artifact:$ci,previous_sha256:$previous,guest:"Debian 12 amd64",outcome:$outcome}' > debian-result.json
+            --arg outcome "$OUTCOME" --arg guest "Debian 12 ${ASSET##*-}" --argjson ci "$FROM_CI" \
+            '{sha:$sha,run_id:$run,sha256:$digest,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,outcome:$outcome}' > debian-result.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:
-          name: ${{ inputs.upgrade_from_v01 && 'debian-upgrade' || 'debian-result' }}-${{ github.sha }}
+          name: ${{ inputs.upgrade_from_v01 && 'debian-upgrade' || 'debian-result' }}${{ inputs.arm64 && '-arm64' || '' }}-${{ github.sha }}
           path: ${{ runner.temp }}/debian-result.json
           if-no-files-found: error

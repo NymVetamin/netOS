@@ -16,7 +16,9 @@ cleanup() {
 }
 trap cleanup EXIT
 cd "$test_root"
-image=debian-12-genericcloud-amd64.qcow2
+arch=$(dpkg --print-architecture)
+asset="netosd-linux-$arch"
+image="debian-12-genericcloud-$arch.qcow2"
 base=https://cloud.debian.org/images/cloud/bookworm/latest
 curl -fSL --retry 3 "$base/$image" -o "$image"
 curl -fSL --retry 3 "$base/SHA512SUMS" -o SHA512SUMS
@@ -36,7 +38,16 @@ printf 'instance-id: netos-install-test\nlocal-hostname: netos-install-test\n' >
 cloud-localds seed.img user-data meta-data
 accel=tcg
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; fi
-qemu-system-x86_64 -machine "accel=$accel" -m 2048 -smp 2 \
+case "$arch" in
+    amd64) qemu=(qemu-system-x86_64 -machine "accel=$accel") ;;
+    arm64)
+        cpu=max
+        if [[ "$accel" == kvm ]]; then cpu=host; fi
+        qemu=(qemu-system-aarch64 -machine "virt,accel=$accel" -cpu "$cpu" -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd)
+        ;;
+    *) echo "Unsupported guest architecture $arch" >&2; exit 1 ;;
+esac
+"${qemu[@]}" -m 2048 -smp 2 \
     -drive file=guest.qcow2,if=virtio,format=qcow2 \
     -drive file=seed.img,if=virtio,format=raw \
     -netdev user,id=net,hostfwd=tcp:127.0.0.1:10022-:22 -device virtio-net-pci,netdev=net \
@@ -51,36 +62,38 @@ for _ in $(seq 1 90); do
 done
 test "$ready" = 1
 guest 'set -e; sudo cloud-init status --wait >/dev/null; . /etc/os-release; test "$VERSION_ID" = 12; mawk -W version'
+guest "test \"\$(dpkg --print-architecture)\" = '$arch'"
 guest 'cat > /tmp/install.sh' < "$repo/install.sh"
 mkdir served
-cp "$NETOS_TEST_BINARY" served/netosd-linux-amd64
-digest=$(sha256sum served/netosd-linux-amd64 | awk '{print $1}')
-printf '%064d  netosd-linux-amd64\n' 0 > served/netosd-linux-amd64.sha256
+cp "$NETOS_TEST_BINARY" "served/$asset"
+digest=$(sha256sum "served/$asset" | awk '{print $1}')
+printf '%064d  %s\n' 0 "$asset" > "served/$asset.sha256"
 python3 -m http.server 18080 --bind 127.0.0.1 --directory served > http.log 2>&1 &
 http_pid=$!
 for _ in $(seq 1 20); do
-    if curl -fsS http://127.0.0.1:18080/netosd-linux-amd64.sha256 >/dev/null; then break; fi
+    if curl -fsS "http://127.0.0.1:18080/$asset.sha256" >/dev/null; then break; fi
     sleep 1
 done
 guest "sudo bash -s" <<'GUEST'
 set -euo pipefail
-if NETOS_BINARY_URL=http://10.0.2.2:18080/netosd-linux-amd64 bash /tmp/install.sh >/root/install-bad.log 2>&1; then
+if NETOS_BINARY_URL="http://10.0.2.2:18080/netosd-linux-$(dpkg --print-architecture)" bash /tmp/install.sh >/root/install-bad.log 2>&1; then
     echo 'FAIL: invalid checksum accepted'; exit 1
 fi
 grep -q 'контрольная сумма не совпадает' /root/install-bad.log
 test ! -e /usr/local/bin/netosd
 echo 'Invalid checksum rejected before binary installation PASS'
 GUEST
-printf '%s  netosd-linux-amd64\n' "$digest" > served/netosd-linux-amd64.sha256
+printf '%s  %s\n' "$digest" "$asset" > "served/$asset.sha256"
 modes=(fresh repeat)
 if [[ "${NETOS_UPGRADE_FROM_V01:-false}" == true ]]; then
     mkdir served/v0.1
-    cp "$RUNNER_TEMP/v0.1/"netosd-linux-amd64{,.sha256} served/v0.1/
+    cp "$RUNNER_TEMP/v0.1/$asset"{,.sha256} served/v0.1/
+    previous_digest=$(cut -d' ' -f1 "$RUNNER_TEMP/v0.1/$asset.sha256")
     guest 'cat > /tmp/install-v01.sh' < "$RUNNER_TEMP/v0.1/install.sh"
     # The historical installer validates checksums using awk interval expressions.
     guest 'sudo apt-get update -qq && sudo apt-get install -y -qq gawk'
-    guest 'sudo bash -se' <<'GUEST'
-if NETOS_BINARY_URL=http://10.0.2.2:18080/v0.1/netosd-linux-amd64 bash /tmp/install-v01.sh >/root/install-v01.log 2>&1; then
+    guest "sudo env EXPECTED_PREVIOUS=$previous_digest bash -se" <<'GUEST'
+if NETOS_BINARY_URL="http://10.0.2.2:18080/v0.1/netosd-linux-$(dpkg --print-architecture)" bash /tmp/install-v01.sh >/root/install-v01.log 2>&1; then
     echo 'Historical installer v0.1 finished'
 else
     status=$?
@@ -91,7 +104,7 @@ else
     exit "$status"
 fi
 actual=$(sha256sum /usr/local/bin/netosd | cut -d' ' -f1)
-[[ "$actual" == 4dd53c1316eb47b7879984906ca9d49ba7ba0af000ae95d03c291102f9ad7b50 ]] || { echo "Unexpected v0.1 digest $actual"; exit 1; }
+[[ "$actual" == "$EXPECTED_PREVIOUS" ]] || { echo "Unexpected v0.1 digest $actual"; exit 1; }
 version=$(/usr/local/bin/netosd -version)
 [[ "$version" == 'netOS v0.1' ]] || { echo "Unexpected v0.1 version: $version"; exit 1; }
 install -m 600 /var/lib/netos/initial-credentials /root/v01-credentials
@@ -121,7 +134,7 @@ set -euo pipefail
 ) >"/root/network-$MODE.log" 2>&1 &
 monitor_pid=$!
 trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
-if ! NETOS_BINARY_URL=http://10.0.2.2:18080/netosd-linux-amd64 bash /tmp/install.sh >"/root/install-$MODE.log" 2>&1; then
+if ! NETOS_BINARY_URL="http://10.0.2.2:18080/netosd-linux-$(dpkg --print-architecture)" bash /tmp/install.sh >"/root/install-$MODE.log" 2>&1; then
     systemctl show netosd -p ActiveState -p SubState -p NRestarts
     # Only synthetic guest data exists here; still omit credential-bearing lines.
     sed -E '/[Пп]ароль|[Pp]assword|[Tt]oken|[Ss]ecret|[Pp]rivate[Kk]ey/d' \
