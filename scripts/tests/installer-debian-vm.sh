@@ -93,6 +93,16 @@ if [[ "${NETOS_UPGRADE_FROM_V01:-false}" == true ]]; then
     # The historical installer validates checksums using awk interval expressions.
     guest 'sudo apt-get update -qq && sudo apt-get install -y -qq gawk'
     guest "sudo env EXPECTED_PREVIOUS=$previous_digest bash -se" <<'GUEST'
+# v0.1 archives pre-existing component packages during its first network apply.
+cache=/var/lib/netos-package-state/original-components/download
+install -d -m 0700 /var/lib/netos-package-state "${cache%/*}" "$cache" "$cache/partial"
+mapfile -t installed < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}=${Version}\n' iputils-ping tcpdump traceroute 2>/dev/null | awk '$1 == "ii" {print $2}')
+if (( ${#installed[@]} )); then
+    apt-get -o Dir::Cache::archives="$cache" --download-only --reinstall --no-remove --no-install-recommends -y install "${installed[@]}"
+    missing=$(comm -23 <(printf '%s\n' "${installed[@]}" | sort) \
+      <(find "$cache" -maxdepth 1 -name '*.deb' -exec dpkg-deb --showformat='${Package}=${Version}\n' -W {} \; | sort))
+    [[ -z "$missing" ]] || { echo "Missing historical Debian archives: $missing"; exit 1; }
+fi
 if NETOS_BINARY_URL="http://10.0.2.2:18080/v0.1/netosd-linux-$(dpkg --print-architecture)" bash /tmp/install-v01.sh >/root/install-v01.log 2>&1; then
     echo 'Historical installer v0.1 finished'
 else
