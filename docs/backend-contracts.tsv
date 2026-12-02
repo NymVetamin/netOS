@@ -52,3 +52,4 @@ internal/subsys/wifi	TestAbsentRadioRejectsPowerChanges	При отключён�
 internal/system	TestComponentBaselineCaptureRestoreAndRetry	Исходное состояние компонента можно сохранить, восстановить и повторить операцию
 internal/tlsutil	TestValidatePairForNamesRejectsDrift	Проверка TLS-пары выявляет несовпадение имён
 internal/vpnpki	TestPublishAllowlistAndFailedWriteRecovery	Публикация списка разрешений восстанавливается после ошибки записи
+internal/manage	TestInstallerUsesOnlyExactUpgradeArchives	При обновлении используются только архивы с контрольной суммой выбранной APT версии, исходный снимок сохраняется

@@ -375,9 +375,11 @@ fi
 # Preserve the auto/manual status of dependencies that were already installed.
 # An explicit apt-get install otherwise turns existing auto packages into manual ones.
 AUTO_PACKAGES=""
+missing_dependency=0
 unset auto_marks
 for package in $PACKAGES; do
     if ! dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null | grep -q '^[ih]i '; then
+        missing_dependency=1
         continue
     fi
     if [[ ! -v auto_marks ]]; then
@@ -428,7 +430,28 @@ finish_package_capture() {
 }
 
 apt-get update -qq 2>/dev/null || warn "не удалось обновить списки пакетов, пробую продолжить"
-if apt-get install -y -qq $PACKAGES >/dev/null 2>&1; then
+prepare_upgrade_cache() {
+    local cache=$1 source uri archive checksum found=0
+    mkdir -p "$cache/partial" || return 1
+    apt-get --print-uris -o Acquire::ForceHash=SHA256 -o "Dir::Cache::archives=$cache" \
+        -y install $PACKAGES > "$cache/plan" || return 1
+    while read -r uri archive _ checksum; do
+        [[ "$uri" == \'* ]] || continue
+        [[ "$archive" =~ ^[a-z0-9][A-Za-z0-9_+.%:~-]*\.deb$ && "$checksum" =~ ^SHA256:[[:xdigit:]]{64}$ ]] || return 1
+        source="$PACKAGE_STATE/original-components/$archive"
+        [[ -f "$source" && ! -L "$source" ]] || return 1
+        cp --reflink=auto -- "$source" "$cache/$archive" || return 1
+        printf '%s  %s\n' "${checksum#SHA256:}" "$cache/$archive" | sha256sum --status -c - || return 1
+        found=1
+    done < "$cache/plan"
+    [[ "$found" == 1 ]]
+}
+apt_cache=()
+if [[ "$UPGRADE" == 1 && "$missing_dependency" == 1 && -d "$PACKAGE_STATE/original-components" ]] &&
+    prepare_upgrade_cache "$INSTALL_TXN/archives"; then
+    apt_cache=(-o "Dir::Cache::archives=$INSTALL_TXN/archives")
+fi
+if apt-get install -y -qq "${apt_cache[@]}" $PACKAGES >/dev/null 2>&1; then
     finish_package_capture || die "не удалось сохранить учёт пакетов"
     if [ -n "$AUTO_PACKAGES" ]; then
         # shellcheck disable=SC2086 # fixed package names collected from PACKAGES above

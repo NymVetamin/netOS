@@ -70,6 +70,42 @@ check "" 0
 	}
 }
 
+func TestInstallerUsesOnlyExactUpgradeArchives(t *testing.T) {
+	bash := "bash"
+	if runtime.GOOS == "windows" {
+		bash = "C:/Program Files/Git/bin/bash.exe"
+	}
+	source := strings.ReplaceAll(installerSource(t), "\r\n", "\n")
+	start := strings.Index(source, "prepare_upgrade_cache() {")
+	end := strings.Index(source, "\napt_cache=()")
+	if start < 0 || end <= start {
+		t.Fatal("upgrade cache function missing")
+	}
+	script := source[start:end] + `
+set -eu
+PACKAGE_STATE=$PWD
+PACKAGES=iputils-ping
+archive=iputils-ping_3%3a20221126-1_amd64.deb
+mkdir original-components
+printf abc > "original-components/$archive"
+apt-get() { cat plan; }
+printf "'https://example.invalid/ping.deb' %s 3 SHA256:%s\n" "$archive" ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad > plan
+prepare_upgrade_cache good
+cmp "original-components/$archive" "good/$archive"
+printf bad > "original-components/$archive"
+if prepare_upgrade_cache corrupt; then exit 1; fi
+rm "original-components/$archive"
+if prepare_upgrade_cache absent; then exit 1; fi
+: > plan
+if prepare_upgrade_cache empty; then exit 1; fi
+`
+	cmd := exec.Command(bash, "-c", script)
+	cmd.Dir = t.TempDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("upgrade cache: %v: %s", err, out)
+	}
+}
+
 func TestInstallerTracksAptPackagesAcrossRetries(t *testing.T) {
 	bash := "bash"
 	if runtime.GOOS == "windows" {
