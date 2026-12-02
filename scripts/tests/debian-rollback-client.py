@@ -210,7 +210,7 @@ if not upgraded and os.uname().machine == "aarch64":
 
         def checking_packages():
             op = api("GET", "components/updates")["operation"]
-            return op["active"] and op["kind"] == "check" and op["stage"] == "Проверка репозиториев Debian"
+            return op["active"] and op["kind"] == "check" and op.get("stage") == "Проверка репозиториев Debian"
 
         wait_for(checking_packages, 150, "first scheduled package check did not start")
         try:
