@@ -346,6 +346,11 @@ GUEST
         echo 'uninstall=FAIL' >> "$GITHUB_OUTPUT"
     fi
     # Keep the CLI exit status across a possible SSH disconnect during network restoration.
+    guest 'sudo bash -se' <<'GUEST'
+set -o pipefail
+dev=$(ip -j -4 route get 192.0.2.1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["dev"])')
+systemd-run --unit=qa-uplink-events --property=Type=exec /usr/bin/stdbuf -oL /usr/sbin/ip -o -4 monitor label address route dev "$dev"
+GUEST
     for unit in "${units[@]}" qa-netos-removal-retry; do
         guest "sudo systemd-run --no-block --unit=$unit --property=Type=oneshot --property=RemainAfterExit=yes --setenv=\"SSH_CONNECTION=\$SSH_CONNECTION\" /usr/local/bin/netos uninstall --yes --no-backup"
         deadline=$((SECONDS + 480))
@@ -355,6 +360,7 @@ GUEST
             case "$state" in exited|failed) break ;; esac
             sleep 3
         done
+        guest "sudo python3 - $unit" < "$repo/scripts/tests/uninstall-replay-events.py" || echo 'Network event collection failed' >&2
         if [[ "$state" == exited ]]; then
             if [[ "$recovery" == true && "$unit" != qa-netos-removal-retry ]]; then
                 echo "Uninstall unexpectedly completed during the missing-gateway scenario: $unit" >&2
