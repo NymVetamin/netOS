@@ -11,6 +11,27 @@ compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "compare-cand
 
 
 class CandidateAuditTest(unittest.TestCase):
+    def test_missing_evidence_keeps_registered_checks(self):
+        workflows = {key: {"result": "success"} for key in ("ci", "linux", "awg", "audit")}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "go-audit-sha"
+            path.mkdir()
+            stages = audit["registry"]("apply-contracts.tsv", "stage")
+            stage = min(stages)
+            data = dict(sha="sha", apply_stages=[dict(stage=stage, status="PASS")],
+                        inventory=[dict(package="p", test="T", status="PASS")])
+            (path / "go-audit.json").write_text(json.dumps(data))
+            groups = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]
+            self.assertEqual(groups["apply"]["total"], len(stages))
+            self.assertEqual(groups["apply"]["open"], dict.fromkeys(stages - {stage}, "NOT RUN"))
+            self.assertEqual(groups["go"]["passed"], 1)
+            for name in ("browser", "components", "installed-pages", "node", "debian-result"):
+                group = groups[name]
+                self.assertGreater(group["total"], 0)
+                self.assertEqual(group["executed"], 0)
+                self.assertEqual(set(group["cases"].values()), {"NOT RUN"})
+
     def test_candidate_history(self):
         source = dict(sha="old", run_id="1", groups={"browser": {"cases": dict(a="PASS", b="FAIL", c="SKIP", d="PASS")}})
         current = dict(sha="new", run_id="2", groups={"browser": {"cases": dict(a="FAIL", b="PASS", c="FAIL", e="PASS")}})
@@ -43,11 +64,11 @@ class CandidateAuditTest(unittest.TestCase):
                 (directory / "debian-result.json").write_text(json.dumps(data))
                 summary = audit["summarize"](root, "sha", "1", workflows, "v1")
                 self.assertEqual(summary["status"], "FAIL")
-                self.assertEqual(summary["groups"]["node"]["open"], {"report": "NOT RUN"})
                 return summary["groups"]["debian-upgrade"]
             self.assertEqual(result()["passed"], 1)
             data["version"] = "v2"
-            self.assertEqual(result()["open"], {"report": "INVALID"})
+            invalid = {"report": "INVALID", "debian-upgrade": "NOT RUN"}
+            self.assertEqual(result()["open"], invalid)
             data["version"] = "v1"
             for retry in ("success", "failure"):
                 data["upgrade_retry"] = retry
@@ -60,10 +81,10 @@ class CandidateAuditTest(unittest.TestCase):
             group = audit["summarize"](root, "sha", "1", workflows, "v1")["groups"]["debian-result"]
             self.assertEqual(group["open"], {"debian-result": "INVALID"})
             binary.write_bytes(b"other")
-            self.assertEqual(result()["open"], {"report": "INVALID"})
+            self.assertEqual(result()["open"], invalid)
             binary.write_bytes(b"candidate")
             data["run_id"] = "2"
-            self.assertEqual(result()["open"], {"report": "INVALID"})
+            self.assertEqual(result()["open"], invalid)
 
 
 if __name__ == "__main__":

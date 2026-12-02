@@ -33,7 +33,7 @@ def summarize(directory, sha, run, workflows, version):
             raise ValueError(f"{name}: SHA mismatch")
         return data
 
-    def record(name, checks):
+    def record(name, checks, expected=None):
         open_cases = {}
         cases = {}
         count = passed = executed = 0
@@ -42,6 +42,8 @@ def summarize(directory, sha, run, workflows, version):
                 if name != "go":
                     if case in cases:
                         raise ValueError(f"duplicate check: {case}")
+                    if expected is not None and case not in expected:
+                        status = "INVALID"
                     cases[case] = status
                 count += 1
                 passed += status == "PASS"
@@ -53,6 +55,11 @@ def summarize(directory, sha, run, workflows, version):
         except (OSError, KeyError, TypeError, ValueError) as exc:
             open_cases["report"] = "NOT RUN" if isinstance(exc, FileNotFoundError) else "INVALID"
             groups[name] = {"reason": str(exc)}
+        if expected is not None:
+            missing = dict.fromkeys(sorted(expected - cases.keys()), "NOT RUN")
+            cases.update(missing)
+            open_cases.update(missing)
+            count += len(missing)
         groups.setdefault(name, {}).update(total=count, executed=executed, passed=passed, open=open_cases)
         if name != "go":
             groups[name]["cases"] = cases
@@ -60,15 +67,20 @@ def summarize(directory, sha, run, workflows, version):
     def go():
         data = report("go-audit")
         groups["go"] = {"missing_sources": data.get("missing_sources", [])}
-        record("apply", ((r["stage"], r["status"]) for r in data["apply_stages"]))
-        record("components", ((r["component"], r["status"]) for r in data["components"]))
+        for name, field, key in (("apply", "apply_stages", "stage"), ("components", "components", "component")):
+            record(name, ((r[key], r["status"]) for r in data.get(field, [])), expected_groups[name])
         for row in data["inventory"]:
             yield row["package"] + "/" + row["test"], row["status"]
 
     def node():
-        data = report("node-tests")
         files = set(subprocess.check_output(["git", "ls-files", "--", "*.test.cjs", "*.test.mjs"],
                                             cwd=ROOT / "web", text=True).splitlines())
+        try:
+            data = report("node-tests")
+        except FileNotFoundError:
+            for name in sorted(files):
+                yield name, "NOT RUN"
+            raise
         groups["node"] = {"inventory_complete": not data["missing"] and files == data["files"].keys()
                           and all(data["files"].values())}
         for name in sorted(files | data["files"].keys()):
@@ -87,9 +99,8 @@ def summarize(directory, sha, run, workflows, version):
     def browser():
         data = report("browser-contracts")
         assets.update(data["assets_sha256"])
-        expected = registry("browser-contracts.tsv", "scenario")
-        for case in sorted(expected | data["scenarios"].keys()):
-            yield case, data["scenarios"].get(case, {}).get("status", "NOT RUN") if case in expected else "INVALID"
+        for case, row in data["scenarios"].items():
+            yield case, row["status"]
 
     def binary(arch):
         name = "netosd-linux-" + arch
@@ -112,25 +123,30 @@ def summarize(directory, sha, run, workflows, version):
 
     def panel():
         data = report("installed-pages")
-        expected = registry("page-contracts.tsv", "page")
-        for case in sorted(expected | data["pages"].keys()):
-            yield case, data["pages"].get(case, {}).get("status", "NOT RUN") if case in expected else "INVALID"
-        yield "installed binary", "PASS" if data["sha256"] == hashes["amd64"] else "FAIL"
-        yield "served panel files", "PASS" if assets and assets == data["assets_sha256"] else "FAIL"
+        for case, row in data["pages"].items():
+            yield case, row["status"]
+        if "amd64" in hashes:
+            yield "installed binary", "PASS" if data["sha256"] == hashes["amd64"] else "FAIL"
+        if assets:
+            yield "served panel files", "PASS" if assets == data["assets_sha256"] else "FAIL"
         yield "browser session", "PASS" if data["status"] == "PASS" and data["page_errors"] == 0 else "FAIL"
 
+    expected_groups = {"apply": registry("apply-contracts.tsv", "stage"),
+                       "components": registry("component-contracts.tsv", "component")}
     record("go", go())
     for name in ("apply", "components"):
         if name not in groups:
-            groups[name] = dict(total=0, executed=0, passed=0, open={"report": "NOT RUN"})
+            cases = dict.fromkeys(sorted(expected_groups[name]), "NOT RUN")
+            groups[name] = dict(total=len(cases), executed=0, passed=0, open=cases, cases=cases)
     record("node", node())
-    record("browser", browser())
+    record("browser", browser(), registry("browser-contracts.tsv", "scenario"))
     for arch in PREVIOUS:
-        record("binary-" + arch, binary(arch))
+        record("binary-" + arch, binary(arch), {"netosd-linux-" + arch})
         for upgrade in (False, True):
             name = ("debian-upgrade" if upgrade else "debian-result") + ("-arm64" if arch == "arm64" else "")
-            record(name, guest(name, arch, upgrade))
-    record("installed-pages", panel())
+            record(name, guest(name, arch, upgrade), {name})
+    record("installed-pages", panel(), registry("page-contracts.tsv", "page") |
+           {"installed binary", "served panel files", "browser session"})
     record("workflows", ((name, {"success": "PASS", "failure": "FAIL"}.get(workflows[name]["result"], "NOT RUN"))
                          for name in ("ci", "linux", "awg", "audit")))
     return dict(sha=sha, run_id=run, version=version, sha256=hashes, groups=groups,
