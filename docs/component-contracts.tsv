@@ -1,0 +1,21 @@
+component	roles	package	test	expected
+samba	storage,smb	internal/subsys/samba	TestIntegrationVolumeUUIDCase	Подсистема дисков находит и монтирует поддерживаемые тома независимо от регистра UUID
+dnsmasq	dhcp,dns	internal/subsys/services	TestIntegrationDnsmasqReverseOutsideNarrowLAN	Обратный DNS-запрос за границей локальной подсети достигает вышестоящего сервера
+isc-dhcp-server	dhcp	internal/subsys/services	TestDHCPProviderSyntax	dhcpd принимает сгенерированный конфиг
+kea	dhcp	internal/subsys/services	TestDHCPProviderSyntax	kea-dhcp4 принимает сгенерированный конфиг
+unbound	dns,dot	internal/subsys/services	TestUnboundDoTUpstreamCarriesPortAndName	В конфиге DNS-over-TLS сохраняются порт и имя вышестоящего сервера
+dnsproxy	dns,dot,doh,doq	internal/subsys/services	TestDnsproxyFiltersAAAA	Фильтр AAAA включается в конфиг только при соответствующей настройке
+wireguard	vpn-client,vpn-server	internal/subsys/channels	TestIntegrationWireGuardPeerChannel	Пакеты проходят через выбранный WireGuard peer
+amneziawg	-	internal/subsys/vpnservers	TestIntegrationAmneziaWGServerHandshake	Клиент соединяется с сервером и передаёт трафик
+xray	vpn-client,vpn-server	internal/subsys/channels	TestIntegrationXrayLifecycle	Канал Xray работает через интерфейс после переименования
+openconnect	vpn-client	internal/subsys/channels	TestIntegrationOpenConnectLifecycle	Клиент подключается, устанавливает маршруты и удаляет интерфейс при отключении
+strongswan	vpn-client,vpn-server	internal/subsys/vpnservers	TestIntegrationIKEv2EAPAndXFRM	Клиент устанавливает EAP-сессию и передаёт трафик через XFRM
+l2tp	vpn-client,wan	internal/subsys/channels	TestIntegrationL2TPIPsecChannel	Канал L2TP использует настроенную защиту IPsec
+ocserv	vpn-server	internal/subsys/vpnservers	TestIntegrationOcservAndOpenConnect	К установленному серверу подключается клиент OpenConnect
+pppoe	wan	internal/subsys/netiface	TestPPPoEDialsUpAgainstRealConcentrator	Аплинк дозванивается до реального PPPoE-концентратора
+hostapd	wifi	internal/subsys/wifi	TestIntegrationHostapdLifecycle	Проверяется жизненный цикл службы точки доступа на эмулируемом радио
+igmpproxy	iptv	internal/subsys/services	TestIPTVLifecycleAndLinkRecovery	При восстановлении соединения восстанавливается работа IPTV
+ipset	ipset	internal/subsys/policy	TestPolicyIPSetLifecyclePreservesLearnedEntries	Обновление политики сохраняет уже выученные адреса
+diagnostics	-	internal/api	TestDiagnosticLinuxCommands	Диагностические команды выполняются в Linux через обработчики панели
+iperf3	-	internal/api	TestDiagnosticLinuxIPv6Targets	Диагностика получает результат IPv6-замера iperf3 в обратном направлении с TCP и UDP
+qos	qos	internal/subsys/qos	TestIntegrationRateUpdatePreservesOtherClientTraffic	Изменение скорости одного клиента сохраняет поток второго

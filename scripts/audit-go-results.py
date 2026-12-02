@@ -66,17 +66,17 @@ def reconcile(sha, reports, required):
     return dict(sha=sha, os="Linux", arch=arch, counts=Counter(r["status"] for r in results), inventory=results)
 
 
-def stage_results(contracts, inventory):
+def contract_results(contracts, inventory, key):
     results = {(r["package"], r["test"]): r["status"] for r in inventory}
-    stages = {}
+    entries = {}
     for row in contracts:
-        stage = row["stage"]
-        if not all(row.values()) or stage in stages:
-            raise ValueError(f"invalid or duplicate apply stage: {stage}")
-        stages[stage] = {**row, "status": results.get((row["package"], row["test"]), "NOT RUN")}
-    if not stages:
-        raise ValueError("empty apply registry")
-    return list(stages.values())
+        name = row[key]
+        if not all(row.values()) or name in entries:
+            raise ValueError(f"invalid or duplicate {key}: {name}")
+        entries[name] = {**row, "status": results.get((row["package"], row["test"]), "NOT RUN")}
+    if not entries:
+        raise ValueError(f"empty {key} registry")
+    return list(entries.values())
 
 
 def main():
@@ -96,18 +96,21 @@ def main():
         if not contracts or len(required[source]) != len(contracts):
             raise ValueError(f"{registry}: invalid registry")
     result = reconcile(args.sha, reports, required)
-    raw = subprocess.check_output(["git", "show", f"{args.sha}:docs/apply-contracts.tsv"], cwd=ROOT)
-    stages = stage_results(csv.DictReader(raw.decode("utf-8").splitlines(), delimiter="\t"), result["inventory"])
-    result["apply_stages"] = stages
+    for name, key, field in (("apply", "stage", "apply_stages"), ("component", "component", "components")):
+        raw = subprocess.check_output(["git", "show", f"{args.sha}:docs/{name}-contracts.tsv"], cwd=ROOT)
+        result[field] = contract_results(csv.DictReader(raw.decode("utf-8").splitlines(), delimiter="\t"),
+                                         result["inventory"], key)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result["counts"], sort_keys=True))
     unresolved = [r for r in result["inventory"] if r["status"] != "PASS"]
     for row in unresolved:
         print(row["status"], row["package"], row["test"])
-    for row in stages:
-        if row["status"] != "PASS":
-            print(row["status"], "apply", row["stage"], row["test"])
-    return int(bool(unresolved) or any(row["status"] != "PASS" for row in stages))
+    for field, key in (("apply_stages", "stage"), ("components", "component")):
+        for row in result[field]:
+            if row["status"] != "PASS":
+                print(row["status"], key, row[key], row["test"])
+                unresolved.append(row)
+    return int(bool(unresolved))
 
 
 if __name__ == "__main__":

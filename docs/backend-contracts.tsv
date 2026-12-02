@@ -53,3 +53,4 @@ internal/system	TestComponentBaselineCaptureRestoreAndRetry	Исходное с�
 internal/tlsutil	TestValidatePairForNamesRejectsDrift	Проверка TLS-пары выявляет несовпадение имён
 internal/vpnpki	TestPublishAllowlistAndFailedWriteRecovery	Публикация списка разрешений восстанавливается после ошибки записи
 internal/manage	TestInstallerUsesOnlyExactUpgradeArchives	При обновлении используются только архивы с контрольной суммой выбранной APT версии, исходный снимок сохраняется
+internal/config	TestComponentContractsMatchCatalog	Каждый компонент каталога и его объявленные роли представлены в реестре проверок

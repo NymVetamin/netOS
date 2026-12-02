@@ -1,9 +1,44 @@
 package config
 
 import (
+	"encoding/csv"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestComponentContractsMatchCatalog(t *testing.T) {
+	file, err := os.Open("../../../docs/component-contracts.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	reader := csv.NewReader(file)
+	reader.Comma = '\t'
+	reader.FieldsPerRecord = 5
+	rows, err := reader.ReadAll()
+	if err != nil || len(rows) != len(Catalog)+1 {
+		t.Fatalf("component registry: %d rows, %d catalog entries, error %v", len(rows), len(Catalog), err)
+	}
+	roles := make(map[string]string, len(Catalog))
+	for _, row := range rows[1:] {
+		if _, exists := roles[row[0]]; exists {
+			t.Fatalf("duplicate component %q", row[0])
+		}
+		roles[row[0]] = row[1]
+	}
+	for _, entry := range Catalog {
+		want := strings.Join(entry.Provides, ",")
+		if want == "" {
+			want = "-"
+		}
+		if roles[entry.ID] != want {
+			t.Errorf("%s roles: registry %q, catalog %q", entry.ID, roles[entry.ID], want)
+		}
+		delete(roles, entry.ID)
+	}
+}
 
 func TestCatalogAndDefaultHelpersContract(t *testing.T) {
 	cfg := Default()

@@ -52,6 +52,7 @@ def summarize(directory, sha, run, workflows):
     def go():
         data = report("go-audit")
         record("apply", ((r["stage"], r["status"]) for r in data["apply_stages"]))
+        record("components", ((r["component"], r["status"]) for r in data["components"]))
         for row in data["inventory"]:
             yield row["package"] + "/" + row["test"], row["status"]
 
@@ -99,8 +100,9 @@ def summarize(directory, sha, run, workflows):
         yield "browser session", "PASS" if data["status"] == "PASS" and data["page_errors"] == 0 else "FAIL"
 
     record("go", go())
-    if "apply" not in groups:
-        groups["apply"] = dict(total=0, executed=0, passed=0, open={"report": "NOT RUN"})
+    for name in ("apply", "components"):
+        if name not in groups:
+            groups[name] = dict(total=0, executed=0, passed=0, open={"report": "NOT RUN"})
     record("node", node())
     record("browser", browser())
     for arch in PREVIOUS:
