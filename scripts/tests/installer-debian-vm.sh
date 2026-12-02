@@ -97,9 +97,12 @@ if NETOS_BINARY_URL="http://10.0.2.2:18080/v0.1/netosd-linux-$(dpkg --print-arch
     echo 'Historical installer v0.1 finished'
 else
     status=$?
-    # Only the historical installer's own final error, never its credentials or system journal.
+    # This guest has only factory settings. Keep credential output and the full journal private.
     sed -E 's/\x1b\[[0-9;]*m//g' /root/install-v01.log | grep '^Ошибка:' | tail -1 || true
     systemctl show netosd -p ActiveState -p SubState -p NRestarts
+    journalctl -u netosd -b --no-pager -o cat \
+      -g 'применение не удалось|предварительная проверка не удалась|панель остановлена с ошибкой|не удалось получить конфигурацию|не удалось открыть базу|Failed at step|Failed to execute' \
+      | sed -E '/[Пп]ароль|[Pp]assword|[Tt]oken|[Ss]ecret|[Pp]rivate[Kk]ey/d' | tail -5 || true
     echo "Historical installer exited $status" >&2
     exit "$status"
 fi
