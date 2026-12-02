@@ -6,3 +6,4 @@ internal/api	TestDiagnosticLinuxIPv6Targets	Диагностические ко�
 internal/api	TestDiagnosticLinuxLifecycle	Запуск и остановка диагностического задания завершают его жизненный цикл
 internal/api	TestBackupLinuxPermissions	API резервных копий обрабатывает ограничения прав файловой системы
 internal/api	TestBackupLinuxReadOnlyFilesystem	На разделе только для чтения API сообщает об отказе операции с резервной копией
+internal/api	TestBlocklistStatusLinuxHTTP	Отсутствующий файл статусов DNS даёт пустой список, повреждённый — ошибку, повтор возвращает исправленные данные источника

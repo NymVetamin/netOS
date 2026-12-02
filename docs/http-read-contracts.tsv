@@ -35,7 +35,7 @@ GET /api/interfaces/{name}/modes	обработчик	internal/api	TestPortModes
 GET /api/leases	обработчик	internal/api	TestObservationHandlersReturnLiveData	Список аренд содержит адрес устройства из файла DHCP
 GET /api/arp	обработчик	internal/api	TestObservationHandlersReturnLiveData	В таблице соседей виден наблюдаемый MAC
 GET /api/routes	обработчик	internal/api	TestObservationHandlersDoNotHideCollectorFailures	Ошибка чтения маршрутов не выдаётся за успешный ответ
-GET /api/dns/blocklists/status	данные	internal/subsys/services	TestDNSBlocklistFreshFetchFailureKeepsOtherSourcesAndReportsError	Ошибка одного источника отражена в сохранённом состоянии списков
+GET /api/dns/blocklists/status	HTTP	internal/api	TestBlocklistStatusLinuxHTTP	После ошибки чтения API возвращает исправленный статус источника из штатного файла Linux
 GET /api/diagnostics/tools	обработчик	internal/api	TestDiagnosticAddressesNative	Список интерфейсов совпадает с состоянием изолированной сети Linux
 GET /api/diagnostics/connections	HTTP	internal/api	TestDiagnosticLinuxConnections	По адресу и порту API находит реальный слушающий TCP-сокет Linux, неизвестный источник отклоняется
 GET /api/diagnostics/current	обработчик	internal/api	TestCaptureCurrentOwnership	Активный захват доступен только владельцу

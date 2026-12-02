@@ -94,8 +94,8 @@ jobs:
           pkg=$(go list ./internal/api)
           go tool test2json -p "$pkg" "$RUNNER_TEMP/netos-api.test" -test.run '^TestBackupLinuxPermissions$' -test.v=test2json \
             | tee -a "$RUNNER_TEMP/api-events.jsonl" | jq -rj '.Output // empty'
-          go tool test2json -p "$pkg" sudo env NETOS_BACKUP_LINUX_TEST=1 unshare --mount --propagation private \
-            "$RUNNER_TEMP/netos-api.test" -test.run '^TestBackupLinuxReadOnlyFilesystem$' -test.v=test2json -test.timeout 60s \
+          go tool test2json -p "$pkg" sudo env NETOS_BACKUP_LINUX_TEST=1 NETOS_BLOCKLIST_STATUS_TEST=1 unshare --mount --propagation private \
+            "$RUNNER_TEMP/netos-api.test" -test.run '^(TestBackupLinuxReadOnlyFilesystem|TestBlocklistStatusLinuxHTTP)$' -test.v=test2json -test.timeout 60s \
             | tee -a "$RUNNER_TEMP/api-events.jsonl" | jq -rj '.Output // empty'
 
       - name: Сверка интеграций API на Linux
