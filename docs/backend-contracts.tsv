@@ -12,6 +12,18 @@ internal/configdiff	TestIdentityAndOrdering	Сравнение конфигур�
 internal/ethernet	TestApplyRepeatChangeAndRestoreOriginal	Настройки порта допускают повтор и восстановление исходного состояния
 internal/eventlog	TestWiFiEvents	События Wi-Fi получают ожидаемое представление в журнале
 internal/manage	TestBackupCannotInterruptRestore	Создание резервной копии не прерывает восстановление
+internal/manage	TestMutationRequiresRoot	CLI отклоняет 17 привилегированных операций обычного пользователя до захвата блокировки и запуска команды
+internal/manage	TestExecuteDispatchesEveryReadOnlyAndServiceCommand	Status, системные журналы, start, stop, restart, plan и render вызывают нужную команду с нужными параметрами
+internal/manage	TestExecuteRejectsEveryInvalidCommandShape	CLI отклоняет перечисленные некорректные аргументы без запуска внешнего процесса
+internal/manage	TestHelpVersionAndCompletionAliases	Справка, версия, дополнение bash и список артефактов доступны через поддерживаемые варианты команд
+internal/manage	TestInternalPanelActivationCommitsOnlyAfterReadyMarker	Внутренний вызов активации сохраняет целевую ревизию после появления её маркера готовности
+internal/manage	TestInternalPanelActivationRollsBackWhenTargetNeverBecomesReady	При отсутствии готовности новой ревизии возвращается предыдущая
+internal/manage	TestResetWithoutConfirmationDoesNothing	Отказ от сброса сохраняет установку
+internal/manage	TestRestoreUnpacksExactlyWhatWasChecked	Восстановление распаковывает содержимое проверенной копии
+internal/manage	TestUpdatePassesRequestedVersionToInstaller	Обновление передаёт установщику выбранную версию
+internal/manage	TestReinstallPassesRequestedVersionToInstaller	Переустановка передаёт установщику выбранную версию
+internal/manage	TestPasswordResetFromStdinChangesHashRevokesSessionsAndAudits	Сброс пароля меняет хеш, завершает прежние сессии и оставляет запись в журнале
+internal/manage	TestInternalUninstallLocksAndDoesNotRelaunch	Внутренний исполнитель удаления удерживает блокировку и не запускает себя повторно
 internal/releaseversion	TestCompare	Версии упорядочиваются по правилам проекта
 internal/render	TestEveryArtifactRenders	Каждый заявленный артефакт доступен через генератор конфигураций
 internal/runtime	TestClientHistoryRetryBufferLimit	Повторы записи истории клиентов ограничены размером буфера

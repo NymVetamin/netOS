@@ -181,9 +181,24 @@ func TestWaitRuntimeReadyChecksServiceWithMarker(t *testing.T) {
 
 func TestMutationRequiresRoot(t *testing.T) {
 	m, _ := testManager()
+	sandbox(t, m)
 	m.EUID = func() int { return 1000 }
-	if err := m.Execute(context.Background(), []string{"update"}); err == nil || !strings.Contains(err.Error(), "root") {
-		t.Fatalf("update без root вернул %v", err)
+	m.AcquireMaintenance = func() (func(), error) {
+		t.Fatal("unprivileged command acquired maintenance lock")
+		return nil, nil
+	}
+	m.Run = func(context.Context, command) error {
+		t.Fatal("unprivileged command executed an external process")
+		return nil
+	}
+	for _, args := range [][]string{
+		{"backup"}, {"restore"}, {"reset"}, {"uninstall"}, {"internal-uninstall", "--no-backup"},
+		{"update"}, {"reinstall"}, {"internal-panel-activate", "2", "1"}, {"password-reset", "--stdin"},
+		{"start"}, {"stop"}, {"restart"}, {"logs"}, {"plan"}, {"apply"}, {"confirm"}, {"render", "iptables"},
+	} {
+		if err := m.Execute(context.Background(), args); err == nil || !strings.Contains(err.Error(), "root") {
+			t.Errorf("%v без root вернул %v", args, err)
+		}
 	}
 }
 
