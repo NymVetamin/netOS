@@ -2,12 +2,59 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+type releaseResponseTransport struct{ status int }
+
+func (tr *releaseResponseTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != "GET" || r.URL.String() != "https://api.github.com/repos/NymVetamin/netOS/releases?per_page=100" {
+		return nil, fmt.Errorf("unexpected release request: %s %s", r.Method, r.URL)
+	}
+	return &http.Response{StatusCode: tr.status, Body: io.NopCloser(strings.NewReader(
+		`[{"tag_name":"v0.12","body":"Changes"},{"tag_name":"v0.13","prerelease":true}]`))}, nil
+}
+
+func TestReleaseListHTTPRetry(t *testing.T) {
+	// Scope the replacement of the standard HTTP transport to this process.
+	const child = "NETOS_TEST_RELEASE_HTTP_CHILD"
+	if os.Getenv(child) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReleaseListHTTPRetry$")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("release route: %v: %s", err, output)
+		}
+		return
+	}
+	transport := &releaseResponseTransport{status: 403}
+	http.DefaultTransport = transport
+	s, cookie, _ := newAuthedServer(t)
+	s.Version = "v0.11"
+	h := s.Routes()
+	const path = "/api/maintenance/releases"
+	w := serveAuthed(h, "GET", path, nil, cookie, "")
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "GitHub временно ограничил запросы") {
+		t.Fatal("upstream rate limit hidden", w.Code)
+	}
+	transport.status = 200
+	w = serveAuthed(h, "GET", path, nil, cookie, "")
+	var body struct {
+		Current  string
+		Releases []releaseInfo
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Current != s.Version ||
+		len(body.Releases) != 1 || body.Releases[0].Tag != "v0.12" || body.Releases[0].Body != "Changes" {
+		t.Fatalf("invalid release list after retry: %d %s", w.Code, w.Body.String())
+	}
+}
 
 func TestReleaseListAndErrors(t *testing.T) {
 	for _, status := range []int{200, 403, 500} {

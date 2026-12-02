@@ -27,7 +27,7 @@ GET /api/maintenance/status	HTTP	internal/api	TestMaintenanceRoutesCompleteLifec
 GET /api/backups	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Без службы обслуживания возвращается 503
 GET /api/backups/{name}	HTTP	internal/api	TestMaintenanceRoutesCompleteLifecycle	Скачивание возвращает байты архива, после удаления возвращается 404
 GET /api/socks/status	HTTP	internal/api	TestSocksHTTPConfiguredAndRunning	Ответ различает конфигурацию и фактическую активность службы
-GET /api/maintenance/releases	данные	internal/api	TestReleaseListAndErrors	Источник отбирает стабильные версии и сообщает ошибки внешнего сервиса
+GET /api/maintenance/releases	HTTP	internal/api	TestReleaseListHTTPRetry	При ограничении запросов GitHub ответ 502, после повтора видны текущая версия и список стабильных релизов
 GET /api/clients	обработчик	internal/api	TestObservationHandlersReturnLiveData	В ответе присутствует MAC наблюдаемого клиента
 GET /api/interfaces	обработчик	internal/api	TestObservationHandlersReturnLiveData	При наличии данных временного sysfs обработчик возвращает успешный ответ
 GET /api/wifi/hardware	HTTP	internal/api	TestWiFiHardwareAuthenticatedRoutes	Доступ к сведениям об оборудовании учитывает права текущей сессии
