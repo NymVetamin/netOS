@@ -1,4 +1,5 @@
 package	test	expected
+internal/api	TestLiveFirewallCapturedSnapshot	Парсер панели сохраняет все правила из реального снимка IPv4-файрволла установленного гостя
 internal/eventlog	TestJournalHistoryLinux	После перечитывания journald история содержит реальный SSH-вход и более новое событие панели
 internal/system	TestPackageCancellationStopsDetachedChild	Отмена операции с пакетами останавливает отделившийся процесс в делегированной cgroup
 internal/system	TestExecTimeoutStopsDescendants	Таймаут команды завершает процесс и его потомка

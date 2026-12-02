@@ -33,7 +33,7 @@ jobs:
           pathlib.Path('/etc/apt/sources.list.d/netos-amnezia.list').write_text(repo)
           PY
           sudo apt-get update -qq
-          sudo apt-get install -y -qq "linux-headers-$(uname -r)" amneziawg-dkms amneziawg-tools wireguard-tools iproute2 iptables iputils-ping
+          sudo apt-get install -y -qq "linux-headers-$(uname -r)" amneziawg-dkms amneziawg-tools wireguard-tools iproute2 iptables iputils-ping conntrack
           sudo modprobe amneziawg
           sudo modinfo amneziawg
           awg --version
@@ -61,6 +61,14 @@ jobs:
           go tool test2json -p "$(go list ./internal/api)" sudo unshare --net --mount env NETOS_AWG_INTEGRATION=1 \
             "$RUNNER_TEMP/netos-awg-api.test" -test.run '^TestIntegrationSharedWireGuardStatus$' -test.v=test2json \
             | tee -a "$RUNNER_TEMP/awg-events.jsonl" | jq -rj '.Output // empty'
+
+      - name: Проверить откат канала AmneziaWG в ядре
+        shell: bash
+        working-directory: backend
+        run: |
+          go test -c ./internal/subsys/channels -o "$RUNNER_TEMP/awg-channels.test"
+          go tool test2json -p "$(go list ./internal/subsys/channels)" sudo unshare --net --mount env NETOS_AWG_INTEGRATION=1 \
+            "$RUNNER_TEMP/awg-channels.test" -test.run '^TestIntegrationAmneziaWGRollback$' -test.v=test2json >> "$RUNNER_TEMP/awg-events.jsonl"
 
       - name: Сверка результатов WireGuard и AmneziaWG
         if: ${{ !cancelled() }}

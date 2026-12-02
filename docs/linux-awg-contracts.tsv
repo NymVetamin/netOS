@@ -1,4 +1,5 @@
 package	test	expected
+internal/subsys/channels	TestIntegrationAmneziaWGRollback	После отказа применения и отката канал восстанавливает параметры ядра и снова передаёт трафик
 internal/subsys/vpnservers	TestIntegrationWireGuardServerHandshake	Клиент WireGuard устанавливает соединение с сервером и передаёт трафик
 internal/subsys/vpnservers	TestIntegrationAmneziaWGServerHandshake	Клиент AmneziaWG устанавливает соединение с сервером и передаёт трафик
 internal/api	TestIntegrationSharedWireGuardStatus	Статус выбранного peer проверен для обоих вариантов VPN без пропусков

@@ -263,6 +263,9 @@ GUEST
 
 module=$(go -C "$repo/backend" list -m)
 system_failed=0
+guest 'sudo iptables-save -c' > "$test_root/firewall.snapshot"
+NETOS_FIREWALL_SNAPSHOT="$test_root/firewall.snapshot" go -C "$repo/backend" test ./internal/api \
+    -run '^TestLiveFirewallCapturedSnapshot$' -count=1 -json >> "$RUNNER_TEMP/debian-system.jsonl" || system_failed=1
 for pkg in system eventlog; do
     guest "cat >/tmp/netos-$pkg.test && chmod 700 /tmp/netos-$pkg.test" < "$RUNNER_TEMP/netos-$pkg.test"
     go tool test2json -p "$module/internal/$pkg" ssh "${ssh_args[@]}" debian@127.0.0.1 \
