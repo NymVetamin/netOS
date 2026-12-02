@@ -111,16 +111,26 @@ def main():
         if not contracts or len(required[source]) != len(contracts):
             raise ValueError(f"{registry}: invalid registry")
     result = reconcile(args.sha, reports, required)
-    for name, key, field in (("apply", "stage", "apply_stages"), ("component", "component", "components")):
+    for name, key, field in (("apply", "stage", "apply_stages"), ("component", "component", "components"),
+                             ("http-write", "operation", "http_writes")):
         raw = subprocess.check_output(["git", "show", f"{args.sha}:docs/{name}-contracts.tsv"], cwd=ROOT)
         result[field] = contract_results(csv.DictReader(raw.decode("utf-8").splitlines(), delimiter="\t"),
                                          result["inventory"], key)
+    raw = subprocess.check_output(["git", "show", f"{args.sha}:docs/http-contracts.tsv"], cwd=ROOT)
+    routes = {r["method"] + " " + r["pattern"] for r in csv.DictReader(raw.decode().splitlines(), delimiter="\t")
+              if r["method"] not in {"GET", "HEAD", "OPTIONS"}}
+    documented = {r["operation"] for r in result["http_writes"]}
+    for row in result["http_writes"]:
+        if row["operation"] not in routes:
+            row["status"] = "INVALID"
+    for operation in sorted(routes - documented):
+        result["http_writes"].append(dict(operation=operation, test="missing contract", status="NOT RUN"))
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result["counts"], sort_keys=True))
     unresolved = [r for r in result["inventory"] if r["status"] != "PASS"]
     for row in unresolved:
         print(row["status"], row["package"], row["test"])
-    for field, key in (("apply_stages", "stage"), ("components", "component")):
+    for field, key in (("apply_stages", "stage"), ("components", "component"), ("http_writes", "operation")):
         for row in result[field]:
             if row["status"] != "PASS":
                 print(row["status"], key, row[key], row["test"])

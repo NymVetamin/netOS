@@ -1,0 +1,32 @@
+operation	package	test	expected
+POST /api/login	internal/api	TestLoginRemovesInitialCredentials	После успешного входа удаляются начальные учётные данные
+POST /api/logout	internal/api	TestRoutesEnforceAuthenticationRolesCSRFAndFallbacks	После выхода прежняя сессия больше не даёт доступ
+PUT /api/preferences	internal/api	TestOwnHintsPreferenceAuthenticationAndIsolation	Настройка подсказок меняется только у текущего пользователя
+POST /api/panel-users	internal/api	TestPanelPasswordLimitsAreUniform	Создание пользователя принимает минимально допустимый пароль и отклоняет пароль вне границ
+PUT /api/panel-users	internal/api	TestRepeatPanelUserUpdatePreservesSessionAndDraft	Повторное сохранение пользователя сохраняет его сессию и черновик
+DELETE /api/panel-users/{username}	internal/api	TestPruneRevokedPanelSessionCSRF	При удалении пользователя отзывается сессия и очищается её токен CSRF
+POST /api/password	internal/api	TestPasswordChangeRevokesAllUserSessions	Смена пароля отзывает прежние сессии пользователя
+POST /api/wireguard/keypair	internal/api	TestWireGuardKeypairRejectsInvalidPrivateKeyAsUserError	Некорректный закрытый ключ возвращает ошибку клиента
+POST /api/xray/keypair	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Повторное получение открытого ключа из созданного закрытого даёт тот же результат
+POST /api/vpn-servers/{id}/peers/{peer}/certificate/{action}	internal/api	TestOCProfileExplicitAdminExportAndRedaction	Отзыв блокирует экспорт, перевыпуск выдаёт новый серийный номер и возвращает доступ к экспорту
+PUT /api/config	internal/api	TestAdministratorsHaveIndependentDrafts	Сохранённые черновики двух администраторов изолированы
+POST /api/config/validate	internal/api	TestValidateUnavailableAmneziaSelection	Проверка сообщает причину недоступности выбранного компонента
+POST /api/config/plan	internal/api	TestPlanEndpointReturnsDetailsWithoutChangingDraft	План возвращает детали и сохраняет исходный черновик
+POST /api/config/apply	internal/api	TestClassifiedConfirmationThroughAuthenticatedAPI	Необходимость подтверждения зависит от классификации применённых изменений
+POST /api/config/confirm	internal/api	TestConfigConfirmAndDisconnectedManualRollback	Подтверждённая ревизия активна, ожидание подтверждения снято
+POST /api/config/rollback	internal/api	TestConfigConfirmAndDisconnectedManualRollback	После отключения клиента откат восстанавливает прежнее имя и помечает ревизию отменённой
+POST /api/config/discard	internal/api	TestAdministratorsHaveIndependentDrafts	Сброс личного черновика сохраняет изменения другого администратора
+POST /api/revisions/{id}/restore	internal/api	TestAdministratorsHaveIndependentDrafts	Восстановление ревизии затрагивает черновик инициатора
+POST /api/components/updates/check	internal/api	TestComponentCheckHTTPConflictAndRetry	Одновременная проверка отклоняется, после ошибки доступен повтор
+POST /api/components/updates/install	internal/api	TestComponentUpdateHTTPRejectsStaleVersion	Очередь отменяется до установки при устаревшей версии
+POST /api/components/{id}/update	internal/api	TestComponentUpdateHTTPRejectsStaleVersion	Индивидуальное обновление отклоняет устаревшую версию и возвращает актуальную
+POST /api/firewall/preview	internal/api	TestFirewallPreviewDoesNotExecuteOrSave	Предпросмотр не выполняет и не сохраняет изменения
+POST /api/backups	internal/api	TestMaintenanceRoutesCompleteLifecycle	Запрос создания резервной копии принимается в обработку
+DELETE /api/backups/{name}	internal/api	TestMaintenanceRoutesCompleteLifecycle	После удаления архив отсутствует на диске и недоступен для скачивания
+POST /api/maintenance/restore	internal/api	TestMaintenanceRoutesCompleteLifecycle	Для запуска восстановления требуется правильное подтверждение
+POST /api/socks/credentials	internal/api	TestAdministratorsHaveIndependentDrafts	Показ учётных данных возвращает значения из собственного черновика
+POST /api/maintenance/update	internal/api	TestMaintenanceRoutesCompleteLifecycle	Допустимая версия принимается, некорректная отклоняется
+POST /api/maintenance/panel	internal/api	TestPanelMaintenanceCreatesIsolatedRevisionAndSchedulesRollbackGuard	Изменения панели создают отдельную ревизию с защитным откатом
+POST /api/clients/wake	internal/api	TestWakeLinuxPacket	Пакет Wake-on-LAN доходит через выбранный сетевой интерфейс Linux
+POST /api/diagnostics/jobs	internal/api	TestDiagnosticLinuxLifecycle	Диагностическая задача запускается, конкурирующий запуск отклоняется
+DELETE /api/diagnostics/jobs/{id}	internal/api	TestDiagnosticPermissionsAndOwnership	Остановка диагностической задачи другого владельца возвращает 404
