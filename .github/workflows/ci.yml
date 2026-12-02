@@ -41,6 +41,7 @@ jobs:
       - name: go test
         working-directory: backend
         run: |
+          go test -json -list '^Test' ./... > "$RUNNER_TEMP/backend-listed.jsonl"
           if ! go test -json -count=1 ./... > "$RUNNER_TEMP/backend-events.jsonl"; then
             jq -r 'select(.Action == "fail" or .Action == "build-fail") | [.Package // .ImportPath, .Test // "", .Action] | @tsv' "$RUNNER_TEMP/backend-events.jsonl"
             exit 1
@@ -50,7 +51,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/tests/backend-contracts.py
-          python3 scripts/backend-contracts.py "$RUNNER_TEMP/backend-events.jsonl" "$RUNNER_TEMP/backend-contracts.json"
+          python3 scripts/backend-contracts.py "$RUNNER_TEMP/backend-events.jsonl" "$RUNNER_TEMP/backend-contracts.json" --listed "$RUNNER_TEMP/backend-listed.jsonl" --sha "$GITHUB_SHA"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}

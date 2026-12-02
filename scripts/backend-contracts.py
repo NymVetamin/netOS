@@ -1,10 +1,11 @@
 """Account for mandatory Go scenarios in one uncached backend test run."""
 
 import argparse
+from collections import Counter
 import csv
 import json
 import platform
-import subprocess
+import re
 from pathlib import Path
 
 
@@ -12,7 +13,19 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = (ROOT / "backend/go.mod").read_text().splitlines()[0].split()[1] + "/"
 
 
-def report(contracts, events):
+def discovered_tests(lines):
+    names = set()
+    for line in lines:
+        event = json.loads(line)
+        name = event.get("Output", "").strip()
+        if event["Action"] == "output" and name.startswith("Test") and name.isidentifier():
+            names.add((event["Package"], name))
+    if not names:
+        raise ValueError("Go listed no tests")
+    return names
+
+
+def report(contracts, events, discovered=()):
     results = {}
     for row in contracts:
         key = (MODULE + row["package"], row["test"])
@@ -21,6 +34,9 @@ def report(contracts, events):
         results[key] = {"expected": row["expected"], "outcomes": set()}
     if not results:
         raise ValueError("empty contract registry")
+    for key in sorted(discovered):
+        if key not in results:
+            results[key] = {"expected": None, "outcomes": set()}
 
     finished = set()
     for line in events:
@@ -38,6 +54,8 @@ def report(contracts, events):
             continue
         if action in {"fail", "skip"} or (action == "pass" and not subtest):
             result["outcomes"].add(action)
+        if action == "skip" and subtest:
+            result.setdefault("skipped_subtests", []).append(subtest)
     rows = []
     for (package, test), result in results.items():
         outcomes = result["outcomes"]
@@ -49,8 +67,12 @@ def report(contracts, events):
             status = "PASS"
         else:
             status = "NOT RUN"
-        rows.append(dict(package=package.removeprefix(MODULE), test=test,
-                         expected=result["expected"], status=status))
+        record = dict(package=package.removeprefix(MODULE), test=test, status=status)
+        if result["expected"] is not None:
+            record["expected"] = result["expected"]
+        if "skipped_subtests" in result:
+            record["skipped_subtests"] = result["skipped_subtests"]
+        rows.append(record)
     return rows
 
 
@@ -58,21 +80,31 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("events", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--listed", type=Path, required=True)
+    parser.add_argument("--sha", required=True, help="commit checked out when the run started")
     args = parser.parse_args()
+    if not re.fullmatch(r"[a-f0-9]{40}", args.sha):
+        parser.error("--sha requires a full commit SHA")
+    with args.listed.open(encoding="utf-8-sig") as listing:
+        discovered = discovered_tests(listing)
     with (ROOT / "docs/backend-contracts.tsv").open(encoding="utf-8") as registry:
         with args.events.open(encoding="utf-8-sig") as events:
-            rows = report(csv.DictReader(registry, delimiter="\t"), events)
-    metadata = dict(sha=subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        os=platform.system(), arch=platform.machine(), scenarios=rows)
+            rows = report(csv.DictReader(registry, delimiter="\t"), events, discovered)
+    mandatory = [row for row in rows if "expected" in row]
+    metadata = dict(sha=args.sha,
+        os=platform.system(), arch=platform.machine(), scenarios=mandatory,
+        inventory=rows, counts=Counter(row["status"] for row in rows))
     args.output.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
                            encoding="utf-8")
+    failures = 0
     for row in rows:
-        if row["status"] != "PASS":
+        if row["status"] != "PASS" and ("expected" in row or row["status"] != "SKIP"):
             print(row["status"], row["package"], row["test"])
-    passed = sum(row["status"] == "PASS" for row in rows)
-    print(f"{passed}/{len(rows)} mandatory backend scenarios passed")
-    return int(passed != len(rows))
+            failures += 1
+    passed = sum(row["status"] == "PASS" for row in mandatory)
+    print(f"{passed}/{len(mandatory)} mandatory backend scenarios passed")
+    print("All Go scenarios:", dict(metadata["counts"]))
+    return int(failures > 0)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,14 @@ class ContractTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker["report"](rows, [])
 
+    def test_listed_test_missing_from_filtered_run(self):
+        package = checker["MODULE"] + contract["package"]
+        listed = checker["discovered_tests"]([json.dumps(dict(Package=package, Action="output", Output="TestExtra\n"))])
+        rows = checker["report"]([contract], [], listed)
+        self.assertEqual(rows[1], dict(package=contract["package"], test="TestExtra", status="NOT RUN"))
+        with self.assertRaises(ValueError):
+            checker["discovered_tests"]([])
+
 
 if __name__ == "__main__":
     unittest.main()
