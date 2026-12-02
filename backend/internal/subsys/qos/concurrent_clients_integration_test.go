@@ -50,9 +50,14 @@ func TestIntegrationRateUpdatePreservesOtherClientTraffic(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		name := fmt.Sprintf("qos-c%d", i)
 		mac := fmt.Sprintf("02:00:00:00:ab:%02d", i+1)
+		// Each client must answer ARP only for its own address.
+		run("ip", "netns", "add", name)
+		t.Cleanup(func() { _, _ = runner.Run(context.Background(), "ip", "netns", "del", name) })
 		run("ip", "netns", "exec", ns, "ip", "link", "add", "link", "qos-two1", "name", name, "address", mac, "type", "macvlan", "mode", "bridge")
-		run("ip", "netns", "exec", ns, "ip", "addr", "add", fmt.Sprintf("192.0.2.%d/24", i+2), "dev", name)
-		run("ip", "netns", "exec", ns, "ip", "link", "set", name, "up")
+		run("ip", "-n", ns, "link", "set", name, "netns", name)
+		run("ip", "-n", name, "addr", "add", fmt.Sprintf("192.0.2.%d/24", i+2), "dev", name)
+		run("ip", "-n", name, "link", "set", name, "up")
+		run("ip", "-n", name, "link", "set", "lo", "up")
 		cfg.Clients = append(cfg.Clients, config.Client{ID: name, MAC: mac, Network: "home", DownKbit: 4000 + i*2000})
 	}
 	s := New(runner, t.TempDir())
@@ -66,10 +71,10 @@ func TestIntegrationRateUpdatePreservesOtherClientTraffic(t *testing.T) {
 	s.Runner = counted
 	var clients, servers []*exec.Cmd
 	outputs := []*bytes.Buffer{{}, {}}
-	for i := 0; i < 2; i++ {
+	for i, peer := range cfg.Clients {
 		ip := fmt.Sprintf("192.0.2.%d", i+2)
 		port := fmt.Sprint(5231 + i)
-		server := exec.CommandContext(ctx, "ip", "netns", "exec", ns, "iperf3", "-s", "-1", "-B", ip, "-p", port)
+		server := exec.CommandContext(ctx, "ip", "netns", "exec", peer.ID, "iperf3", "-s", "-1", "-B", ip, "-p", port)
 		if err := server.Start(); err != nil {
 			t.Fatal(err)
 		}
