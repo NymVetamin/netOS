@@ -139,6 +139,7 @@ def summarize(directory, sha, run, workflows, version):
 
     def panel():
         data = report("installed-pages")
+        yield "saved draft discard", data.get("draft_discard", "NOT RUN")
         for case, row in data["pages"].items():
             yield case, row["status"]
         if "amd64" in hashes:
@@ -168,7 +169,7 @@ def summarize(directory, sha, run, workflows, version):
             name = ("debian-upgrade" if upgrade else "debian-result") + ("-arm64" if arch == "arm64" else "")
             record(name, guest(name, arch, upgrade), {name})
     record("installed-pages", panel(), registry("page-contracts.tsv", "page") |
-           {"installed binary", "served panel files", "browser session"})
+           {"installed binary", "served panel files", "browser session", "saved draft discard"})
     record("workflows", ((name, {"success": "PASS", "failure": "FAIL"}.get(workflows[name]["result"], "NOT RUN"))
                          for name in ("ci", "linux", "awg", "audit")))
     return dict(sha=sha, run_id=run, version=version, sha256=hashes, groups=groups,

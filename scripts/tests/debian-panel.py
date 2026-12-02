@@ -22,7 +22,7 @@ def main(output, digest):
     labels = {r["label"] for r in rows}
     if not pages or len(pages) != len(rows) or len(labels) != len(rows):
         raise ValueError("invalid page registry")
-    result = dict(sha=os.environ["GITHUB_SHA"], sha256=digest, pages=pages, status="FAIL")
+    result = dict(sha=os.environ["GITHUB_SHA"], sha256=digest, pages=pages, status="FAIL", draft_discard="NOT RUN")
     stage = "login"
     try:
         password = next(line.partition(":")[2].strip() for line in sys.stdin if line.startswith("Пароль:"))
@@ -37,7 +37,9 @@ def main(output, digest):
             page.get_by_label("Пароль", exact=True).fill(password)
             with page.expect_response(lambda r: urlsplit(r.url).path == "/api/config" and r.request.method == "GET") as config:
                 page.get_by_role("button", name="Войти", exact=True).click()
-            assert config.value.ok and "config" in config.value.json(), "configuration unavailable"
+            assert config.value.ok, "configuration unavailable"
+            before = config.value.json()
+            original = before["config"]["system"]["hostname"]
             stage = "menu"
             menu = page.locator("aside.sidebar").get_by_role("navigation")
             nav = menu.get_by_role("button")
@@ -74,6 +76,29 @@ def main(output, digest):
                     response.dispose()
             if not {"index.html", "app.js"} <= expected.keys() or actual_hashes != expected:
                 raise ValueError("served assets differ from build")
+            stage = "draft_discard"
+            result[stage] = "FAIL"
+            menu.get_by_role("button", name=pages["system"]["label"], exact=True).click()
+            hostname = page.get_by_label("Имя хоста", exact=True)
+            assert not before["dirty"] and not before["pending_confirmation"], "expected a clean initial configuration"
+            expect(hostname).to_have_value(original)
+            edited = "qa-draft" if original != "qa-draft" else "qa-draft-alt"
+            with page.expect_response(lambda r: urlsplit(r.url).path == "/api/config" and r.request.method == "PUT") as saved:
+                hostname.fill(edited)
+            assert saved.value.ok, f"draft save returned {saved.value.status}"
+            with page.expect_response(lambda r: urlsplit(r.url).path == "/api/config" and r.request.method == "GET") as loaded:
+                page.reload()
+            draft = loaded.value.json()
+            assert draft["dirty"] and draft["config"]["system"]["hostname"] == edited
+            expect(hostname).to_have_value(edited)
+            with page.expect_response(lambda r: urlsplit(r.url).path == "/api/config/discard" and r.request.method == "POST") as discard:
+                page.get_by_role("button", name="Отменить", exact=True).click()
+            assert discard.value.ok, f"discard returned {discard.value.status}"
+            expect(hostname).to_have_value(original)
+            restored = page.request.get(ORIGIN + "/api/config").json()
+            assert not restored["dirty"] and not restored["pending_confirmation"] and restored["config"]["system"]["hostname"] == original
+            result[stage] = "PASS"
+            result["page_errors"] = len(errors)
             if not errors and all(row["status"] == "PASS" for row in pages.values()):
                 result["status"] = "PASS"
             browser.close()
