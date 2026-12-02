@@ -111,5 +111,51 @@ echo "Debian12 $MODE install: SHA, service, readiness and API PASS"
 GUEST
 done
 
+guest 'sudo bash -s' <<'GUEST'
+set -euo pipefail
+systemctl stop netosd
+# Keep the first failed start observable before letting the guest retry.
+mkdir -p /run/systemd/system/netosd.service.d
+printf '[Service]\nRestart=no\n' >/run/systemd/system/netosd.service.d/activation-test.conf
+systemctl daemon-reload
+python3 - <<'PY'
+import sqlite3
+with sqlite3.connect("/var/lib/netos/netos.db") as db:
+    assert db.execute("UPDATE revisions SET state='draft' WHERE state='active'").rowcount == 1
+    db.execute("""CREATE TRIGGER reject_active BEFORE UPDATE OF state ON revisions
+                  WHEN NEW.state='active' BEGIN SELECT RAISE(ABORT,'guest activation refused'); END""")
+PY
+systemctl start netosd || true
+for _ in $(seq 1 180); do
+    systemctl is-failed --quiet netosd && break
+    test ! -s /run/netosd.ready
+    sleep 1
+done
+systemctl is-failed --quiet netosd
+journalctl -u netosd -b --no-pager | grep -F 'guest activation refused' >/dev/null
+test ! -s /run/netosd.ready
+python3 - <<'PY'
+import sqlite3
+with sqlite3.connect("/var/lib/netos/netos.db") as db:
+    assert db.execute("SELECT COUNT(*) FROM revisions WHERE state='active'").fetchone() == (0,)
+    db.execute("DROP TRIGGER reject_active")
+PY
+rm /run/systemd/system/netosd.service.d/activation-test.conf
+systemctl daemon-reload
+systemctl start netosd
+for _ in $(seq 1 180); do
+    test -s /run/netosd.ready && break
+    sleep 1
+done
+python3 - <<'PY'
+import pathlib, sqlite3
+revision = int(pathlib.Path("/run/netosd.ready").read_text())
+with sqlite3.connect("/var/lib/netos/netos.db") as db:
+    assert db.execute("SELECT id FROM revisions WHERE state='active'").fetchall() == [(revision,)]
+PY
+test "$(curl -kfsS --max-time 10 https://127.0.0.1:8443/api/ping)" = '{"ok":true,"service":"netos"}'
+echo 'Debian12 activation failure and retry: SQLite, service, readiness and API PASS'
+GUEST
+
 guest 'cat >/tmp/netos-system.test && chmod 700 /tmp/netos-system.test' < "$system_test"
 guest 'sudo env NETOS_PACKAGE_CGROUP=/sys/fs/cgroup/system.slice/netosd.service/packages /tmp/netos-system.test -test.v -test.run "^Test(PackageCancellationStopsDetachedChild|ExecTimeoutStopsDescendants)$"'

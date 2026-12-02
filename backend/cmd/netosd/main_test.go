@@ -351,6 +351,50 @@ func TestLoadOrBootstrapDoesNotHideCorruptLatestRevision(t *testing.T) {
 	}
 }
 
+func TestStartupRequiresRecordedActiveRevision(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "netos.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Default()
+	id, err := st.CreateRevision(cfg, "test", "startup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TRIGGER reject_active BEFORE UPDATE OF state ON revisions WHEN NEW.state='active' BEGIN SELECT RAISE(ABORT, 'activation refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+	logger := &testLogger{}
+	start := func(revision int64) error {
+		return applyStartupRevision(context.Background(), st, apply.NewEngine(logger, false), cfg, revision, false, logger)
+	}
+	if err := start(id); err == nil || !strings.Contains(err.Error(), "activation refused") {
+		t.Errorf("startup despite failed activation: %v", err)
+	}
+	if _, err := st.ActiveRevision(); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("active after refused write: %v", err)
+	}
+	if err := start(id + 1); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("startup with missing revision: %v", err)
+	}
+	if _, err := db.Exec("DROP TRIGGER reject_active"); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(id); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := st.ActiveRevision(); err != nil || active.ID != id {
+		t.Fatalf("active after retry: %v, %v", active, err)
+	}
+}
+
 func TestCLIOutputAndSubsystemRegistration(t *testing.T) {
 	cfg := config.Default()
 	for _, artifact := range renderableArtifacts {

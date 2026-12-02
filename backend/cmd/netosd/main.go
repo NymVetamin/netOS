@@ -259,37 +259,8 @@ func main() {
 
 	// Применение при старте подтверждения не требует: подтверждать некому.
 	logger.Infof("применяю конфигурацию (ревизия %d)", revID)
-	transitioned := false
-	if rev, err := st.Revision(revID); err == nil && rev.State != store.StateActive {
-		if err := st.SetRevisionState(revID, store.StateApplying); err != nil {
-			log.Fatalf("не удалось пометить ревизию применяемой: %v", err)
-		}
-		transitioned = true
-	}
-	if transitioned {
-		if _, err := engine.Apply(ctx, cfg, revID, false); err != nil {
-			_ = st.SetRevisionState(revID, store.StateRolledBack)
-			log.Fatalf("применение не удалось: %v", err)
-		}
-		if err := st.MarkActive(revID); err != nil {
-			logger.Warnf("не удалось пометить ревизию активной: %v", err)
-		}
-		logger.Infof("конфигурация применена")
-	} else {
-		// Эту ревизию уже подтвердили. Недоступный провайдер, VPN-сервер или
-		// вынутый адаптер не повод оставить роутер без панели.
-		degraded, err := engine.ApplyStartup(ctx, cfg)
-		if err == nil && *applyNow {
-			err = degraded
-		}
-		if err != nil {
-			log.Fatalf("применение не удалось: %v", err)
-		}
-		if degraded != nil {
-			logger.Errorf("конфигурация применена не полностью: %v", degraded)
-		} else {
-			logger.Infof("конфигурация применена")
-		}
+	if err := applyStartupRevision(ctx, st, engine, cfg, revID, *applyNow, logger); err != nil {
+		log.Fatal(err)
 	}
 	if *applyNow {
 		printSummary(cfg)
@@ -553,6 +524,42 @@ func panelAddresses(cfg *config.Config) []string {
 		addrs = append(addrs, cfg.System.Hostname)
 	}
 	return addrs
+}
+
+func applyStartupRevision(ctx context.Context, st *store.Store, engine *apply.Engine, cfg *config.Config, revID int64, applyNow bool, logger apply.Logger) error {
+	rev, err := st.Revision(revID)
+	if err != nil {
+		return fmt.Errorf("чтение стартовой ревизии %d: %w", revID, err)
+	}
+	if rev.State != store.StateActive {
+		if err := st.SetRevisionState(revID, store.StateApplying); err != nil {
+			return fmt.Errorf("не удалось пометить ревизию применяемой: %w", err)
+		}
+		if _, err := engine.Apply(ctx, cfg, revID, false); err != nil {
+			_ = st.SetRevisionState(revID, store.StateRolledBack)
+			return fmt.Errorf("применение не удалось: %v", err)
+		}
+		if err := st.MarkActive(revID); err != nil {
+			return fmt.Errorf("не удалось пометить ревизию %d активной: %w", revID, err)
+		}
+		logger.Infof("конфигурация применена")
+	} else {
+		// Эту ревизию уже подтвердили. Недоступный провайдер, VPN-сервер или
+		// вынутый адаптер не повод оставить роутер без панели.
+		degraded, err := engine.ApplyStartup(ctx, cfg)
+		if err == nil && applyNow {
+			err = degraded
+		}
+		if err != nil {
+			return fmt.Errorf("применение не удалось: %v", err)
+		}
+		if degraded != nil {
+			logger.Errorf("конфигурация применена не полностью: %v", degraded)
+		} else {
+			logger.Infof("конфигурация применена")
+		}
+	}
+	return nil
 }
 
 func loadOrBootstrap(ctx context.Context, st *store.Store, runner system.Runner, logger apply.Logger) (*config.Config, int64, error) {
