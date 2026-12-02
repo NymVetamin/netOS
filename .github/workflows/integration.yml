@@ -162,6 +162,11 @@ jobs:
             -run '^TestNetwork(ExternalRepairAndFailureRecovery|LatestExternalArchives)$' -count=1 -json \
             | tee "$RUNNER_TEMP/archives.jsonl" | jq -rj '.Output // empty'
 
+      - name: Проверить канал с локальным сервером OpenConnect
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        working-directory: backend
+        run: bash ../scripts/tests/openconnect-lifecycle.sh
+
       - name: Проверить установление IKEv2 и маршрут клиента в ядре
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash
@@ -175,7 +180,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cd "$RUNNER_TEMP"
-          for file in restore history wifi storage services components xray archives ikev2; do
+          for file in restore history wifi storage services components xray archives ikev2 openconnect; do
             if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
           done > dedicated.jsonl
           cd "$GITHUB_WORKSPACE"
