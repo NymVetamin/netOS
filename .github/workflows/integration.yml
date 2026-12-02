@@ -37,6 +37,7 @@ jobs:
           cache-dependency-path: backend/go.sum
 
       - name: зависимости стенда
+        id: prepare
         run: |
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ppp pppoe ifupdown iproute2 systemd-timesyncd nftables iputils-ping iperf3
@@ -70,6 +71,7 @@ jobs:
             | tee "$RUNNER_TEMP/host-events.jsonl" | jq -rj '.Output // empty'
 
       - name: Восстановление, обслуживание и планирование с systemd
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash
         working-directory: backend
         run: |
@@ -79,6 +81,7 @@ jobs:
             | tee "$RUNNER_TEMP/restore.jsonl" | jq -rj '.Output // empty'
 
       - name: Недельная история и нагрузка SQLite
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash
         working-directory: backend
         run: |
@@ -87,6 +90,7 @@ jobs:
             | tee "$RUNNER_TEMP/history.jsonl" | jq -rj '.Output // empty'
 
       - name: Wi-Fi с настоящими hostapd и iw
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash
         working-directory: backend
         run: |
@@ -100,6 +104,7 @@ jobs:
             | tee "$RUNNER_TEMP/wifi.jsonl" | jq -rj '.Output // empty'
 
       - name: UUID накопителей и настоящее монтирование
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash
         working-directory: backend
         run: |
