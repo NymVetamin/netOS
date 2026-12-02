@@ -1,4 +1,5 @@
 package	test	expected
+internal/subsys/vpnservers	TestIntegrationIKEv2EAPAndXFRM	Клиент IKEv2 устанавливает EAP-сессию и передаёт трафик через XFRM; повтор применения сохраняет службу
 internal/api	TestXrayProfilesRealConnections	Клиент из экспортированного профиля передаёт запрос через работающий Xray
 internal/subsys/channels	TestIntegrationXrayLifecycle	Канал Xray работает через настоящий интерфейс и переживает переименование
 internal/subsys/socks	TestSocksRealXray	SOCKS передаёт трафик через запущенный Xray

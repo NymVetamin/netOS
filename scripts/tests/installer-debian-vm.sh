@@ -269,7 +269,7 @@ NETOS_FIREWALL_SNAPSHOT="$test_root/firewall.snapshot" go -C "$repo/backend" tes
 for pkg in system eventlog; do
     guest "cat >/tmp/netos-$pkg.test && chmod 700 /tmp/netos-$pkg.test" < "$RUNNER_TEMP/netos-$pkg.test"
     go tool test2json -p "$module/internal/$pkg" ssh "${ssh_args[@]}" debian@127.0.0.1 \
-        "sudo env NETOS_JOURNAL_LINUX_TEST=1 NETOS_PACKAGE_CGROUP=/sys/fs/cgroup/system.slice/netosd.service/packages /tmp/netos-$pkg.test -test.v=test2json -test.run '^Test(PackageCancellationStopsDetachedChild|ExecTimeoutStopsDescendants|JournalHistoryLinux)$'" \
+        "sudo env NETOS_JOURNAL_LINUX_TEST=1 NETOS_PACKAGE_CGROUP=/sys/fs/cgroup/system.slice/netosd.service/packages /tmp/netos-$pkg.test -test.v=test2json -test.run '^Test(PackageCancellationStopsDetachedChild|ExecTimeoutStopsDescendants|JournalHistoryLinux|SSHJournalLinuxTrustedOrigin)$'" \
         | tee -a "$RUNNER_TEMP/debian-system.jsonl" | jq -rj '.Output // empty' || system_failed=1
 done
 if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then

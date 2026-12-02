@@ -162,11 +162,20 @@ jobs:
             -run '^TestNetwork(ExternalRepairAndFailureRecovery|LatestExternalArchives)$' -count=1 -json \
             | tee "$RUNNER_TEMP/archives.jsonl" | jq -rj '.Output // empty'
 
+      - name: Проверить установление IKEv2 и маршрут клиента в ядре
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        working-directory: backend
+        run: |
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq charon-cmd freeradius
+          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 "$(command -v go)" test ./internal/subsys/vpnservers \
+            -run '^TestIntegrationIKEv2EAPAndXFRM$' -count=1 -json > "$RUNNER_TEMP/ikev2.jsonl"
+
       - name: Сверка результатов systemd, истории и сетевых служб
         if: ${{ !cancelled() }}
         run: |
           cd "$RUNNER_TEMP"
-          for file in restore history wifi storage services components xray archives; do
+          for file in restore history wifi storage services components xray archives ikev2; do
             if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
           done > dedicated.jsonl
           cd "$GITHUB_WORKSPACE"
