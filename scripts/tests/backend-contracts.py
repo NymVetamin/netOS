@@ -10,6 +10,23 @@ contract = dict(package="internal/example", test="TestRestore", expected="restor
 
 
 class ContractTest(unittest.TestCase):
+    def test_comparison_accounts_for_removed_and_still_open_scenarios(self):
+        compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "compare-go-audits.py"))["compare"]
+        def report(states):
+            return dict(sha="a" * 40, os="Linux", arch="x86_64", counts=Counter(states.values()),
+                        inventory=[dict(package="p", test=k, status=v) for k, v in states.items()])
+        old = report(dict(a="PASS", b="PASS", c="FAIL", d="SKIP", e="FAIL"))
+        new = report(dict(a="PASS", b="FAIL", c="PASS", d="NOT RUN", f="SKIP"))
+        groups = compare(old, new)["changes"]
+        self.assertEqual({key: [r["test"] for r in rows] for key, rows in groups.items()},
+                         dict(added=["f"], removed=["e"], regressed=["b"], now_passing=["c"], still_open=["d"]))
+        self.assertEqual(groups["still_open"][0]["before"], "SKIP")
+        self.assertEqual(groups["still_open"][0]["after"], "NOT RUN")
+        with self.assertRaises(ValueError):
+            compare(old, {**new, "arch": "arm64"})
+        with self.assertRaises(ValueError):
+            compare(old, {**new, "counts": {}})
+
     def test_apply_stage_needs_its_named_scenario(self):
         check = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-go-results.py"))["stage_results"]
         stage = {**contract, "stage": "restore"}

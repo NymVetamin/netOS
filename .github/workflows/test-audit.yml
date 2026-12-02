@@ -38,3 +38,35 @@ jobs:
           name: go-audit-${{ github.sha }}
           path: ${{ runner.temp }}/go-audit.json
           if-no-files-found: error
+      - name: Сравнить с предыдущим завершённым аудитом этой ветки
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          test -s go-audit.json
+          start=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          previous=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/test-audit.yml/runs" \
+            -f branch="$GITHUB_REF_NAME" -f status=completed -f created="<$start" -F per_page=1 \
+            --jq '.workflow_runs[] | [.id, .head_sha] | @tsv')
+          if [[ -z "$previous" ]]; then
+            jq -n --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '{status:"no_previous_run",current_run:$run,current_sha:$sha}' > go-changes.json
+            exit 0
+          fi
+          read -r run sha <<< "$previous"
+          available=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" -f name="go-audit-$sha" --jq '[.artifacts[] | select(.expired == false)] | length')
+          if [[ "$available" == 0 ]]; then
+            jq -n --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --arg prev "$run" --arg prevsha "$sha" \
+              '{status:"previous_report_unavailable",current_run:$run,current_sha:$sha,previous_run:$prev,previous_sha:$prevsha}' > go-changes.json
+            exit 0
+          fi
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n "go-audit-$sha" -D previous-go
+          jq -e --arg sha "$sha" '.sha == $sha' previous-go/go-audit.json
+          python3 "$GITHUB_WORKSPACE/scripts/compare-go-audits.py" previous-go/go-audit.json go-audit.json go-changes.json \
+            --previous-run "$run" --current-run "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: go-changes-${{ github.sha }}
+          path: ${{ runner.temp }}/go-changes.json
+          if-no-files-found: error
