@@ -39,7 +39,7 @@ jobs:
       - name: зависимости стенда
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ppp pppoe ifupdown iproute2 systemd-timesyncd
+          sudo apt-get install -y -qq ppp pppoe ifupdown iproute2 systemd-timesyncd nftables iputils-ping
           # Пакеты компонентов netOS (каталог в config/catalog.go), которые
           # нужны тестам VPN, каналов и политик: без них тесты пропускаются
           # или падают на отсутствующей утилите.
@@ -132,7 +132,8 @@ jobs:
           while IFS=$'\t' read -r dir test expected; do
             pattern="^${test%%/*}\$"
             if [[ "$test" == */* ]]; then pattern+="/^${test#*/}\$"; fi
-            sudo --preserve-env=PATH env NETOS_INTEGRATION=1 unshare --net --mount \
+            sudo --preserve-env=PATH unshare --net --mount env NETOS_INTEGRATION=1 \
+              NETOS_TEST_NETWORK_NAMESPACE=1 NETOS_TEST_INTERFACE_NAMESPACE=1 NETOS_WOL_TEST=1 NETOS_TEST_KEA_NETLINK=1 \
               "$go" test "./$dir" -run "$pattern" -count=1 -json </dev/null \
               | tee -a "$RUNNER_TEMP/netns.jsonl" | jq -rj '.Output // empty' || failed="$failed $test"
           done < <(tail -n +2 ../docs/linux-netns-contracts.tsv)

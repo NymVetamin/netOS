@@ -22,3 +22,12 @@ internal/api	TestIntegrationSharedWireGuardStatus/wireguard	API показыва
 internal/system	TestIntegrationWireGuardAppArmor	Операции WireGuard учитывают профиль AppArmor
 internal/subsys/vpnservers	TestIntegrationWireGuardExitGuardRestore	Защита выхода через WireGuard восстанавливается
 internal/subsys/channels	TestIntegrationWireGuardPeerChannel	Канал через peer WireGuard проводит трафик
+internal/api	TestDiagnosticAddressesNative	Список адресов в API совпадает с состоянием ядра после добавления, переименования и удаления интерфейса
+internal/api	TestWakeLinuxPacket	Запрос Wake-on-LAN доставляет ожидаемый Ethernet-кадр через порт, мост и VLAN
+internal/api	TestWakeLinuxRequestScaling	Запросы Wake-on-LAN к последнему сегменту успешно выполняются при 5 и 500 интерфейсах
+internal/runtime	TestRealtimeCountersKernelEquivalence	Счётчики трафика совпадают с данными ядра
+internal/subsys/channels	TestChannelRouteRepairKernel	После повреждения маршрутов канала ядро получает ожидаемое состояние
+internal/subsys/channels	TestFallbackResolverKernel	При отказе и восстановлении каналов ядро выбирает ожидаемый запасной маршрут
+internal/subsys/services	TestKeaNetlinkRealEventsAndCancellation	Наблюдатель Kea получает изменения интерфейсов через netlink и завершает подписку при отмене
+internal/system	TestChannelRouteStateKernel	Чтение таблицы ядра различает состояния маршрута канала
+internal/system	TestNFTSetCountersKernel	Счётчики набора nftables отражают пакеты, переданные через loopback
