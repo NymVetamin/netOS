@@ -137,11 +137,36 @@ jobs:
             "$(command -v go)" test ./internal/subsys/components -run '^Test(IntegrationCatalogAvailabilityCost|LiveComponentActivationRollback)$' -count=1 -json \
             | tee "$RUNNER_TEMP/components.jsonl" | jq -rj '.Output // empty'
 
+      - name: Панель, каналы, SOCKS и серверы с Xray
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        working-directory: backend
+        run: |
+          archive="$RUNNER_TEMP/Xray-linux-64.zip"
+          curl -fLsS --retry 3 https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip -o "$archive"
+          echo "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  $archive" | sha256sum -c -
+          unzip -p "$archive" xray > "$RUNNER_TEMP/xray"
+          sudo install -m 755 "$RUNNER_TEMP/xray" /usr/local/bin/xray
+          sudo mkdir -p /var/lib/netos
+          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_TEST_XRAY=/usr/local/bin/xray NETOS_XRAY_TEST_BINARY=/usr/local/bin/xray \
+            "$(command -v go)" test -p 1 ./internal/api ./internal/subsys/{channels,socks,vpnservers} \
+            -run '^Test(XrayProfilesRealConnections|IntegrationXrayLifecycle|SocksRealXray|SocksApplyRealXrayValidation|IntegrationXrayServerRename|PolicyBlockRealXray)$' \
+            -count=1 -json > "$RUNNER_TEMP/xray.jsonl"
+
+      - name: Проверить официальные архивы и восстановление компонентов
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        working-directory: backend
+        run: |
+          NETOS_NETWORK_INTEGRATION=1 go test ./internal/subsys/components \
+            -run '^TestNetwork(ExternalRepairAndFailureRecovery|LatestExternalArchives)$' -count=1 -json \
+            | tee "$RUNNER_TEMP/archives.jsonl" | jq -rj '.Output // empty'
+
       - name: Сверка результатов systemd, истории и сетевых служб
         if: ${{ !cancelled() }}
         run: |
           cd "$RUNNER_TEMP"
-          for file in restore history wifi storage services components; do
+          for file in restore history wifi storage services components xray archives; do
             if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
           done > dedicated.jsonl
           cd "$GITHUB_WORKSPACE"

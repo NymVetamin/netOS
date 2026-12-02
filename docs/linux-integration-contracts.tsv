@@ -1,4 +1,12 @@
 package	test	expected
+internal/api	TestXrayProfilesRealConnections	Клиент из экспортированного профиля передаёт запрос через работающий Xray
+internal/subsys/channels	TestIntegrationXrayLifecycle	Канал Xray работает через настоящий интерфейс и переживает переименование
+internal/subsys/socks	TestSocksRealXray	SOCKS передаёт трафик через запущенный Xray
+internal/subsys/socks	TestSocksApplyRealXrayValidation	Применение проверяет конфигурацию реальным бинарником Xray
+internal/subsys/vpnservers	TestIntegrationXrayServerRename	Переименование работающего Xray-сервера сохраняет доступ клиента
+internal/subsys/vpnservers	TestPolicyBlockRealXray	Работающий Xray соблюдает правила блокировки трафика
+internal/subsys/components	TestNetworkExternalRepairAndFailureRecovery	Повреждённые официальные компоненты восстанавливаются, сбой обновления сохраняет корректное владение и допускает повтор
+internal/subsys/components	TestNetworkLatestExternalArchives	Текущие официальные архивы Xray и dnsproxy для amd64 и arm64 соответствуют контрольным суммам и архитектуре
 internal/subsys/services	TestDHCPArmorPackageProfileRoundTrip	Реальные профили Kea проходят разбор после повторного применения и восстанавливаются побайтно
 internal/subsys/components	TestIntegrationCatalogAvailabilityCost	Снимки dpkg и systemd правильно учитывают доступность заголовков ядра и регистрируют число команд и время
 internal/subsys/components	TestLiveComponentActivationRollback	При отказе новой версии служба запускается с восстановленным бинарником
