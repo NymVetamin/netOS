@@ -68,7 +68,7 @@ def summarize(directory, sha, run, workflows, version):
         data = report("go-audit")
         groups["go"] = {"missing_sources": data.get("missing_sources", [])}
         for name, field, key in (("apply", "apply_stages", "stage"), ("components", "components", "component"),
-                                 ("http-writes", "http_writes", "operation")):
+                                 ("http-writes", "http_writes", "operation"), ("http-reads", "http_reads", "operation")):
             record(name, ((r[key], r["status"]) for r in data.get(field, [])), expected_groups[name])
         for row in data["inventory"]:
             yield row["package"] + "/" + row["test"], row["status"]
@@ -132,12 +132,13 @@ def summarize(directory, sha, run, workflows, version):
             yield "served panel files", "PASS" if assets == data["assets_sha256"] else "FAIL"
         yield "browser session", "PASS" if data["status"] == "PASS" and data["page_errors"] == 0 else "FAIL"
 
-    with (ROOT / "docs/http-contracts.tsv").open(encoding="utf-8") as file:
-        writes = {r["method"] + " " + r["pattern"] for r in csv.DictReader(file, delimiter="\t")
-                  if r["method"] not in {"GET", "HEAD", "OPTIONS"}}
     expected_groups = {"apply": registry("apply-contracts.tsv", "stage"),
                        "components": registry("component-contracts.tsv", "component"),
-                       "http-writes": writes}
+                       "http-writes": set(), "http-reads": set()}
+    with (ROOT / "docs/http-contracts.tsv").open(encoding="utf-8") as file:
+        for route in csv.DictReader(file, delimiter="\t"):
+            group = "http-reads" if route["method"] in {"GET", "HEAD", "OPTIONS"} else "http-writes"
+            expected_groups[group].add(route["method"] + " " + route["pattern"])
     record("go", go())
     for name in expected_groups:
         if name not in groups:

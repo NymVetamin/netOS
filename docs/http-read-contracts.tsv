@@ -1,0 +1,45 @@
+operation	layer	package	test	expected
+GET /api/ping	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Ответ содержит имя netos и признак готовности
+GET /api/session	HTTP	internal/api	TestOwnHintsPreferenceAuthenticationAndIsolation	В сессии видна сохранённая настройка подсказок её владельца
+GET /api/panel-users	HTTP	internal/api	TestPanelPasswordLimitsAreUniform	Созданный оператор отображается со своей ролью и правами
+GET /api/certificates	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Без менеджера сертификатов возвращается пустой массив
+GET /api/vpn-servers/{id}/certificate	обработчик	internal/api	TestVPNServerCertificateLifecycle	Выдаётся сертификат выбранного VPN-сервера
+GET /api/vpn-servers/{id}/certificates	обработчик	internal/api	TestOCProfileExplicitAdminExportAndRedaction	Список показывает выданные и ожидающие профили без паролей
+GET /api/vpn-servers/{id}/peers/{peer}/certificate/{action}	обработчик	internal/api	TestOCProfileExplicitAdminExportAndRedaction	После отзыва недоступны пароль и экспорт PKCS#12
+GET /api/vpn-servers/{id}/peers/{peer}/profile	обработчик	internal/api	TestVPNProfileRetainedAcrossStoreReloadAndRedactedEdits	Клиентский профиль сохраняется после повторного открытия хранилища и правки скрытых данных
+GET /api/vpn-servers/{id}/peers/{peer}/xray-profile	обработчик	internal/api	TestXrayProfileAfterReloadAndAuthorization	Экспорт учитывает права и сохранённую конфигурацию Xray
+GET /api/vpn-servers/{id}/clients	данные	internal/api	TestVPNClientTelemetry	Телеметрия WireGuard сопоставляется с настроенными клиентами
+GET /api/config	HTTP	internal/api	TestAdministratorsHaveIndependentDrafts	Каждый администратор получает собственный черновик
+GET /api/revisions	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Запрос с лимитом доступен вошедшему администратору и возвращает no-store
+GET /api/revisions/{id}	обработчик	internal/api	TestRestoreRevisionReadFailureAndRetry	При недоступной базе чтение ревизии возвращает ошибку сервера
+GET /api/catalog	HTTP	internal/api	TestCatalogReturnsMetadataAndIndependentLiveStates	Метаданные каталога и текущие состояния компонентов возвращаются раздельно
+GET /api/components/updates	HTTP	internal/api	TestComponentCheckHTTPConflictAndRetry	Снимок отражает выполняющуюся проверку и версию после повтора
+GET /api/storage/devices	HTTP	internal/api	TestStorageDevicesHTTPFailureAndRecovery	После сбоя lsblk возвращается 503, повтор различает доступный и системный разделы
+GET /api/status	обработчик	internal/api	TestDashboardOverviewIsOptInAndPermissionScoped	Обзор выдаётся только по запросу и при наличии прав
+GET /api/logs	обработчик	internal/api	TestLogsLongPollWakesOnlyForItsTopic	Долгий запрос пробуждается при событии выбранной темы
+GET /api/ddns/status	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Без контроллера DDNS возвращается явный признак отключения
+GET /api/vpn-endpoint	данные	internal/api	TestVPNEndpointSuggestion	Для адреса VPN учитываются DDNS, публичный WAN и внешний адрес
+GET /api/statistics	обработчик	internal/api	TestStatisticsStrictQueryValidationAndFiltering	Недопустимые параметры статистики отклоняются
+GET /api/statistics/clients	обработчик	internal/api	TestClientStatisticsPointsOptOut	Детальные точки клиентской статистики можно исключить из ответа
+GET /api/statistics/realtime	обработчик	internal/api	TestRealtimeWaitsForNextSharedSnapshot	Запрос ожидает следующий общий снимок
+GET /api/statistics/realtime/history	права	internal/api	TestSecondHistoryUsesStatisticsPermissions	Чтение разрешено по правам панели мониторинга или трафика
+GET /api/maintenance/status	HTTP	internal/api	TestMaintenanceRoutesCompleteLifecycle	Запрос состояния обслуживания принимается во время штатного сценария администратора
+GET /api/backups	HTTP	internal/api	TestReadOnlyRoutesAndKeypairHandlers	Без службы обслуживания возвращается 503
+GET /api/backups/{name}	HTTP	internal/api	TestMaintenanceRoutesCompleteLifecycle	Скачивание возвращает байты архива, после удаления возвращается 404
+GET /api/socks/status	HTTP	internal/api	TestSocksHTTPConfiguredAndRunning	Ответ различает конфигурацию и фактическую активность службы
+GET /api/maintenance/releases	данные	internal/api	TestReleaseListAndErrors	Источник отбирает стабильные версии и сообщает ошибки внешнего сервиса
+GET /api/clients	обработчик	internal/api	TestObservationHandlersReturnLiveData	В ответе присутствует MAC наблюдаемого клиента
+GET /api/interfaces	обработчик	internal/api	TestObservationHandlersReturnLiveData	При наличии данных временного sysfs обработчик возвращает успешный ответ
+GET /api/wifi/hardware	HTTP	internal/api	TestWiFiHardwareAuthenticatedRoutes	Доступ к сведениям об оборудовании учитывает права текущей сессии
+GET /api/interfaces/{name}/modes	обработчик	internal/api	TestPortModesPhysicalReadOnly	Чтение возможностей физического порта не меняет его настройки
+GET /api/leases	обработчик	internal/api	TestObservationHandlersReturnLiveData	Список аренд содержит адрес устройства из файла DHCP
+GET /api/arp	обработчик	internal/api	TestObservationHandlersReturnLiveData	В таблице соседей виден наблюдаемый MAC
+GET /api/routes	обработчик	internal/api	TestObservationHandlersDoNotHideCollectorFailures	Ошибка чтения маршрутов не выдаётся за успешный ответ
+GET /api/dns/blocklists/status	данные	internal/subsys/services	TestDNSBlocklistFreshFetchFailureKeepsOtherSourcesAndReportsError	Ошибка одного источника отражена в сохранённом состоянии списков
+GET /api/diagnostics/tools	обработчик	internal/api	TestDiagnosticAddressesNative	Список интерфейсов совпадает с состоянием изолированной сети Linux
+GET /api/diagnostics/connections	данные	internal/api	TestConnectionFiltersAndPagination	Фильтрация и пагинация сохраняют общее число найденных соединений
+GET /api/diagnostics/current	обработчик	internal/api	TestCaptureCurrentOwnership	Активный захват доступен только владельцу
+GET /api/diagnostics/jobs/{id}	обработчик	internal/api	TestDiagnosticLinuxLifecycle	После запуска наблюдается завершение реальной задачи в Linux
+GET /api/diagnostics/jobs/{id}/capture	обработчик	internal/api	TestDiagnosticPermissionsAndOwnership	Владелец получает байты захвата, чужой запрос получает 404
+GET /api/render	обработчик	internal/api	TestRenderListFollowsChosenDaemons	Список конфигураций зависит от выбранных демонов
+GET /api/render/{kind}	обработчик	internal/api	TestDiagnosticArtifactsHideSecretsWithoutChangingConfiguration	Диагностический вывод скрывает секреты, исходная конфигурация сохраняется
