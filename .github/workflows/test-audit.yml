@@ -1,0 +1,38 @@
+name: test-audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+  linux:
+    uses: ./.github/workflows/integration.yml
+  awg:
+    uses: ./.github/workflows/amneziawg-integration.yml
+  audit:
+    needs: [ci, linux, awg]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Скачать отчёты текущего запуска
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for name in backend-contracts linux-integration linux-netns linux-awg; do
+            gh run download "$GITHUB_RUN_ID" -n "$name-$GITHUB_SHA" -D "$RUNNER_TEMP/go-results"
+          done
+      - name: Сверить результаты на одном SHA
+        run: |
+          python3 scripts/audit-go-results.py "$GITHUB_SHA" "$RUNNER_TEMP/go-results" "$RUNNER_TEMP/go-audit.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: go-audit-${{ github.sha }}
+          path: ${{ runner.temp }}/go-audit.json
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 import json
 import runpy
 import unittest
+from collections import Counter
 from pathlib import Path
 
 
@@ -9,6 +10,30 @@ contract = dict(package="internal/example", test="TestRestore", expected="restor
 
 
 class ContractTest(unittest.TestCase):
+    def test_same_revision_audit(self):
+        audit = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-go-results.py"))
+        base = dict(package="p", test="TestOne", status="SKIP", skipped_subtests=["two"])
+        def verify(child, outcome="PASS", sha="abc", mandatory=False):
+            reports, required = {}, {}
+            for name in audit["SOURCES"]:
+                row = {**base, "expected": "result", "status": outcome}
+                if name == "backend-contracts":
+                    row = {**base}
+                    if mandatory:
+                        row["expected"] = "ordinary contract"
+                elif name == "linux-awg":
+                    row["test"] += "/" + child
+                required[name] = {(row["package"], row["test"])} if "expected" in row else set()
+                reports[name] = dict(sha=sha if name == "linux-awg" else "abc", os="Linux", arch="x86_64",
+                                     inventory=[row], counts=Counter([row["status"]]))
+            return audit["reconcile"]("abc", reports, required)["inventory"][0]["status"]
+        self.assertEqual(verify("two"), "PASS")
+        self.assertEqual(verify("other"), "SKIP")
+        self.assertEqual(verify("two", mandatory=True), "SKIP")
+        self.assertEqual(verify("two", outcome="FAIL"), "FAIL")
+        with self.assertRaises(ValueError):
+            verify("two", sha="wrong")
+
     def test_terminal_evidence(self):
         cases = [
             ([], "NOT RUN"),

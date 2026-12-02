@@ -9,6 +9,7 @@
 name: integration
 
 on:
+  workflow_call:
   workflow_dispatch:
   schedule:
     # Раз в неделю: этого достаточно, чтобы заметить, что обновление pppd или
