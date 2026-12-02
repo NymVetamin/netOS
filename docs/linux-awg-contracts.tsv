@@ -1,4 +1,9 @@
 package	test	expected
+internal/subsys/components	TestIntegrationAmneziaWGPartialInstallOwnership	После отказа postinst сохраняется учёт частично установленных пакетов, восстановление допускает повтор
+internal/subsys/components	TestIntegrationAmneziaWGMultiarchIdentity	Собственная архитектура правильно определяется при установке и удалении пакета
+internal/subsys/components	TestIntegrationAmneziaWGMultiarchIdentity/existing-foreign=false	Установка и удаление правильно работают без прежней установки иностранной архитектуры
+internal/subsys/components	TestIntegrationAmneziaWGMultiarchIdentity/existing-foreign=true	Установка и удаление сохраняют прежний пакет другой архитектуры
+internal/subsys/components	TestIntegrationAmneziaWGCleanupRetry	После отказа блокировки apt повтор завершает удаление и сохраняет посторонние пакеты
 internal/subsys/channels	TestIntegrationAmneziaWGRollback	После отказа применения и отката канал восстанавливает параметры ядра и снова передаёт трафик
 internal/subsys/vpnservers	TestIntegrationWireGuardServerHandshake	Клиент WireGuard устанавливает соединение с сервером и передаёт трафик
 internal/subsys/vpnservers	TestIntegrationAmneziaWGServerHandshake	Клиент AmneziaWG устанавливает соединение с сервером и передаёт трафик
