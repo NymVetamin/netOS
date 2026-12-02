@@ -1,4 +1,7 @@
 package	test	expected
+internal/subsys/services	TestDHCPArmorPackageProfileRoundTrip	Реальные профили Kea проходят разбор после повторного применения и восстанавливаются побайтно
+internal/subsys/components	TestIntegrationCatalogAvailabilityCost	Снимки dpkg и systemd правильно учитывают доступность заголовков ядра и регистрируют число команд и время
+internal/subsys/components	TestLiveComponentActivationRollback	При отказе новой версии служба запускается с восстановленным бинарником
 internal/subsys/vpnservers	TestIntegrationL2TPStopLeavesNoFailedUnit	После остановки L2TP его unit удалён и systemd не считает службу упавшей
 internal/subsys/services	TestDHCPProviderSyntax	Установленные dhcpd и kea-dhcp4 принимают сгенерированные конфигурации
 internal/subsys/services	TestIntegrationDnsmasqReverseOutsideNarrowLAN	Реальный dnsmasq разрешает обратные запросы за границей локальной подсети через upstream

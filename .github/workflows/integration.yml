@@ -120,15 +120,28 @@ jobs:
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base dnsutils isc-dhcp-server kea-dhcp4-server
           for tool in dnsmasq dig dhcpd kea-dhcp4; do command -v "$tool"; done
-          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_DNSMASQ_INTEGRATION=1 \
-            "$(command -v go)" test ./internal/subsys/services -run '^Test(DHCPProviderSyntax|IntegrationDnsmasqReverseOutsideNarrowLAN)$' -count=1 -json \
+          sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_DNSMASQ_INTEGRATION=1 NETOS_APPARMOR_PROFILE_FIXTURE=/etc/apparmor.d \
+            "$(command -v go)" test ./internal/subsys/services -run '^Test(DHCPProviderSyntax|DHCPArmorPackageProfileRoundTrip|IntegrationDnsmasqReverseOutsideNarrowLAN)$' -count=1 -json \
             | tee "$RUNNER_TEMP/services.jsonl" | jq -rj '.Output // empty'
+
+      - name: Снимки каталога и откат обновления работающей службы
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        working-directory: backend
+        run: |
+          marker=/run/netos-disposable-apt-test
+          test ! -e "$marker"
+          trap 'sudo rm -f "$marker"' EXIT
+          echo 'disposable apt test' | sudo tee "$marker" >/dev/null
+          sudo --preserve-env=PATH env NETOS_CATALOG_MEASURE=1 NETOS_COMPONENT_UPGRADE_LIVE=1 \
+            "$(command -v go)" test ./internal/subsys/components -run '^Test(IntegrationCatalogAvailabilityCost|LiveComponentActivationRollback)$' -count=1 -json \
+            | tee "$RUNNER_TEMP/components.jsonl" | jq -rj '.Output // empty'
 
       - name: Сверка результатов systemd, истории и сетевых служб
         if: ${{ !cancelled() }}
         run: |
           cd "$RUNNER_TEMP"
-          for file in restore history wifi storage services; do
+          for file in restore history wifi storage services components; do
             if [ -f "$file.jsonl" ]; then cat "$file.jsonl"; fi
           done > dedicated.jsonl
           cd "$GITHUB_WORKSPACE"
