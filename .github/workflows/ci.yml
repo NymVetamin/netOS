@@ -226,7 +226,18 @@ jobs:
 
       - name: тесты панели
         working-directory: web
-        run: npm test
+        env:
+          NODE_OPTIONS: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/test-results.mjs --test-reporter-destination=${{ runner.temp }}/node-tests.json
+        run: |
+          npm test
+          jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .status == "PASS"' "$RUNNER_TEMP/node-tests.json"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: node-tests-${{ github.sha }}
+          path: ${{ runner.temp }}/node-tests.json
+          if-no-files-found: error
 
       - name: Обязательные сценарии панели в браузере
         run: |
