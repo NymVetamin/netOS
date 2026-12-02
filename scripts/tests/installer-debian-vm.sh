@@ -18,14 +18,13 @@ trap cleanup EXIT
 cd "$test_root"
 arch=$(dpkg --print-architecture)
 asset="netosd-linux-$arch"
-image="debian-12-genericcloud-$arch.qcow2"
-base=https://cloud.debian.org/images/cloud/bookworm/latest
-curl -fSL --retry 3 "$base/$image" -o "$image"
-curl -fSL --retry 3 "$base/SHA512SUMS" -o SHA512SUMS
-awk -v image="$image" '$2 == image' SHA512SUMS > image.sha512
-test -s image.sha512
-sha512sum -c image.sha512
-cat image.sha512
+read -r image_path expected_digest < <(awk -v arch="$arch" '$1 == arch {print $2, $3}' "$repo/scripts/tests/debian-images.tsv")
+image=${image_path##*/}
+curl -fSL --retry 3 "https://cloud.debian.org/images/cloud/bookworm/$image_path" -o "$image"
+image_sum=$(sha512sum "$image")
+echo "$image_sum"
+[[ "${image_sum%% *}" == "$expected_digest" ]]
+echo "image_sha512=${image_sum%% *}" >> "$GITHUB_OUTPUT"
 qemu-img create -f qcow2 -F qcow2 -b "$test_root/$image" guest.qcow2 12G
 ssh-keygen -q -t ed25519 -N '' -f key
 cat > user-data <<EOF

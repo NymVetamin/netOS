@@ -143,6 +143,7 @@ jobs:
           FROM_CI: ${{ inputs.use_ci_artifact || false }}
           UPGRADE: ${{ inputs.upgrade_from_v01 || false }}
           UPGRADE_RETRY: ${{ steps.guest.outputs.upgrade_retry }}
+          IMAGE_SHA512: ${{ steps.guest.outputs.image_sha512 }}
           UNINSTALL: ${{ steps.guest.outputs.uninstall }}
           UNINSTALL_RETRY: ${{ steps.guest.outputs.uninstall_retry }}
           UNINSTALL_REBOOT: ${{ steps.guest.outputs.uninstall_reboot }}
@@ -158,8 +159,8 @@ jobs:
             --arg outcome "$OUTCOME" --arg guest "Debian 12 ${ASSET##*-}" --argjson ci "$FROM_CI" \
             --arg retry "$UPGRADE_RETRY" --arg uninstall "$UNINSTALL" --arg restore "$BACKUP_RESTORE" \
             --arg version "$EXPECTED_VERSION" --arg conflict "$SCHEDULED_CONFLICT" --arg uninstall_retry "$UNINSTALL_RETRY" --arg reboot "$UNINSTALL_REBOOT" \
-            --arg recovery "$UNINSTALL_RECOVERY" \
-            '{sha:$sha,run_id:$run,sha256:$digest,version:$version,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,outcome:$outcome,upgrade_retry:$retry,uninstall:$uninstall,uninstall_retry:$uninstall_retry,uninstall_reboot:$reboot,uninstall_recovery:$recovery,backup_restore:$restore,scheduled_conflict:$conflict}' > debian-result.json
+            --arg recovery "$UNINSTALL_RECOVERY" --arg image "$IMAGE_SHA512" \
+            '{sha:$sha,run_id:$run,sha256:$digest,version:$version,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,image_sha512:$image,outcome:$outcome,upgrade_retry:$retry,uninstall:$uninstall,uninstall_retry:$uninstall_retry,uninstall_reboot:$reboot,uninstall_recovery:$recovery,backup_restore:$restore,scheduled_conflict:$conflict}' > debian-result.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:

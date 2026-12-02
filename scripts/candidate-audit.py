@@ -66,6 +66,8 @@ def summarize(directory, sha, run, workflows, version):
     groups = {}
     hashes = {}
     assets = {}
+    with (ROOT / "scripts/tests/debian-images.tsv").open(encoding="utf-8") as file:
+        image_hashes = {r["arch"]: r["sha512"] for r in csv.DictReader(file, delimiter="\t")}
 
     def report(name, filename=None):
         path = directory / f"{name}-{sha}" / ((filename or name) + ".json")
@@ -157,7 +159,9 @@ def summarize(directory, sha, run, workflows, version):
         if (data["run_id"] != run or data["version"] != version or data["guest"] != "Debian 12 " + arch or data["ci_artifact"] is not True
                 or data["sha256"] != hashes[arch] or data["previous_sha256"] != (PREVIOUS[arch] if upgrade else "")):
             raise ValueError("guest build, run or previous release mismatch")
-        groups[name] = {"outcome": data["outcome"], "retry": data["upgrade_retry"]}
+        if data.get("image_sha512") != image_hashes[arch]:
+            raise ValueError("guest Debian image mismatch")
+        groups[name] = {"outcome": data["outcome"], "retry": data["upgrade_retry"], "image_sha512": data["image_sha512"]}
         if data["upgrade_retry"] != "" and not (
             upgrade and data["outcome"] == "failure" and data["upgrade_retry"] in ("success", "failure")
         ):

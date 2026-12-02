@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -87,6 +88,11 @@ class CandidateAuditTest(unittest.TestCase):
 
     def test_guest_requires_same_binary_run_and_first_attempt(self):
         workflows = {key: {"result": "success"} for key in ("ci", "linux", "awg", "audit")}
+        with Path(__file__).with_name("debian-images.tsv").open(encoding="utf-8") as file:
+            images = {r["arch"]: r["sha512"] for r in csv.DictReader(file, delimiter="\t")}
+        self.assertEqual(set(images), {"amd64", "arm64"})
+        for digest in images.values():
+            self.assertRegex(digest, r"^[0-9a-f]{128}$")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             path = root / "netosd-linux-amd64"
@@ -95,7 +101,7 @@ class CandidateAuditTest(unittest.TestCase):
             binary.write_bytes(b"candidate")
             directory = root / "debian-upgrade-sha"
             directory.mkdir()
-            data = dict(sha="sha", run_id="1", version="v1", guest="Debian 12 amd64", ci_artifact=True,
+            data = dict(sha="sha", run_id="1", version="v1", guest="Debian 12 amd64", ci_artifact=True, image_sha512=images["amd64"],
                         sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                         previous_sha256=audit["PREVIOUS"]["amd64"], outcome="success", upgrade_retry="", backup_restore="PASS", uninstall_recovery="PASS")
             def result():
@@ -116,6 +122,10 @@ class CandidateAuditTest(unittest.TestCase):
             invalid = {"report": "INVALID", "debian-upgrade": "NOT RUN", "CLI backup and restore": "NOT RUN", "uninstall after missing gateway": "NOT RUN"}
             self.assertEqual(result()["open"], invalid)
             data["version"] = "v1"
+            for value in (None, images["arm64"]):
+                data["image_sha512"] = value
+                self.assertEqual(result()["open"], invalid)
+            data["image_sha512"] = images["amd64"]
             for retry in ("success", "failure"):
                 data["upgrade_retry"] = retry
                 self.assertEqual(result()["open"], {"debian-upgrade": "INVALID", "CLI backup and restore": "NOT RUN", "uninstall after missing gateway": "NOT RUN"})
@@ -146,7 +156,7 @@ class CandidateAuditTest(unittest.TestCase):
             (arm / arm.name).write_bytes(b"candidate")
             guest = root / "debian-result-arm64-sha"
             guest.mkdir()
-            arm_data = {**clean_data, "guest": "Debian 12 arm64"}
+            arm_data = {**clean_data, "guest": "Debian 12 arm64", "image_sha512": images["arm64"]}
             for value, expected in ((None, "NOT RUN"), ("FAIL", "FAIL"), ("PASS", "PASS")):
                 if value:
                     arm_data["scheduled_conflict"] = value
