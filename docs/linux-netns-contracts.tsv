@@ -1,0 +1,24 @@
+package	test	expected
+internal/subsys/firewall	TestIntegrationAnnotationConfirmation	Изменение аннотации сохраняет ожидаемое поведение подтверждения
+internal/subsys/firewall	TestIntegrationBridgeIPv6Suppression	Подавление IPv6 на мосту действует в ядре
+internal/subsys/routing	TestIntegrationChannelRouteLifecycle	Маршрут через канал следует его жизненному циклу
+internal/subsys/monitor	TestIntegrationClientAccountingExit	Учёт клиентского трафика учитывает выходной интерфейс
+internal/subsys/firewall	TestIntegrationClientPolicyPreservesRouterAccess	Политика клиента сохраняет доступ к самому роутеру
+internal/subsys/qos	TestIntegrationClientRateAndCeilRepair	После дрейфа восстанавливаются скорость и потолок клиента
+internal/subsys/qos	TestIntegrationPartialClientApply	Частичное применение QoS обновляет состояние клиента
+internal/subsys/policy	TestIntegrationDisabledPolicyPreservesActiveSet	Отключённая политика сохраняет набор активной политики
+internal/subsys/firewall	TestIntegrationIPTVRulesSurviveSaveAndHealth	Правила IPTV переживают сохранение и проверку состояния
+internal/subsys/firewall	TestIntegrationIPv6PassthroughFilter	IPv6-фильтр применяется к трафику passthrough
+internal/subsys/firewall	TestIntegrationInternetBlock	Блокировка интернета действует на клиентский трафик
+internal/subsys/vpnservers	TestIntegrationL2TPCleanupWriteFailure	При отказе записи в ходе очистки L2TP возвращается ошибка
+internal/subsys/netiface	TestIntegrationL2TPGatewayDeadlineAndRetry	Поиск шлюза L2TP ограничен по времени и допускает повтор
+internal/subsys/channels	TestIntegrationL2TPIPsecChannel	Канал L2TP использует настроенную защиту IPsec
+internal/eventlog	TestIntegrationLinkWatchOverflow	Наблюдатель обрабатывает переполнение очереди событий
+internal/subsys/firewall	TestIntegrationLongPortPackets	Длинный список портов сохраняет правила обработки пакетов
+internal/api	TestIntegrationMACFilterValidation	API проверяет форматы MAC-адреса для фильтра
+internal/subsys/channels	TestIntegrationOpenConnectP12	Канал OpenConnect использует сертификат PKCS#12
+internal/subsys/firewall	TestIntegrationPolicyBlock	Блокирующая политика применяется к пакетам
+internal/api	TestIntegrationSharedWireGuardStatus/wireguard	API показывает состояние выбранного WireGuard peer
+internal/system	TestIntegrationWireGuardAppArmor	Операции WireGuard учитывают профиль AppArmor
+internal/subsys/vpnservers	TestIntegrationWireGuardExitGuardRestore	Защита выхода через WireGuard восстанавливается
+internal/subsys/channels	TestIntegrationWireGuardPeerChannel	Канал через peer WireGuard проводит трафик

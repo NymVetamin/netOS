@@ -42,20 +42,24 @@ def report(contracts, events, discovered=()):
     for line in events:
         event = json.loads(line)
         package = event.get("Package")
-        name, _, subtest = event.get("Test", "").partition("/")
+        name = event.get("Test", "")
         action = event["Action"]
         if not name:
             if action == "pass":
                 finished.add(package)
             elif action in {"start", "fail"}:
                 finished.discard(package)
-        result = results.get((package, name))
-        if result is None:
+        if action not in {"pass", "fail", "skip"}:
             continue
-        if action in {"fail", "skip"} or (action == "pass" and not subtest):
-            result["outcomes"].add(action)
-        if action == "skip" and subtest:
-            result.setdefault("skipped_subtests", []).append(subtest)
+        candidate = name
+        while candidate:
+            result = results.get((package, candidate))
+            if result is not None:
+                if action != "pass" or candidate == name:
+                    result["outcomes"].add(action)
+                if action == "skip" and candidate != name:
+                    result.setdefault("skipped_subtests", []).append(name[len(candidate) + 1:])
+            candidate = candidate.rpartition("/")[0]
     rows = []
     for (package, test), result in results.items():
         outcomes = result["outcomes"]

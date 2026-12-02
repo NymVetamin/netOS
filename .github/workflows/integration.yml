@@ -27,8 +27,6 @@ jobs:
     # пространстве имён машины, — поэтому прогон разделён на два шага. Тест,
     # требующий изоляции и не попавший в список, упадёт в первом шаге с
     # «refusing host namespace», а не будет молча пропущен.
-    env:
-      ISOLATED: "^(TestIntegrationAnnotationConfirmation|TestIntegrationBridgeIPv6Suppression|TestIntegrationChannelRouteLifecycle|TestIntegrationClientAccountingExit|TestIntegrationClientPolicyPreservesRouterAccess|TestIntegrationClientRateAndCeilRepair|TestIntegrationPartialClientApply|TestIntegrationDisabledPolicyPreservesActiveSet|TestIntegrationIPTVRulesSurviveSaveAndHealth|TestIntegrationIPv6PassthroughFilter|TestIntegrationInternetBlock|TestIntegrationL2TPCleanupWriteFailure|TestIntegrationL2TPGatewayDeadlineAndRetry|TestIntegrationL2TPIPsecChannel|TestIntegrationLinkWatchOverflow|TestIntegrationLongPortPackets|TestIntegrationMACFilterValidation|TestIntegrationOpenConnectP12|TestIntegrationPolicyBlock|TestIntegrationSharedWireGuardStatus|TestIntegrationWireGuardAppArmor|TestIntegrationWireGuardExitGuardRestore|TestIntegrationWireGuardPeerChannel)$"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -63,8 +61,10 @@ jobs:
         run: |
           # Пакеты используют сеть одного хоста и пересекающиеся тестовые IP.
           # Параллельный go test заставляет их менять маршруты друг друга.
+          isolated=$(awk -F '\t' 'NR>1 {sub(/\/.*/, "", $2); print $2}' ../docs/linux-netns-contracts.tsv | paste -sd '|')
+          test -n "$isolated"
           sudo --preserve-env=PATH env NETOS_INTEGRATION=1 \
-            "$(command -v go)" test -p 1 ./internal/subsys/... -run "PPPoE|Integration" -skip "$ISOLATED" -v
+            "$(command -v go)" test -p 1 ./internal/subsys/... -run "PPPoE|Integration" -skip "^($isolated)$" -count=1 -v
 
       - name: ошибки запуска после раннего отказа restore
         shell: bash
@@ -116,6 +116,7 @@ jobs:
 
       - name: интеграционные тесты в изолированном пространстве имён
         if: ${{ !cancelled() }}
+        shell: bash
         working-directory: backend
         # Каждому тесту — своё пространство имён: тесты создают одни и те же
         # интерфейсы, монтируют /sys и заменяют таблицы iptables целиком, и в
@@ -125,20 +126,31 @@ jobs:
           # Root использует свой кэш модулей; внутри unshare сети уже нет.
           sudo --preserve-env=PATH "$go" mod download
           failed=""
-          for test in $(printf '%s' "$ISOLATED" | sed 's/^^(//; s/)\$$//' | tr '|' ' '); do
-            dir=$(grep -rl --include='*_test.go' "^func $test(" internal | xargs -r dirname | sort -u)
-            if [ "$(printf '%s\n' "$dir" | grep -c .)" != 1 ]; then
-              echo "::error::$test: ожидался ровно один пакет, найдено: $dir"
-              failed="$failed $test"
-              continue
-            fi
+          while IFS=$'\t' read -r dir test expected; do
+            pattern="^${test%%/*}\$"
+            if [[ "$test" == */* ]]; then pattern+="/^${test#*/}\$"; fi
             sudo --preserve-env=PATH env NETOS_INTEGRATION=1 unshare --net --mount \
-              "$go" test "./$dir" -run "^$test\$" -count=1 -v || failed="$failed $test"
-          done
+              "$go" test "./$dir" -run "$pattern" -count=1 -json </dev/null \
+              | tee -a "$RUNNER_TEMP/netns.jsonl" | jq -rj '.Output // empty' || failed="$failed $test"
+          done < <(tail -n +2 ../docs/linux-netns-contracts.tsv)
           if [ -n "$failed" ]; then
             echo "::error::упали:$failed"
             exit 1
           fi
+
+      - name: Verify isolated network scenarios
+        if: ${{ !cancelled() }}
+        run: |
+          touch "$RUNNER_TEMP/netns.jsonl"
+          python3 scripts/backend-contracts.py "$RUNNER_TEMP/netns.jsonl" "$RUNNER_TEMP/linux-netns.json" \
+            --contracts docs/linux-netns-contracts.tsv --sha "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-netns-${{ github.sha }}
+          path: ${{ runner.temp }}/linux-netns.json
+          if-no-files-found: error
 
       # Отказ «Permission denied» у root почти всегда означает LSM, а не права
       # файла. Без этого журнала причину падения на раннере не установить.

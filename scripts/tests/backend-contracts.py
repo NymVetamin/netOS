@@ -30,6 +30,15 @@ class ContractTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker["report"](rows, [])
 
+    def test_exact_subtest_needs_its_own_result(self):
+        required = {**contract, "test": "TestRestore/selected"}
+        package = checker["MODULE"] + contract["package"]
+        def result(names):
+            events = [json.dumps(dict(Package=package, Test=name, Action="pass")) for name in names]
+            return checker["report"]([required], events)[0]["status"]
+        self.assertEqual(result(["TestRestore/other", "TestRestore", ""]), "NOT RUN")
+        self.assertEqual(result(["TestRestore/selected", "TestRestore", ""]), "PASS")
+
     def test_listed_test_missing_from_filtered_run(self):
         package = checker["MODULE"] + contract["package"]
         listed = checker["discovered_tests"]([json.dumps(dict(Package=package, Action="output", Output="TestExtra\n"))])
