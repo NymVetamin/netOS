@@ -125,8 +125,9 @@ GUEST
     guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_PHASE=seed python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
     modes=(upgrade repeat)
 fi
-for mode in "${modes[@]}"; do
-    guest "sudo env EXPECTED_SHA=$digest MODE=$mode bash -s" <<'GUEST'
+upgrade_failed=0
+install_guest() {
+    guest "sudo env EXPECTED_SHA=$digest EXPECTED_PREVIOUS=${previous_digest:-} MODE=$1 bash -s" <<'GUEST'
 set -euo pipefail
 # The installer prints credentials; keep its complete log inside the guest.
 (
@@ -158,6 +159,7 @@ if ! NETOS_BINARY_URL="http://10.0.2.2:18080/netosd-linux-$(dpkg --print-archite
         packages=$(sed -n 's/^Ошибка: не удалось установить пакеты: //p' "/root/install-$MODE.log" | tail -1)
         if [[ "$packages" =~ ^[a-z0-9][a-z0-9+.-]*(\ [a-z0-9][a-z0-9+.-]*)*$ ]]; then
             read -ra package_list <<< "$packages"
+            dns_failed=0
             for attempt in original qemu_dns; do
                 if [[ "$attempt" == qemu_dns ]]; then
                     device=$(ip -4 route show default | awk 'NR==1 {for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}')
@@ -165,10 +167,16 @@ if ! NETOS_BINARY_URL="http://10.0.2.2:18080/netosd-linux-$(dpkg --print-archite
                 fi
                 if LC_ALL=C timeout 60 apt-get --download-only --no-remove -o Acquire::Retries=0 -y install "${package_list[@]}" >"/root/apt-$attempt.log" 2>&1; then
                     echo "Upgrade dependency download $attempt PASS"
+                    if [[ "$attempt" == qemu_dns && "$dns_failed" == 1 ]]; then
+                        test "$(sha256sum /usr/local/bin/netosd | cut -d' ' -f1)" = "$EXPECTED_PREVIOUS"
+                        test ! -e /var/lib/netos-package-state/pending
+                        exit 75
+                    fi
                 else
                     echo "Upgrade dependency download $attempt failed ($?)"
                     if grep -Eq 'Temporary failure resolving|Could not resolve' "/root/apt-$attempt.log"; then
                         echo "APT reported DNS resolution failure"
+                        if [[ "$attempt" == original ]]; then dns_failed=1; fi
                     fi
                 fi
             done
@@ -183,8 +191,22 @@ test -s /run/netosd.ready
 test "$(curl -kfsS --max-time 10 https://127.0.0.1:8443/api/ping)" = '{"ok":true,"service":"netos"}'
 echo "Debian12 $MODE install: SHA, service, readiness and API PASS"
 GUEST
+}
+for mode in "${modes[@]}"; do
+    failure=0
+    install_guest "$mode" || failure=$?
+    if (( failure )); then
+        if [[ "$mode" != upgrade || "$failure" != 75 ]]; then exit "$failure"; fi
+        upgrade_failed=1
+        echo 'upgrade_retry=failure' >> "$GITHUB_OUTPUT"
+        guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_PHASE=verify python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
+        install_guest upgrade-retry
+    fi
     if [[ "${NETOS_UPGRADE_FROM_V01:-false}" == true ]]; then
         guest 'sudo env NETOS_DISPOSABLE_INSTALLER_VM=1 NETOS_UPGRADE_PHASE=verify python3 -' < "$repo/scripts/tests/debian-rollback-client.py"
+        if [[ "$mode" == upgrade && "$upgrade_failed" == 1 ]]; then
+            echo 'upgrade_retry=success' >> "$GITHUB_OUTPUT"
+        fi
     fi
 done
 
@@ -251,4 +273,4 @@ if [[ "${NETOS_CHECK_INSTALLED_UI:-false}" == true ]]; then
     guest 'sudo test ! -e /var/lib/netos/initial-credentials && sudo cat /run/netos-ui-credentials && sudo rm /run/netos-ui-credentials' | PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" \
         "$RUNNER_TEMP/installed-ui/bin/python" "$repo/scripts/tests/debian-panel.py" "$RUNNER_TEMP/installed-pages.json" "$digest"
 fi
-exit "$system_failed"
+exit "$((system_failed || upgrade_failed))"
