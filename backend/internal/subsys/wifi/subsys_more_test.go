@@ -41,7 +41,7 @@ func BenchmarkRadioBridgeHealth(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				runner.commands = runner.commands[:0]
-				if err := s.health(ctx, cfg, 1); err == nil || !strings.Contains(err.Error(), "hostapd") {
+				if err := s.health(ctx, cfg, 1, false); err == nil || !strings.Contains(err.Error(), "hostapd") {
 					b.Fatalf("expected inactive BSS: %v", err)
 				}
 				if len(runner.commands) != n+2 {
@@ -70,6 +70,16 @@ func testWiFiSubsystem(t *testing.T, runner *fakeRunner) *Subsystem {
 	root := t.TempDir()
 	s := New(runner, filepath.Join(root, "state"))
 	s.UnitDir = filepath.Join(root, "units")
+	s.SysClassNet = filepath.Join(root, "net")
+	for _, dev := range []string{"wlan0", "wlan0-n1"} {
+		port := filepath.Join(s.SysClassNet, dev, "brport")
+		if err := os.MkdirAll(port, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(port, "state"), []byte("3"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return s
 }
 

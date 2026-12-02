@@ -94,7 +94,7 @@ func (s *Subsystem) PlanContext(ctx context.Context, old, next *config.Config) (
 	}
 	after := plannedRadios(next)
 	if reflect.DeepEqual(before, after) {
-		if err := s.health(ctx, next, 1); err != nil {
+		if err := s.health(ctx, next, 1, true); err != nil {
 			return []apply.Action{{Subsystem: s.Name(), Kind: "restart", Target: "Wi-Fi", Detail: "исправление расхождения с живыми точками доступа", Disruptive: true}}, nil
 		}
 		return nil, nil
@@ -207,7 +207,7 @@ func (s *Subsystem) applyRadio(ctx context.Context, bridges map[string]networkBr
 			return err
 		}
 	}
-	if s.absentTolerated(ctx, radio, conf, unit) {
+	if s.deviceAbsent(radio) && tolerateAbsent(ctx, radio, conf, unit) {
 		return nil
 	}
 	apReady, info := s.radioRuntimeMatches(ctx, bridges, radio)
@@ -271,10 +271,10 @@ func radioPowerTarget(info, device string) []string {
 func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 	// STP ports need two forward-delay intervals (normally 30 seconds)
 	// after hostapd attaches them. Association alone is not connectivity.
-	return s.health(ctx, cfg, 400)
+	return s.health(ctx, cfg, 400, false)
 }
 
-func (s *Subsystem) health(ctx context.Context, cfg *config.Config, attempts int) error {
+func (s *Subsystem) health(ctx context.Context, cfg *config.Config, attempts int, planning bool) error {
 	radios := enabledRadios(cfg)
 	var bridges map[string]networkBridge
 	if len(radios) > 0 {
@@ -306,7 +306,7 @@ func (s *Subsystem) health(ctx context.Context, cfg *config.Config, attempts int
 		if err != nil || strings.TrimSpace(enabled) != "enabled" {
 			return fmt.Errorf("unit hostapd для %s не включён", radio.Device)
 		}
-		if s.absentTolerated(ctx, radio, conf, unit) {
+		if s.deviceAbsent(radio) && (planning || tolerateAbsent(ctx, radio, conf, unit)) {
 			continue
 		}
 		ready := false
@@ -380,10 +380,7 @@ func (s *Subsystem) deviceAbsent(radio config.WiFiRadio) bool {
 	return os.IsNotExist(err)
 }
 
-func (s *Subsystem) absentTolerated(ctx context.Context, radio config.WiFiRadio, conf, unit []byte) bool {
-	if !s.deviceAbsent(radio) {
-		return false
-	}
+func tolerateAbsent(ctx context.Context, radio config.WiFiRadio, conf, unit []byte) bool {
 	return apply.Tolerate(apply.ForLink(ctx, radioKey(radio, conf, unit)), fmt.Errorf("Wi-Fi-адаптер %s отсутствует", radio.Device))
 }
 

@@ -31,19 +31,19 @@ func TestHealthWaitsForEverySSIDBridgePort(t *testing.T) {
 	for _, device := range []string{"wlan0", "wlan0-n1"} {
 		for _, state := range []string{"0", "1", "2", "4"} {
 			writeState(device, state)
-			if err := s.health(context.Background(), cfg, 1); err == nil {
+			if err := s.health(context.Background(), cfg, 1, false); err == nil {
 				t.Fatalf("AP with %s bridge state %s was declared ready", device, state)
 			}
 		}
 		writeState(device, "3\n")
 	}
-	if err := s.health(context.Background(), cfg, 1); err != nil {
+	if err := s.health(context.Background(), cfg, 1, false); err != nil {
 		t.Fatalf("forwarding AP rejected: %v", err)
 	}
 	if err := os.Remove(filepath.Join(s.SysClassNet, "wlan0-n1", "brport", "state")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.health(context.Background(), cfg, 1); err == nil {
+	if err := s.health(context.Background(), cfg, 1, false); err == nil {
 		t.Fatal("AP with unreadable bridge state was declared ready")
 	}
 }

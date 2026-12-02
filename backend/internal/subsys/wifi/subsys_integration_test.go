@@ -118,6 +118,11 @@ func TestIntegrationHostapdLifecycle(t *testing.T) {
 	if enabled, err := runner.Run(ctx, "systemctl", "is-enabled", unitName(second)); err != nil || strings.TrimSpace(enabled) != "enabled" {
 		t.Fatalf("absent adapter unit: %s %v", enabled, err)
 	}
+	unrelated := missing
+	unrelated.System.Hostname = "changed"
+	if result, err := engine.Apply(ctx, &unrelated, 1, true); err != nil || result.NeedsConfirm {
+		t.Fatalf("unrelated change with absent radio: %+v %v", result, err)
+	}
 	changedPower := missing
 	changedPower.WiFi = append([]config.WiFiRadio(nil), missing.WiFi...)
 	changedPower.WiFi[0].TxPower++

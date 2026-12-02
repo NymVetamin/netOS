@@ -63,7 +63,7 @@ func TestEscapedSSIDApplyPlanHealthAndRetry(t *testing.T) {
 	}
 	correct := runner.outputs["iw dev wlan0 info"]
 	runner.outputs["iw dev wlan0 info"] = strings.Replace(correct, `Home\x5cLab`, `Wrong`, 1)
-	if s.health(ctx, cfg, 1) == nil {
+	if s.health(ctx, cfg, 1, false) == nil {
 		t.Fatal("actual SSID drift ignored")
 	}
 	runner.commands = nil

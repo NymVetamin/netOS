@@ -39,14 +39,21 @@ func TestAbsentAdapterDoesNotBlockUnrelatedChanges(t *testing.T) {
 	}
 	next := wifiConfig()
 	next.System.Hostname = "other"
-	if _, err := e.Apply(context.Background(), next, 2, false); err != nil {
-		t.Fatalf("unrelated change rejected: %v", err)
+	if actions, err := e.Plan(next); err != nil || len(actions) != 0 {
+		t.Fatalf("unrelated change plans Wi-Fi work: %+v %v", actions, err)
+	}
+	if result, err := e.Apply(context.Background(), next, 2, true); err != nil || result.NeedsConfirm {
+		t.Fatalf("unrelated change: %+v %v", result, err)
 	}
 	if elapsed := time.Since(started); elapsed > 10*time.Second {
 		t.Fatalf("waited for absent adapter: %s", elapsed)
 	}
 	if !runner.enabled {
 		t.Fatal("hostapd unit is not left enabled for the adapter's return")
+	}
+	runner.enabled = false
+	if actions, err := e.Plan(next); err != nil || !apply.NeedsConfirmation(actions) {
+		t.Fatalf("disabled unit missing from plan: %+v %v", actions, err)
 	}
 
 	before := s.Unready(context.Background(), next)
