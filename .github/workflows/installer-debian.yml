@@ -17,6 +17,9 @@ on:
       use_ci_artifact:
         type: boolean
         required: true
+      candidate_version:
+        type: string
+        default: ''
       upgrade_from_v01:
         type: boolean
         default: false
@@ -30,6 +33,7 @@ jobs:
     runs-on: ${{ inputs.arm64 && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     env:
       ASSET: ${{ inputs.arm64 && 'netosd-linux-arm64' || 'netosd-linux-amd64' }}
+      EXPECTED_VERSION: ${{ inputs.use_ci_artifact && inputs.candidate_version || format('qa-{0}', github.sha) }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -59,6 +63,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" -n "$ASSET" -D "$RUNNER_TEMP"
+      - name: Проверить версию устанавливаемого бинарника на его архитектуре
+        run: |
+          chmod +x "$RUNNER_TEMP/$ASSET"
+          test "$("$RUNNER_TEMP/$ASSET" -version)" = "netOS $EXPECTED_VERSION"
       - name: Собрать системные тесты гостя
         working-directory: backend
         run: |
@@ -143,7 +151,8 @@ jobs:
           jq -n --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" --arg run "$GITHUB_RUN_ID" --arg previous "${previous%% *}" \
             --arg outcome "$OUTCOME" --arg guest "Debian 12 ${ASSET##*-}" --argjson ci "$FROM_CI" \
             --arg retry "$UPGRADE_RETRY" \
-            '{sha:$sha,run_id:$run,sha256:$digest,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,outcome:$outcome,upgrade_retry:$retry}' > debian-result.json
+            --arg version "$EXPECTED_VERSION" \
+            '{sha:$sha,run_id:$run,sha256:$digest,version:$version,ci_artifact:$ci,previous_sha256:$previous,guest:$guest,outcome:$outcome,upgrade_retry:$retry}' > debian-result.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:

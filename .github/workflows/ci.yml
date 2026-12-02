@@ -6,6 +6,9 @@ on:
       check_upgrade:
         type: boolean
         default: false
+      candidate_version:
+        type: string
+        default: ''
   push:
     branches: [master]
   pull_request:
@@ -127,6 +130,8 @@ jobs:
   # релизный, — с фронтендом внутри и без CGO.
   binary:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -150,18 +155,33 @@ jobs:
           cache-dependency-path: backend/go.sum
 
       - name: сборка бинарников
+        id: build
         working-directory: backend
         env:
           CGO_ENABLED: "0"
           GOOS: linux
+          CANDIDATE_VERSION: ${{ inputs.candidate_version }}
         run: |
+          version=${CANDIDATE_VERSION:-}
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ -z "$version" || "$version" == "$GITHUB_REF_NAME" ]]
+            version=$GITHUB_REF_NAME
+          fi
+          if [[ -n "$version" ]]; then
+            [[ "$version" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]]
+            flags="-s -w -X main.version=$version"
+          else
+            version="dev-${GITHUB_SHA::7}"
+            flags="-X main.version=$version"
+          fi
           mkdir -p ../dist
           for arch in amd64 arm64; do
             GOARCH=$arch go build \
               -trimpath \
-              -ldflags "-X main.version=dev-${GITHUB_SHA::7}" \
+              -ldflags "$flags" \
               -o "../dist/netosd-linux-$arch" ./cmd/netosd
           done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - run: python3 scripts/browser-contracts.py --assets > "$RUNNER_TEMP/panel-assets.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -190,6 +210,7 @@ jobs:
       contents: read
     with:
       use_ci_artifact: true
+      candidate_version: ${{ needs.binary.outputs.version }}
 
   debian_candidate:
     if: inputs.check_upgrade
@@ -207,6 +228,7 @@ jobs:
       contents: read
     with:
       use_ci_artifact: true
+      candidate_version: ${{ needs.binary.outputs.version }}
       arm64: ${{ matrix.arm64 }}
       upgrade_from_v01: ${{ matrix.upgrade }}
 

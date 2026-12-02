@@ -2,6 +2,11 @@ name: test-audit
 
 on:
   workflow_dispatch:
+    inputs:
+      candidate_version:
+        description: Версия для проверки релизной сборки без публикации (на теге берётся имя тега)
+        type: string
+        required: false
 
 permissions:
   actions: read
@@ -12,6 +17,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       check_upgrade: true
+      candidate_version: ${{ inputs.candidate_version }}
   linux:
     uses: ./.github/workflows/integration.yml
   awg:
@@ -81,6 +87,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOWS: ${{ toJSON(needs) }}
+          CANDIDATE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.candidate_version }}
         run: |
           python3 scripts/tests/candidate-audit.py
           mkdir "$RUNNER_TEMP/candidate"
@@ -88,7 +95,7 @@ jobs:
             -p "go-audit-$GITHUB_SHA" -p "node-tests-$GITHUB_SHA" -p "browser-contracts-$GITHUB_SHA" \
             -p "installed-pages-$GITHUB_SHA" -p "debian-result-*" -p "debian-upgrade-*" || download_failed=1
           python3 scripts/candidate-audit.py "$RUNNER_TEMP/candidate" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
-            "$WORKFLOWS" "$RUNNER_TEMP/candidate-audit.json"
+            "$WORKFLOWS" "${CANDIDATE_VERSION:-dev-${GITHUB_SHA::7}}" "$RUNNER_TEMP/candidate-audit.json"
           exit "${download_failed:-0}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}

@@ -20,7 +20,7 @@ def registry(name, key):
         return {row[key] for row in csv.DictReader(file, delimiter="\t")}
 
 
-def summarize(directory, sha, run, workflows):
+def summarize(directory, sha, run, workflows, version):
     groups = {}
     hashes = {}
     assets = {}
@@ -84,7 +84,7 @@ def summarize(directory, sha, run, workflows):
 
     def guest(name, arch, upgrade):
         data = report(name, "debian-result")
-        if (data["run_id"] != run or data["guest"] != "Debian 12 " + arch or data["ci_artifact"] is not True
+        if (data["run_id"] != run or data["version"] != version or data["guest"] != "Debian 12 " + arch or data["ci_artifact"] is not True
                 or data["sha256"] != hashes[arch] or data["previous_sha256"] != (PREVIOUS[arch] if upgrade else "")):
             raise ValueError("guest build, run or previous release mismatch")
         groups[name] = {"outcome": data["outcome"], "retry": data["upgrade_retry"]}
@@ -113,15 +113,15 @@ def summarize(directory, sha, run, workflows):
     record("installed-pages", panel())
     record("workflows", ((name, {"success": "PASS", "failure": "FAIL"}.get(workflows[name]["result"], "NOT RUN"))
                          for name in ("ci", "linux", "awg", "audit")))
-    return dict(sha=sha, run_id=run, sha256=hashes, groups=groups,
+    return dict(sha=sha, run_id=run, version=version, sha256=hashes, groups=groups,
                 status="FAIL" if any(g["open"] for g in groups.values()) else "PASS")
 
 
 if __name__ == "__main__":
-    directory, sha, run, workflows, output = sys.argv[1:]
+    directory, sha, run, workflows, version, output = sys.argv[1:]
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != sha:
         sys.exit("checkout does not match candidate")
-    result = summarize(Path(directory), sha, run, json.loads(workflows))
+    result = summarize(Path(directory), sha, run, json.loads(workflows), version)
     Path(output).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for name, group in result["groups"].items():
         print(name, group["passed"], "/", group["total"], group["open"])

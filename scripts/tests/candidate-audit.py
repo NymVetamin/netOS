@@ -20,16 +20,19 @@ class CandidateAuditTest(unittest.TestCase):
             binary.write_bytes(b"candidate")
             directory = root / "debian-upgrade-sha"
             directory.mkdir()
-            data = dict(sha="sha", run_id="1", guest="Debian 12 amd64", ci_artifact=True,
+            data = dict(sha="sha", run_id="1", version="v1", guest="Debian 12 amd64", ci_artifact=True,
                         sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                         previous_sha256=audit["PREVIOUS"]["amd64"], outcome="success", upgrade_retry="")
             def result():
                 (directory / "debian-result.json").write_text(json.dumps(data))
-                summary = audit["summarize"](root, "sha", "1", workflows)
+                summary = audit["summarize"](root, "sha", "1", workflows, "v1")
                 self.assertEqual(summary["status"], "FAIL")
                 self.assertEqual(summary["groups"]["node"]["open"], {"report": "NOT RUN"})
                 return summary["groups"]["debian-upgrade"]
             self.assertEqual(result()["passed"], 1)
+            data["version"] = "v2"
+            self.assertEqual(result()["open"], {"report": "INVALID"})
+            data["version"] = "v1"
             data.update(outcome="failure", upgrade_retry="success")
             self.assertEqual(result()["open"], {"debian-upgrade": "FAIL"})
             binary.write_bytes(b"other")
