@@ -71,7 +71,7 @@ charon {
 }
 include /etc/strongswan.d/*.conf
 
-# --- /var/lib/netos/generated/netos-ikev2-ch3\swanctl.conf ---
+# --- /var/lib/netos/generated/netos-ikev2-ch3/swanctl.conf ---
 connections {
   netos-ch3 {
     version = 2
@@ -110,7 +110,7 @@ secrets {
   }
 }
 
-# --- /var/lib/netos/generated/netos-ikev2-ch3\strongswan.conf ---
+# --- /var/lib/netos/generated/netos-ikev2-ch3/strongswan.conf ---
 charon {
   port = 0
   port_nat_t = 0

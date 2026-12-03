@@ -6,6 +6,8 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,7 +15,8 @@ import (
 	"github.com/netos-router/netos/internal/config"
 )
 
-const generatedDir = "/var/lib/netos/generated/"
+// Пути под каталогом netOS (без пробелов) на Windows собираются с обратными слешами.
+var windowsGenerated = regexp.MustCompile(`\\var\\lib\\netos\\generated\\[^\s"]*`)
 
 var updateGolden = flag.Bool("update", false, "перезаписать эталоны testdata/golden")
 
@@ -83,7 +86,9 @@ func renderGoldenCase(t *testing.T, path string) map[string]string {
 		}
 		// Каталог netOS собирается через filepath.Join: на Windows, где тест
 		// запускают разработчики, он печатается с обратными слешами.
-		text = strings.ReplaceAll(text, filepath.FromSlash(generatedDir), generatedDir)
+		if runtime.GOOS == "windows" {
+			text = windowsGenerated.ReplaceAllStringFunc(text, filepath.ToSlash)
+		}
 		out[artifact.ID+".golden"] = text
 	}
 	return out
