@@ -3,10 +3,12 @@
 import csv
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -22,21 +24,30 @@ def run_scenarios(registry, tests, cwd):
         results[name] = dict(expected=row["expected"], status="NOT RUN")
     if not results:
         raise ValueError("empty browser registry")
+    runnable = []
     for name in sorted(tests.keys() | results.keys()):
         if name not in tests:
             results[name]["reason"] = "missing script"
         elif name not in results:
             results[name] = dict(status="NOT RUN", reason="missing registry entry")
         else:
-            start = time.monotonic()
-            try:
-                proc = subprocess.run([sys.executable, tests[name]], cwd=cwd, timeout=300)
-                results[name].update(status="PASS" if proc.returncode == 0 else "FAIL",
-                                     exit_code=proc.returncode)
-            except subprocess.TimeoutExpired:
-                results[name].update(status="FAIL", reason="timeout")
-            results[name]["seconds"] = round(time.monotonic() - start, 2)
+            runnable.append(name)
+            continue
         print(name, results[name]["status"], flush=True)
+
+    def execute(name):
+        start = time.monotonic()
+        try:
+            proc = subprocess.run([sys.executable, tests[name]], cwd=cwd, timeout=300)
+            results[name].update(status="PASS" if proc.returncode == 0 else "FAIL", exit_code=proc.returncode)
+        except subprocess.TimeoutExpired:
+            results[name].update(status="FAIL", reason="timeout")
+        results[name]["seconds"] = round(time.monotonic() - start, 2)
+        print(name, results[name]["status"], flush=True)
+
+    # Scenarios mock the API per page and write distinct screenshots, so they share nothing.
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        list(pool.map(execute, runnable))
     return results
 
 
