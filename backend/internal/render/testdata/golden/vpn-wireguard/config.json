@@ -1,0 +1,30 @@
+{
+  "components": [{"id": "dnsmasq", "installed": true}, {"id": "wireguard", "installed": true}],
+  "interfaces": [
+    {"id": "wan0", "name": "eth0", "type": "physical", "enabled": true},
+    {"id": "lan0", "name": "eth1", "type": "physical", "enabled": true}
+  ],
+  "wans": [
+    {"id": "isp", "index": 1, "name": "Провайдер", "interface": "wan0", "enabled": true, "proto": "dhcp", "metric": 100, "weight": 1}
+  ],
+  "networks": [
+    {"id": "home", "name": "Дом", "interface": "lan0", "router_address": "192.168.1.1/24", "enabled": true, "zone": "lan",
+     "default_channel": "wg",
+     "dhcp_pool": {"enabled": true, "start": "192.168.1.100", "end": "192.168.1.199", "lease_time": 43200}}
+  ],
+  "channels": [
+    {"id": "direct", "index": 0, "name": "Напрямую", "enabled": true, "type": "direct", "mode": "tun", "fail_mode": "block"},
+    {"id": "wg", "index": 1, "name": "Выход WireGuard", "enabled": true, "type": "wireguard", "mode": "tun", "fail_mode": "block",
+     "config": {"address": "10.253.96.2/32", "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                "peer_public_key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=", "endpoint": "198.51.100.7:51820", "allowed_ips": ["0.0.0.0/0"]}}
+  ],
+  "vpn_servers": [
+    {"id": "home-wg", "index": 2, "name": "Удалённый доступ", "enabled": true, "type": "wireguard", "subnet": "10.8.0.1/24", "port": 51820,
+     "config": {"private_key": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA="},
+     "peers": [{"id": "phone", "name": "Телефон", "enabled": true, "address": "10.8.0.2",
+                "credentials": {"public_key": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA="}}]}
+  ],
+  "firewall": {"enabled": true, "nat": [{"id": "nat-wan", "name": "Маскарад", "enabled": true, "system": true, "direction": "source", "interface": "eth0"}]},
+  "dhcp": {"provider": "dnsmasq", "enabled": true, "reservations": []},
+  "dns": {"provider": "dnsmasq", "enabled": true}
+}

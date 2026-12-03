@@ -1,0 +1,29 @@
+{
+  "components": [{"id": "kea", "installed": true}, {"id": "dnsproxy", "installed": true}, {"id": "dnsmasq", "installed": true}, {"id": "pppoe", "installed": true}],
+  "interfaces": [
+    {"id": "wan0", "name": "eth0", "type": "physical", "enabled": true},
+    {"id": "wan1", "name": "eth1", "type": "physical", "enabled": true},
+    {"id": "lan0", "name": "eth2", "type": "physical", "enabled": true}
+  ],
+  "wans": [
+    {"id": "fiber", "index": 1, "name": "Оптика", "interface": "wan0", "enabled": true, "proto": "pppoe",
+     "username": "golden-user", "password": "golden-pass", "metric": 100, "weight": 3, "mtu": 1492},
+    {"id": "backup", "index": 2, "name": "Резерв", "interface": "wan1", "enabled": true, "proto": "dhcp", "metric": 200, "weight": 1}
+  ],
+  "multiwan": {"enabled": true, "mode": "failover", "sticky_connections": true},
+  "networks": [
+    {"id": "home", "name": "Дом", "interface": "lan0", "router_address": "10.0.0.1/24", "enabled": true, "zone": "lan",
+     "dhcp_pool": {"enabled": true, "start": "10.0.0.100", "end": "10.0.0.200", "lease_time": 43200}}
+  ],
+  "firewall": {"enabled": true, "nat": [
+    {"id": "nat-fiber", "name": "Маскарад PPPoE", "enabled": true, "system": true, "direction": "source", "interface": "ppp-fiber"},
+    {"id": "nat-backup", "name": "Маскарад резерва", "enabled": true, "system": true, "direction": "source", "interface": "eth1"},
+    {"id": "web", "name": "Проброс веб-сервера", "enabled": true, "direction": "destination", "interface": "ppp-fiber",
+     "protocol": "tcp", "ext_port": "8080", "dest_ip": "10.0.0.20", "dest_port": "80"}
+  ]},
+  "dhcp": {"provider": "kea", "enabled": true, "reservations": []},
+  "dns": {"provider": "dnsproxy", "enabled": true, "upstreams": [
+    {"id": "dot", "type": "dot", "address": "tls://1.1.1.1", "enabled": true},
+    {"id": "doh", "type": "doh", "address": "https://dns.quad9.net/dns-query", "enabled": true}
+  ]}
+}

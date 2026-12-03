@@ -1,0 +1,32 @@
+{
+  "components": [{"id": "isc-dhcp-server", "installed": true}, {"id": "unbound", "installed": true}, {"id": "hostapd", "installed": true}],
+  "interfaces": [
+    {"id": "wan0", "name": "eth0", "type": "physical", "enabled": true},
+    {"id": "p1", "name": "eth1", "type": "physical", "enabled": true},
+    {"id": "p2", "name": "eth2", "type": "physical", "enabled": true},
+    {"id": "br", "name": "br0", "type": "bridge", "members": ["p1", "p2"], "enabled": true},
+    {"id": "gbr", "name": "br1", "type": "bridge", "members": [], "enabled": true},
+    {"id": "tag", "name": "br0.100", "type": "vlan", "parent": "br", "vlan_id": 100, "enabled": true}
+  ],
+  "wans": [
+    {"id": "isp", "index": 1, "name": "Провайдер", "interface": "wan0", "enabled": true, "proto": "static",
+     "address": "203.0.113.10/24", "gateway": "203.0.113.1", "dns_servers": ["203.0.113.53"], "metric": 100, "weight": 1}
+  ],
+  "networks": [
+    {"id": "home", "name": "Дом", "interface": "br", "router_address": "192.168.10.1/24", "enabled": true, "zone": "lan",
+     "dhcp_pool": {"enabled": true, "start": "192.168.10.50", "end": "192.168.10.150", "lease_time": 86400}},
+    {"id": "iot", "name": "Устройства", "interface": "tag", "router_address": "192.168.100.1/24", "enabled": true, "zone": "lan", "isolated": true,
+     "dhcp_pool": {"enabled": true, "start": "192.168.100.10", "end": "192.168.100.200", "lease_time": 3600}},
+    {"id": "guest", "name": "Гости", "interface": "gbr", "router_address": "192.168.50.1/24", "enabled": true, "zone": "lan", "isolated": true,
+     "dhcp_pool": {"enabled": true, "start": "192.168.50.10", "end": "192.168.50.200", "lease_time": 3600}}
+  ],
+  "wifi": [
+    {"id": "r0", "device": "wlan0", "enabled": true, "band": "2.4", "channel": 6, "width": 20, "country": "RU", "ssids": [
+      {"id": "main", "ssid": "Home", "enabled": true, "security": "wpa2", "password": "golden-pass-1", "network": "home"},
+      {"id": "g", "ssid": "Guest", "enabled": true, "security": "wpa2", "password": "golden-pass-2", "network": "guest", "isolate": true}
+    ]}
+  ],
+  "firewall": {"enabled": true, "nat": [{"id": "nat-wan", "name": "Маскарад", "enabled": true, "system": true, "direction": "source", "interface": "eth0"}]},
+  "dhcp": {"provider": "isc-dhcp-server", "enabled": true, "reservations": [{"id": "printer", "enabled": true, "network": "home", "mac": "02:00:00:00:00:01", "ip": "192.168.10.20", "hostname": "printer"}]},
+  "dns": {"provider": "unbound", "enabled": true, "static_records": [{"id": "nas", "name": "nas.lan", "type": "A", "value": "192.168.10.5"}]}
+}
