@@ -1,0 +1,40 @@
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+
+# --- общее ---
+bind-dynamic
+user=root
+group=root
+
+# --- DNS ---
+port=53
+interface=lo
+listen-address=127.0.0.1
+interface=eth1
+interface=wg-srv1
+interface=pp2-*
+interface=xfrm-srv3
+interface=vpns4*
+no-hosts
+domain-needed
+local=/1.168.192.in-addr.arpa/
+no-resolv
+no-poll
+cache-size=4096
+local=/lan/
+domain=lan
+expand-hosts
+host-record=netos.lan,netos,192.168.1.1
+stop-dns-rebind
+rebind-localhost-ok
+filter-AAAA
+server=1.1.1.1
+server=9.9.9.9
+
+# --- DHCP ---
+dhcp-leasefile=/var/lib/netos/dnsmasq.leases
+dhcp-authoritative
+no-ping
+dhcp-range=set:net-home,192.168.1.100,192.168.1.199,255.255.255.0,43200s
+dhcp-option=tag:net-home,option:router,192.168.1.1
+dhcp-option=tag:net-home,option:dns-server,192.168.1.1
+

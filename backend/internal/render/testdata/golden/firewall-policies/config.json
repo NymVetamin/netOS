@@ -1,0 +1,51 @@
+{
+  "components": [{"id": "dnsmasq", "installed": true}, {"id": "igmpproxy", "installed": true}, {"id": "ipset", "installed": true}, {"id": "xray", "installed": true}],
+  "interfaces": [
+    {"id": "wan0", "name": "eth0", "type": "physical", "enabled": true},
+    {"id": "lan0", "name": "eth1", "type": "physical", "enabled": true},
+    {"id": "gst", "name": "eth2", "type": "physical", "enabled": true}
+  ],
+  "wans": [
+    {"id": "isp", "index": 1, "name": "Провайдер", "interface": "wan0", "enabled": true, "proto": "dhcp", "metric": 100, "weight": 1}
+  ],
+  "networks": [
+    {"id": "home", "name": "Дом", "interface": "lan0", "router_address": "192.168.1.1/24", "enabled": true, "zone": "lan",
+     "dhcp_pool": {"enabled": true, "start": "192.168.1.100", "end": "192.168.1.199", "lease_time": 43200}},
+    {"id": "guest", "name": "Гости", "interface": "gst", "router_address": "192.168.60.1/24", "enabled": true, "zone": "lan", "isolated": true,
+     "dhcp_pool": {"enabled": true, "start": "192.168.60.10", "end": "192.168.60.200", "lease_time": 3600}}
+  ],
+  "clients": [
+    {"id": "kid", "mac": "02:00:00:00:00:11", "name": "Планшет", "network": "home", "blocked": true},
+    {"id": "tv", "mac": "02:00:00:00:00:12", "name": "Телевизор", "network": "home", "down_kbit": 20000, "up_kbit": 2000}
+  ],
+  "policies": [
+    {"id": "deny-net", "name": "Запрет подсети", "enabled": true, "priority": 10, "channel": "block", "dst_ip": "198.51.100.0/24"},
+    {"id": "deny-mac", "name": "Запрет устройства по порту", "enabled": true, "priority": 20, "channel": "block", "src_mac": "02:00:00:00:00:13", "protocol": "tcp", "dst_port": "25"}
+  ],
+  "firewall": {"enabled": true,
+    "rules": [
+      {"id": "sys-loopback", "name": "Локальная петля", "enabled": true, "system": true, "zone": "global", "flow": "in", "action": "accept", "interface": "lo", "log": false},
+      {"id": "sys-established-in", "name": "Ответы", "enabled": true, "system": true, "zone": "global", "flow": "in", "action": "accept", "conn_state": "established,related", "log": false},
+      {"id": "sys-established-fwd", "name": "Ответы клиентам", "enabled": true, "system": true, "zone": "global", "flow": "forward", "action": "accept", "conn_state": "established,related", "log": false},
+      {"id": "sys-ssh", "name": "SSH", "enabled": true, "system": true, "zone": "global", "flow": "in", "action": "accept", "protocol": "tcp", "dst_port": "22", "log": false},
+      {"id": "sys-panel", "name": "Панель", "enabled": true, "system": true, "zone": "global", "flow": "in", "action": "accept", "protocol": "tcp", "dst_port": "80,8443", "log": false},
+      {"id": "sys-dhcp", "name": "DHCP", "enabled": true, "system": true, "zone": "lan", "flow": "in", "action": "accept", "protocol": "udp", "dst_port": "67", "log": false},
+      {"id": "sys-dns-udp", "name": "DNS", "enabled": true, "system": true, "zone": "lan", "flow": "in", "action": "accept", "protocol": "udp", "dst_port": "53", "log": false},
+      {"id": "sys-lan-out", "name": "Транзит", "enabled": true, "system": true, "zone": "lan", "flow": "forward", "dst_zone": "wan", "action": "accept", "log": false},
+      {"id": "mac-filter", "name": "Запрет по MAC", "enabled": true, "zone": "lan", "flow": "forward", "action": "drop", "src_mac": "02-00-00-00-00-14", "log": true},
+      {"id": "many-ports", "name": "Длинный список портов", "enabled": true, "zone": "wan", "flow": "in", "action": "accept", "protocol": "tcp",
+       "dst_port": "1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020", "src_ip": "203.0.113.0/24", "log": false},
+      {"id": "work-hours", "name": "Только в рабочее время", "enabled": true, "zone": "lan", "flow": "forward", "dst_zone": "wan", "action": "drop", "src_ip": "192.168.1.50",
+       "schedule": {"days": ["Sat", "Sun"], "time_start": "00:00", "time_stop": "23:59"}, "log": false}
+    ],
+    "nat": [
+      {"id": "nat-wan", "name": "Маскарад", "enabled": true, "system": true, "direction": "source", "interface": "eth0"},
+      {"id": "fwd-ssh", "name": "Проброс SSH на NAS", "enabled": true, "direction": "destination", "interface": "eth0",
+       "protocol": "tcp", "ext_port": "2222", "dest_ip": "192.168.1.5", "dest_port": "22", "allow_from": "203.0.113.0/24"}
+    ]},
+  "iptv": {"enabled": true, "upstream": "isp", "networks": ["home"], "sources": ["10.200.0.0/16"]},
+  "socks": {"enabled": true, "port": 1080, "networks": ["home"], "vpns": [], "allow_wan": false, "auth": true, "username": "golden", "password": "golden-socks", "udp": false, "channel": "direct"},
+  "traffic_monitor": {"enabled": true},
+  "dhcp": {"provider": "dnsmasq", "enabled": true, "reservations": []},
+  "dns": {"provider": "dnsmasq", "enabled": true}
+}

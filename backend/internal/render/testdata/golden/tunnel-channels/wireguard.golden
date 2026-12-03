@@ -1,0 +1,23 @@
+# --- AmneziaWG (wg-ch1) ---
+# Сгенерировано netOS. Файл содержит секреты; права 0600.
+[Interface]
+PrivateKey = EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA=
+Jc = 4
+Jmin = 40
+Jmax = 70
+S1 = 15
+S2 = 20
+S3 = 0
+S4 = 0
+H1 = 1001
+H2 = 1002
+H3 = 1003
+H4 = 1004
+
+[Peer]
+PublicKey = FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA=
+PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+Endpoint = 198.51.100.8:51820
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 0
+

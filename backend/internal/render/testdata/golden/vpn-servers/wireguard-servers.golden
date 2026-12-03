@@ -1,0 +1,29 @@
+# --- AmneziaWG (wg-srv1) ---
+# Сгенерировано netOS. Файл содержит секреты; права 0600.
+[Interface]
+PrivateKey = GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGA=
+ListenPort = 51820
+Jc = 4
+Jmin = 40
+Jmax = 70
+S1 = 15
+S2 = 20
+S3 = 0
+S4 = 0
+H1 = 2001
+H2 = 2002
+H3 = 2003
+H4 = 2004
+
+[Peer]
+# Телефон
+PublicKey = HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA=
+PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+AllowedIPs = 10.8.0.2/32
+
+[Peer]
+# Дача как выход
+PublicKey = IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIA=
+PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+AllowedIPs = 0.0.0.0/0
+

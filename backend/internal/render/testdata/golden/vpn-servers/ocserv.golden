@@ -1,0 +1,33 @@
+# --- OpenConnect (TCP/UDP 4443) ---
+# Сгенерировано netOS. Файл содержит пути к секретам; права 0600.
+auth = "plain[passwd=/var/lib/netos/generated/ocserv-srv4.passwd]"
+use-occtl = true
+listen-host = 0.0.0.0
+tcp-port = 4443
+udp-port = 4443
+run-as-user = ocserv
+run-as-group = ocserv
+socket-file = /run/netos-ocserv-srv4/socket
+occtl-socket-file = /run/netos-ocserv-srv4/occtl.socket
+pid-file = /run/netos-ocserv-srv4/ocserv.pid
+server-cert = /var/lib/netos/generated/ocserv-srv4-tls/panel.crt
+server-key = /var/lib/netos/generated/ocserv-srv4-tls/panel.key
+device = vpns4
+connect-script = /var/lib/netos/generated/ocserv-srv4-connect
+isolate-workers = true
+max-clients = 128
+max-same-clients = 2
+keepalive = 30
+dpd = 60
+mobile-dpd = 300
+auth-timeout = 60
+cookie-timeout = 3600
+predictable-ips = true
+ping-leases = false
+cisco-client-compat = true
+ipv4-network = 10.50.0.0/24
+config-per-user = /var/lib/netos/generated/ocserv-srv4-users
+mtu = 1380
+route = default
+tunnel-all-dns = true
+

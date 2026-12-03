@@ -1,0 +1,8 @@
+add table inet netos_traffic_monitor { comment "netOS traffic monitor v1"; }
+add set inet netos_traffic_monitor up4 { type ipv4_addr; flags dynamic,timeout; timeout 24h; size 4096; counter; }
+add set inet netos_traffic_monitor down4 { type ipv4_addr; flags dynamic,timeout; timeout 24h; size 4096; counter; }
+add set inet netos_traffic_monitor up6 { type ipv6_addr; flags dynamic,timeout; timeout 24h; size 4096; counter; }
+add set inet netos_traffic_monitor down6 { type ipv6_addr; flags dynamic,timeout; timeout 24h; size 4096; counter; }
+add chain inet netos_traffic_monitor clients { type filter hook forward priority 10; policy accept; }
+add rule inet netos_traffic_monitor clients iifname . ip saddr { "eth1" . 192.168.1.0/24, "eth2" . 192.168.60.0/24 } update @up4 { ip saddr timeout 24h counter }
+add rule inet netos_traffic_monitor clients oifname . ip daddr { "eth1" . 192.168.1.0/24, "eth2" . 192.168.60.0/24 } update @down4 { ip daddr timeout 24h counter }

@@ -1,0 +1,28 @@
+# --- /var/lib/netos/generated/vpn-l2tp-srv2.conf ---
+[global]
+port = 1701
+listen-addr = 0.0.0.0
+access control = no
+
+[lns default]
+assign ip = no
+local ip = 10.60.0.1
+require chap = yes
+refuse pap = yes
+require authentication = yes
+name = netos-l2tp-srv2
+pppoptfile = /var/lib/netos/generated/vpn-l2tp-srv2.ppp
+length bit = yes
+
+# --- /var/lib/netos/generated/vpn-l2tp-srv2.ppp ---
+name netos-l2tp-srv2
+auth
+require-mschap-v2
+refuse-pap
+nodefaultroute
+mtu 1400
+mru 1400
+noipv6
+lcp-echo-interval 20
+lcp-echo-failure 3
+

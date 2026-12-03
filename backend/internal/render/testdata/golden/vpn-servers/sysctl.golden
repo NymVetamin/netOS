@@ -1,0 +1,81 @@
+# /etc/sysctl.d/99-netos.conf
+# Сгенерировано netOS. Правки будут перезаписаны.
+#
+# Это полный список параметров ядра, которыми управляет netOS.
+# Показать его целиком, вместе с параметрами IPv6: netos render sysctl
+
+# ===== Маршрутизация =====
+# без этого роутер не роутер
+net.ipv4.ip_forward = 1
+# нестрогая проверка обратного пути: строгая ломает policy-routing —
+# ответный пакет, пришедший через другой канал, отбрасывался бы как подделка
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2
+# учитывать fwmark при проверке обратного пути: иначе ответы на помеченные
+# Multi-WAN соединения по PPP отбрасываются даже при нестрогом rp_filter
+net.ipv4.conf.all.src_valid_mark = 1
+net.ipv4.conf.default.src_valid_mark = 1
+
+# ===== Защита =====
+# перенаправления ICMP роутеру не нужны и опасны
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.tcp_syncookies = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+
+# ===== Таблица соединений =====
+# значение по умолчанию мало для роутера с десятками клиентов
+net.netfilter.nf_conntrack_max = 131072
+
+# ===== Управление перегрузкой =====
+# именно fq_codel, а не fq: на аплинке роутера главная беда — раздутые
+# очереди у провайдера, и codel борется с ними, а fq только распределяет
+net.core.default_qdisc = fq_codel
+# на канале с большим RTT и потерями заметно лучше cubic
+net.ipv4.tcp_congestion_control = bbr
+# иначе после паузы соединение каждый раз разгоняется заново
+net.ipv4.tcp_slow_start_after_idle = 0
+# под PPPoE и туннелями MTU меньше 1500, а ICMP по дороге часто режут
+net.ipv4.tcp_mtu_probing = 1
+net.ipv4.tcp_fastopen = 3
+
+# ===== Буферы и очереди =====
+# буферы влияют на соединения самого роутера — панель, DNS, туннели, —
+# а не на транзитный трафик: тот через сокеты не проходит
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.ipv4.tcp_rmem = 4096 262144 16777216
+net.ipv4.tcp_wmem = 4096 262144 16777216
+# очередь пакетов, принятых картой, но ещё не разобранных ядром
+net.core.netdev_max_backlog = 16384
+net.core.somaxconn = 4096
+net.ipv4.tcp_max_syn_backlog = 8192
+
+# ===== Таймауты и порты =====
+net.ipv4.tcp_keepalive_time = 1200
+net.ipv4.tcp_keepalive_probes = 5
+net.ipv4.tcp_keepalive_intvl = 30
+net.ipv4.tcp_fin_timeout = 30
+net.ipv4.tcp_tw_reuse = 1
+# диапазон расширен, но начинается не с 1024: из него же netfilter берёт
+# порт при маскараде, и заход на 1024 столкнул бы NAT с портом панели
+net.ipv4.ip_local_port_range = 10240 60999
+
+# /etc/sysctl.d/99-netos-ipv6.conf
+# Сгенерировано netOS. Правки будут перезаписаны.
+net.ipv6.conf.all.accept_ra = 0
+net.ipv6.conf.all.autoconf = 0
+net.ipv6.conf.all.disable_ipv6 = 1
+net.ipv6.conf.all.forwarding = 0
+net.ipv6.conf.default.accept_ra = 0
+net.ipv6.conf.default.autoconf = 0
+net.ipv6.conf.default.disable_ipv6 = 1
+net.ipv6.conf.lo.disable_ipv6 = 0
+
+# /etc/modules-load.d/netos.conf
+# Сгенерировано netOS. Правки будут перезаписаны.
+nf_conntrack

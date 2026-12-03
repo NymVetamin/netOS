@@ -1,0 +1,94 @@
+# --- Xray (TCP 443) ---
+{
+  "api": {
+    "listen": "/run/netos-xray-srv5/stats.sock",
+    "services": [
+      "StatsService"
+    ],
+    "tag": "netos-stats"
+  },
+  "dns": {
+    "queryStrategy": "UseIP",
+    "servers": [
+      "tcp+local://127.0.0.1:53"
+    ]
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 443,
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "email": "xr/petr",
+            "id": "00000000-0000-4000-8000-000000000002"
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "realitySettings": {
+          "dest": "www.example.com:443",
+          "privateKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "serverNames": [
+            "www.example.com"
+          ],
+          "shortIds": [
+            "abcd"
+          ],
+          "show": false,
+          "xver": 0
+        },
+        "security": "reality"
+      },
+      "tag": "reality-in"
+    }
+  ],
+  "log": {
+    "access": "none",
+    "loglevel": "warning"
+  },
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "settings": {
+        "finalRules": [
+          {
+            "action": "allow"
+          }
+        ]
+      },
+      "streamSettings": {
+        "sockopt": {
+          "domainStrategy": "ForceIP"
+        }
+      },
+      "tag": "direct"
+    }
+  ],
+  "policy": {
+    "levels": {
+      "0": {
+        "statsUserDownlink": true,
+        "statsUserOnline": true,
+        "statsUserUplink": true
+      }
+    }
+  },
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      {
+        "outboundTag": "direct",
+        "type": "field",
+        "user": [
+          "xr/petr"
+        ]
+      }
+    ]
+  },
+  "stats": {}
+}
+

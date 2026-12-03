@@ -1,0 +1,47 @@
+{
+  "components": [{"id": "dnsmasq", "installed": true}, {"id": "amneziawg", "installed": true}, {"id": "wireguard", "installed": true},
+                 {"id": "l2tp", "installed": true}, {"id": "strongswan", "installed": true}, {"id": "ocserv", "installed": true},
+                 {"id": "xray", "installed": true}],
+  "interfaces": [
+    {"id": "wan0", "name": "eth0", "type": "physical", "enabled": true},
+    {"id": "lan0", "name": "eth1", "type": "physical", "enabled": true}
+  ],
+  "wans": [
+    {"id": "isp", "index": 1, "name": "Провайдер", "interface": "wan0", "enabled": true, "proto": "static",
+     "address": "203.0.113.10/24", "gateway": "203.0.113.1", "dns_servers": ["203.0.113.53"], "metric": 100, "weight": 1}
+  ],
+  "networks": [
+    {"id": "home", "name": "Дом", "interface": "lan0", "router_address": "192.168.1.1/24", "enabled": true, "zone": "lan",
+     "dhcp_pool": {"enabled": true, "start": "192.168.1.100", "end": "192.168.1.199", "lease_time": 43200}}
+  ],
+  "vpn_servers": [
+    {"id": "awg", "index": 1, "name": "AmneziaWG", "enabled": true, "type": "wireguard", "subnet": "10.8.0.1/24", "port": 51820, "default_channel": "direct",
+     "config": {"private_key": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGA=",
+                "amneziawg": {"jc": 4, "jmin": 40, "jmax": 70, "s1": 15, "s2": 20, "h1": "2001", "h2": "2002", "h3": "2003", "h4": "2004"}},
+     "peers": [
+       {"id": "phone", "name": "Телефон", "enabled": true, "address": "10.8.0.2", "credentials": {"public_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA="}},
+       {"id": "dacha", "name": "Дача как выход", "enabled": true, "address": "10.8.0.3", "use_as_channel": true,
+        "credentials": {"public_key": "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIA="}}
+     ]},
+    {"id": "l2", "index": 2, "name": "L2TP/IPsec", "enabled": true, "type": "l2tp", "subnet": "10.60.0.1/24", "port": 1701, "default_channel": "direct",
+     "config": {"ipsec": true, "preshared_key": "golden-server-psk"},
+     "peers": [
+       {"id": "anna", "name": "Анна", "enabled": true, "address": "10.60.0.2", "credentials": {"username": "anna", "password": "anna-pass"}},
+       {"id": "boris", "name": "Борис", "enabled": true, "address": "10.60.0.3", "credentials": {"username": "boris", "password": "boris-pass"}}
+     ]},
+    {"id": "ike", "index": 3, "name": "IKEv2", "enabled": true, "type": "ikev2", "subnet": "10.40.0.1/24", "port": 500, "default_channel": "direct",
+     "config": {"server_identity": "vpn.example.com"},
+     "peers": [
+       {"id": "eva", "name": "Ева", "enabled": true, "address": "10.40.0.2", "credentials": {"username": "eva", "password": "eva-pass"}},
+       {"id": "ivan", "name": "Иван", "enabled": true, "address": "10.40.0.3", "credentials": {"username": "ivan", "password": "ivan-pass"}}
+     ]},
+    {"id": "oc", "index": 4, "name": "OpenConnect", "enabled": true, "type": "ocserv", "subnet": "10.50.0.1/24", "port": 4443, "default_channel": "direct",
+     "peers": [{"id": "olga", "name": "Ольга", "enabled": true, "address": "10.50.0.2", "credentials": {"username": "olga", "password": "olga-pass"}}]},
+    {"id": "xr", "index": 5, "name": "Xray", "enabled": true, "type": "xray", "subnet": "10.20.0.1/24", "port": 443, "default_channel": "direct",
+     "config": {"private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "destination": "www.example.com:443", "server_names": ["www.example.com"], "short_ids": ["abcd"]},
+     "peers": [{"id": "petr", "name": "Пётр", "enabled": true, "address": "10.20.0.2", "credentials": {"uuid": "00000000-0000-4000-8000-000000000002"}}]}
+  ],
+  "firewall": {"enabled": true, "nat": [{"id": "nat-wan", "name": "Маскарад", "enabled": true, "system": true, "direction": "source", "interface": "eth0"}]},
+  "dhcp": {"provider": "dnsmasq", "enabled": true, "reservations": []},
+  "dns": {"provider": "dnsmasq", "enabled": true}
+}

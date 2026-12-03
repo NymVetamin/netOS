@@ -1,0 +1,148 @@
+# --- /var/lib/netos/generated/vpn-l2tp-ch2.conf ---
+[global]
+port = 20002
+access control = no
+
+[lac netos-ch2]
+lns = lns.example
+name = l2user
+pppoptfile = /var/lib/netos/generated/vpn-l2tp-ch2.ppp
+require authentication = no
+autodial = yes
+redial = yes
+redial timeout = 5
+max redials = 2000000000
+length bit = yes
+
+# --- /var/lib/netos/generated/vpn-l2tp-ch2.ppp ---
+ifname ppp-ch2
+user "l2user"
+password "l2pass"
+hide-password
+noauth
+noipdefault
+nodefaultroute
+mtu 1400
+mru 1400
+noipv6
+lcp-echo-interval 20
+lcp-echo-failure 3
+
+# --- /var/lib/netos/generated/netos-l2tp-ipsec-ch2.conf ---
+connections {
+  netos-l2tp-ch2 {
+    version = 1
+    remote_addrs = lns.example
+    local_addrs = %any
+    proposals = aes256-sha256-modp2048,aes256-sha1-modp2048,aes128-sha1-modp1024,3des-sha1-modp1024
+    encap = yes
+    fragmentation = yes
+    dpd_delay = 20s
+    local { auth = psk }
+    remote { auth = psk }
+    children {
+      netos-l2tp-ch2 {
+        mode = transport
+        reqid = 70002
+        local_ts = dynamic[udp/20002]
+        remote_ts = dynamic[udp/1701]
+        esp_proposals = aes256-sha256,aes256-sha1,aes128-sha1,3des-sha1
+        start_action = trap|start
+        dpd_action = restart
+        close_action = start
+      }
+    }
+  }
+}
+secrets {
+  ike-l2tp { secret = 0sZ29sZGVuLXBzaw== }
+}
+
+# --- /var/lib/netos/generated/netos-l2tp-ipsec-ch2-daemon.conf ---
+charon {
+  port = 0
+  port_nat_t = 0
+  load_modular = yes
+  plugins {
+    include /etc/strongswan.d/charon/*.conf
+    vici { socket = unix:///run/netos-l2tp-ipsec-ch2/charon.vici }
+    kernel-netlink { install_routes = no }
+  }
+}
+include /etc/strongswan.d/*.conf
+
+# --- /var/lib/netos/generated/netos-ikev2-ch3\swanctl.conf ---
+connections {
+  netos-ch3 {
+    version = 2
+    remote_addrs = ike.example
+    local_addrs = %any
+    vips = 0.0.0.0
+    fragmentation = yes
+    encap = yes
+    mobike = no
+    dpd_delay = 20s
+    local {
+      auth = eap-mschapv2
+      id = ikeuser
+      eap_id = ikeuser
+    }
+    remote {
+      auth = pubkey
+      id = ike.example
+    }
+    children {
+      netos-ch3 {
+        local_ts = 0.0.0.0/0
+        remote_ts = 0.0.0.0/0
+        if_id_in = 60003
+        if_id_out = 60003
+        dpd_action = start
+        close_action = start
+      }
+    }
+  }
+}
+secrets {
+  eap-netos-ch3 {
+    id = ikeuser
+    secret = 0saWtlcGFzcw==
+  }
+}
+
+# --- /var/lib/netos/generated/netos-ikev2-ch3\strongswan.conf ---
+charon {
+  port = 0
+  port_nat_t = 0
+  install_virtual_ip_on = xfrm-ch3
+  load_modular = yes
+  plugins {
+    include /etc/strongswan.d/charon/*.conf
+    vici {
+      socket = unix:///run/netos-ikev2-ch3/charon.vici
+    }
+    kernel-netlink {
+      install_routes = no
+      install_routes_xfrmi = no
+    }
+    resolve {
+      resolvconf {
+        iface = xfrm-ch3
+        path = /bin/sh /run/netos-ikev2-ch3/dns-update
+      }
+    }
+  }
+}
+include /etc/strongswan.d/*.conf
+
+# --- /var/lib/netos/generated/openconnect-ch4.conf ---
+# Сгенерировано netOS. Пароль хранится отдельно; права файла 0600.
+server=https://oc.example
+user=ocuser
+protocol=anyconnect
+interface=tun-ch4
+script=/var/lib/netos/generated/openconnect-ch4-script
+non-inter
+syslog
+disable-ipv6
+

@@ -1,0 +1,105 @@
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:NETOS-POLICY - [0:0]
+-A PREROUTING -m conntrack --ctdir ORIGINAL -j CONNMARK --restore-mark
+-A PREROUTING -m conntrack --ctdir ORIGINAL -m mark --mark 0 -j NETOS-POLICY
+-A NETOS-POLICY -d 198.51.100.0/24 -m addrtype ! --dst-type LOCAL -m comment --comment "Запрет подсети" -j DROP
+-A NETOS-POLICY -m mac --mac-source 02:00:00:00:00:13 -p tcp -m multiport --dports 25 -m addrtype ! --dst-type LOCAL -m comment --comment "Запрет устройства по порту" -j DROP
+-A OUTPUT -m conntrack --ctdir REPLY -m connmark --mark 0x80000000/0x80000000 -j CONNMARK --restore-mark --nfmask 0x7fffffff --ctmask 0x7fffffff
+-A FORWARD -o eth0 -p tcp --tcp-flags SYN,RST SYN -m comment --comment "подгонка размера пакетов" -j TCPMSS --clamp-mss-to-pmtu
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A POSTROUTING -o eth0 -m comment --comment "Маскарад" -j MASQUERADE
+-A PREROUTING -i eth0 -s 203.0.113.0/24 -p tcp --dport 2222 -m addrtype --dst-type LOCAL -m comment --comment "Проброс SSH на NAS" -j DNAT --to-destination 192.168.1.5:22
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:LAN-IN - [0:0]
+:LAN-FWD - [0:0]
+:LAN-OUT - [0:0]
+:WAN-IN - [0:0]
+:WAN-FWD - [0:0]
+:WAN-OUT - [0:0]
+:LAN-ISOLATION - [0:0]
+-A FORWARD -s 192.168.1.0/24 -j LAN-ISOLATION
+-A LAN-ISOLATION -s 192.168.1.0/24 -d 192.168.60.0/24 -m comment --comment "изоляция «Гости»: Дом → Гости" -j REJECT --reject-with icmp-port-unreachable
+-A FORWARD -s 192.168.60.0/24 -j LAN-ISOLATION
+-A LAN-ISOLATION -s 192.168.60.0/24 -d 192.168.1.0/24 -m comment --comment "изоляция «Гости»: Гости → Дом" -j REJECT --reject-with icmp-port-unreachable
+# --- заблокированные клиенты ---
+-A INPUT -m mac --mac-source 02:00:00:00:00:11 -m comment --comment "заблокирован клиент Планшет" -j DROP
+-A FORWARD -m mac --mac-source 02:00:00:00:00:11 -m comment --comment "заблокирован клиент Планшет" -j DROP
+-A INPUT -i lo -p tcp --dport 1080 -m comment --comment "SOCKS5: разрешённый доступ" -j ACCEPT
+-A INPUT -i eth1 -s 192.168.1.0/24 -p tcp --dport 1080 -m comment --comment "SOCKS5: разрешённый доступ" -j ACCEPT
+-A INPUT -p tcp --dport 1080 -m comment --comment "SOCKS5: остальные сети запрещены" -j DROP
+# --- правила без привязки к зоне ---
+-A INPUT -i lo -m comment --comment "Локальная петля" -j ACCEPT
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "Ответы на запросы самого роутера" -j ACCEPT
+-A INPUT -p tcp -m multiport --dports 22 -m conntrack --ctstate INVALID -m comment --comment "Доступ по SSH" -j ACCEPT
+-A INPUT -p tcp -m multiport --dports 80,8443 -m conntrack --ctstate INVALID -m comment --comment "Веб-панель netOS" -j ACCEPT
+-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "Ответы на запросы клиентов" -j ACCEPT
+-A INPUT -i eth0 -p igmp -d 224.0.0.0/4 -m comment --comment "IPTV: подписки" -j ACCEPT
+-A INPUT -i eth1 -s 192.168.1.0/24 -p igmp -d 224.0.0.0/4 -m comment --comment "IPTV: подписки" -j ACCEPT
+-A FORWARD -i eth0 -o eth1 -s 10.200.0.0/16 -p udp -m iprange --dst-range 224.0.1.0-239.255.255.255 -m comment --comment "IPTV: поток провайдера" -j ACCEPT
+# --- разбор по зонам ---
+-A INPUT -i eth1 -j LAN-IN
+-A INPUT -i eth2 -j LAN-IN
+-A FORWARD -i eth1 -j LAN-FWD
+-A FORWARD -i eth2 -j LAN-FWD
+-A OUTPUT -o eth1 -j LAN-OUT
+-A OUTPUT -o eth2 -j LAN-OUT
+-A INPUT -i eth0 -j WAN-IN
+-A FORWARD -i eth0 -j WAN-FWD
+-A OUTPUT -o eth0 -j WAN-OUT
+# --- LAN-IN: трафик из зоны «Локальная сеть» к самому роутеру ---
+-A LAN-IN -p udp -m multiport --dports 67 -m comment --comment "Запросы DHCP из локальной сети" -j ACCEPT
+-A LAN-IN -p udp -m multiport --dports 53 -m comment --comment "Запросы DNS из локальной сети" -j ACCEPT
+-A LAN-IN -m comment --comment "политика зоны" -j ACCEPT
+# --- LAN-FWD: транзитный трафик из зоны «Локальная сеть» ---
+-A LAN-FWD -o eth0 -p icmp -m comment --comment "Разрешить транзит из локальной сети в интернет" -j ACCEPT
+-A LAN-FWD -p udp -m mac --mac-source 02:00:00:00:00:14 -m multiport --dports 67 -m comment --comment "Запрет по MAC" -m limit --limit 5/sec --limit-burst 10 -j LOG --log-prefix "netos Запрет по MAC:" --log-level 4
+-A LAN-FWD -p udp -m mac --mac-source 02:00:00:00:00:14 -m multiport --dports 67 -m comment --comment "Запрет по MAC" -j DROP
+-A LAN-FWD -o eth0 -p tcp -s 192.168.1.50 -m multiport --dports 53 -m time --timestart 00:00 --timestop 23:59 --weekdays Sat,Sun -m comment --comment "Только в рабочее время" -j DROP
+-A LAN-FWD -m comment --comment "политика зоны" -j ACCEPT
+# --- LAN-OUT: трафик самого роутера в зону «Локальная сеть» ---
+-A LAN-OUT -j RETURN
+# --- WAN-IN: трафик из зоны «Интернет» к самому роутеру ---
+:NETOS-PORT-1 - [0:0]
+-A WAN-IN -p tcp -s 203.0.113.0/24 -m comment --comment "Длинный список портов" -j NETOS-PORT-1
+:NETOS-PORT-2 - [0:0]
+-A NETOS-PORT-1 -p tcp -m multiport --dports 1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015 -g NETOS-PORT-2
+-A NETOS-PORT-1 -p tcp -m multiport --dports 1016,1017,1018,1019,1020 -g NETOS-PORT-2
+-A NETOS-PORT-2 -j ACCEPT
+-A WAN-IN -m comment --comment "политика зоны" -j DROP
+# --- WAN-FWD: транзитный трафик из зоны «Интернет» ---
+-A WAN-FWD -d 192.168.1.5 -p tcp --dport 22 -m conntrack --ctstate DNAT -m comment --comment "проброс: Проброс SSH на NAS" -j ACCEPT
+-A WAN-FWD -m comment --comment "политика зоны" -j DROP
+# --- WAN-OUT: трафик самого роутера в зону «Интернет» ---
+-A WAN-OUT -j RETURN
+COMMIT
+
+# --- ip6tables ---
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+# Локальная петля остаётся: часть системного софта ходит на ::1.
+-A INPUT -i lo -j ACCEPT
+-A OUTPUT -o lo -j ACCEPT
+COMMIT

@@ -1,0 +1,75 @@
+# --- Xray (tun-ch5) ---
+{
+  "inbounds": [
+    {
+      "protocol": "tun",
+      "settings": {
+        "gateway": [
+          "198.18.0.21/30"
+        ],
+        "mtu": 1400,
+        "name": "tun-ch5"
+      },
+      "sniffing": {
+        "destOverride": [
+          "http",
+          "tls",
+          "quic"
+        ],
+        "enabled": true,
+        "routeOnly": true
+      },
+      "tag": "netos-tun"
+    }
+  ],
+  "log": {
+    "loglevel": "warning"
+  },
+  "outbounds": [
+    {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "vpn.example",
+            "port": 443,
+            "users": [
+              {
+                "encryption": "none",
+                "flow": "xtls-rprx-vision",
+                "id": "00000000-0000-4000-8000-000000000001"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "publicKey": "golden-reality-public",
+          "serverName": "www.example.com",
+          "shortId": "abcd"
+        },
+        "security": "reality",
+        "sockopt": {
+          "mark": 1073741824
+        }
+      },
+      "tag": "proxy"
+    }
+  ],
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      {
+        "inboundTag": [
+          "netos-tun"
+        ],
+        "outboundTag": "proxy",
+        "type": "field"
+      }
+    ]
+  }
+}
+

@@ -1,0 +1,43 @@
+{
+  "components": [{"id": "dnsmasq", "installed": true}, {"id": "amneziawg", "installed": true}, {"id": "wireguard", "installed": true},
+                 {"id": "l2tp", "installed": true}, {"id": "strongswan", "installed": true}, {"id": "openconnect", "installed": true},
+                 {"id": "xray", "installed": true}, {"id": "ipset", "installed": true}],
+  "interfaces": [
+    {"id": "wan0", "name": "eth0", "type": "physical", "enabled": true},
+    {"id": "lan0", "name": "eth1", "type": "physical", "enabled": true},
+    {"id": "lan1", "name": "eth2", "type": "physical", "enabled": true}
+  ],
+  "wans": [
+    {"id": "isp", "index": 1, "name": "Провайдер", "interface": "wan0", "enabled": true, "proto": "dhcp", "metric": 100, "weight": 1}
+  ],
+  "networks": [
+    {"id": "home", "name": "Дом", "interface": "lan0", "router_address": "192.168.1.1/24", "enabled": true, "zone": "lan", "default_channel": "awg",
+     "dhcp_pool": {"enabled": true, "start": "192.168.1.100", "end": "192.168.1.199", "lease_time": 43200}},
+    {"id": "office", "name": "Офис", "interface": "lan1", "router_address": "192.168.2.1/24", "enabled": true, "zone": "lan", "default_channel": "ike",
+     "dhcp_pool": {"enabled": true, "start": "192.168.2.100", "end": "192.168.2.199", "lease_time": 43200}}
+  ],
+  "channels": [
+    {"id": "direct", "index": 0, "name": "Напрямую", "enabled": true, "type": "direct", "mode": "tun", "fail_mode": "block"},
+    {"id": "awg", "index": 1, "name": "AmneziaWG", "enabled": true, "type": "wireguard", "mode": "tun", "fail_mode": "fallback", "fallback": "direct",
+     "config": {"address": "10.253.97.2/32", "private_key": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA=", "peer_public_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA=",
+                "endpoint": "198.51.100.8:51820", "allowed_ips": ["0.0.0.0/0"],
+                "amneziawg": {"jc": 4, "jmin": 40, "jmax": 70, "s1": 15, "s2": 20, "h1": "1001", "h2": "1002", "h3": "1003", "h4": "1004"}}},
+    {"id": "l2", "index": 2, "name": "L2TP/IPsec", "enabled": true, "type": "l2tp", "mode": "tun", "fail_mode": "block",
+     "config": {"server": "lns.example", "username": "l2user", "password": "l2pass", "ipsec": true, "preshared_key": "golden-psk"}},
+    {"id": "ike", "index": 3, "name": "IKEv2", "enabled": true, "type": "ikev2", "mode": "tun", "fail_mode": "block",
+     "config": {"server": "ike.example", "server_identity": "ike.example", "username": "ikeuser", "password": "ikepass", "ca_cert": "-----BEGIN CERTIFICATE-----\nMIIBijCCAS+gAwIBAgIULyYLE+yVOaABQwUCLItXrvdiHz4wCgYIKoZIzj0EAwIw\nGTEXMBUGA1UEAwwOR29sZGVuIFRlc3QgQ0EwIBcNMjYxMjAzMDczODUxWhgPMjEy\nNjExMDkwNzM4NTFaMBkxFzAVBgNVBAMMDkdvbGRlbiBUZXN0IENBMFkwEwYHKoZI\nzj0CAQYIKoZIzj0DAQcDQgAEz0KNFZHex+CzVsq9bJqSeW7baiYyxu5Nahy/+wwV\nDkLV/PGAzYAwk67L0ZtTnnVRHL9FXkj4o+iTt/DHlRjCeqNTMFEwHQYDVR0OBBYE\nFJwEpULAM0ccKI3dFbf6oevpky0HMB8GA1UdIwQYMBaAFJwEpULAM0ccKI3dFbf6\noevpky0HMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAKfJCd7s\nqzgtxgUZ0zm8h+wN2FjzdxknPB/iNljB3jHtAiEAsIsxYfSCJCW2oz2eKPHHUpW5\np+P4D3wVZKPkEgzWPj8=\n-----END CERTIFICATE-----\n"}},
+    {"id": "oc", "index": 4, "name": "OpenConnect", "enabled": true, "type": "openconnect", "mode": "tun", "fail_mode": "block",
+     "config": {"server": "https://oc.example", "username": "ocuser", "password": "ocpass"}},
+    {"id": "xr", "index": 5, "name": "Xray", "enabled": true, "type": "xray", "mode": "tun", "fail_mode": "block",
+     "config": {"outbound": {"protocol": "vless", "settings": {"vnext": [{"address": "vpn.example", "port": 443, "users": [{"id": "00000000-0000-4000-8000-000000000001", "encryption": "none", "flow": "xtls-rprx-vision"}]}]},
+                "streamSettings": {"network": "tcp", "security": "reality", "realitySettings": {"serverName": "www.example.com", "publicKey": "golden-reality-public", "shortId": "abcd", "fingerprint": "chrome"}}}}}
+  ],
+  "policies": [
+    {"id": "via-xray", "name": "Видео через Xray", "enabled": true, "priority": 10, "channel": "xr", "network": "home", "domains": ["video.example", "cdn.video.example"]},
+    {"id": "via-oc", "name": "Рабочая сеть через OpenConnect", "enabled": true, "priority": 20, "channel": "oc", "dst_ip": "10.10.0.0/16"},
+    {"id": "via-l2", "name": "Устройство через L2TP", "enabled": true, "priority": 30, "channel": "l2", "src_mac": "02:00:00:00:00:21"}
+  ],
+  "firewall": {"enabled": true, "nat": [{"id": "nat-wan", "name": "Маскарад", "enabled": true, "system": true, "direction": "source", "interface": "eth0"}]},
+  "dhcp": {"provider": "dnsmasq", "enabled": true, "reservations": []},
+  "dns": {"provider": "dnsmasq", "enabled": true}
+}

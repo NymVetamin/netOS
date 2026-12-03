@@ -1,0 +1,57 @@
+{
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 1080,
+      "protocol": "socks",
+      "settings": {
+        "accounts": [
+          {
+            "pass": "golden-socks",
+            "user": "golden"
+          }
+        ],
+        "auth": "password",
+        "udp": false
+      },
+      "tag": "socks"
+    }
+  ],
+  "log": {
+    "loglevel": "warning"
+  },
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "settings": {
+        "domainStrategy": "ForceIPv4",
+        "finalRules": [
+          {
+            "action": "allow"
+          }
+        ]
+      },
+      "streamSettings": {
+        "sockopt": {
+          "mark": 0
+        }
+      },
+      "tag": "exit"
+    },
+    {
+      "protocol": "blackhole",
+      "tag": "block"
+    }
+  ],
+  "routing": {
+    "rules": [
+      {
+        "ip": [
+          "::/0"
+        ],
+        "outboundTag": "block",
+        "type": "field"
+      }
+    ]
+  }
+}
