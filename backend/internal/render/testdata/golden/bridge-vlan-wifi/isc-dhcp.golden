@@ -1,0 +1,33 @@
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+authoritative;
+ddns-update-style none;
+
+subnet 192.168.10.0 netmask 255.255.255.0 {
+  range 192.168.10.50 192.168.10.150;
+  default-lease-time 86400;
+  max-lease-time 86400;
+  option routers 192.168.10.1;
+  option domain-name-servers 192.168.10.1;
+}
+
+subnet 192.168.100.0 netmask 255.255.255.0 {
+  range 192.168.100.10 192.168.100.200;
+  default-lease-time 3600;
+  max-lease-time 3600;
+  option routers 192.168.100.1;
+  option domain-name-servers 192.168.100.1;
+}
+
+subnet 192.168.50.0 netmask 255.255.255.0 {
+  range 192.168.50.10 192.168.50.200;
+  default-lease-time 3600;
+  max-lease-time 3600;
+  option routers 192.168.50.1;
+  option domain-name-servers 192.168.50.1;
+}
+
+host netos-printer {
+  hardware ethernet 02:00:00:00:00:01;
+  fixed-address 192.168.10.20;
+  option host-name "printer";
+}

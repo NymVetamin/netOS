@@ -1,0 +1,122 @@
+--- 05-netos-br0.100.network
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+#
+# Адресами этого интерфейса управляет netOS напрямую. Файл нужен, чтобы
+# systemd-networkd не назначал свои и не снимал чужие.
+[Match]
+Name=br0.100
+
+[Network]
+DHCP=no
+KeepConfiguration=yes
+KeepMaster=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+ActivationPolicy=up
+RequiredForOnline=carrier
+--- 05-netos-br0.network
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+#
+# Адресами этого интерфейса управляет netOS напрямую. Файл нужен, чтобы
+# systemd-networkd не назначал свои и не снимал чужие.
+[Match]
+Name=br0
+
+[Network]
+DHCP=no
+KeepConfiguration=yes
+KeepMaster=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+ActivationPolicy=up
+RequiredForOnline=carrier
+--- 05-netos-br1.network
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+#
+# Адресами этого интерфейса управляет netOS напрямую. Файл нужен, чтобы
+# systemd-networkd не назначал свои и не снимал чужие.
+[Match]
+Name=br1
+
+[Network]
+DHCP=no
+KeepConfiguration=yes
+KeepMaster=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+ActivationPolicy=up
+RequiredForOnline=carrier
+--- 05-netos-eth0.network
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+#
+# Адресами этого интерфейса управляет netOS напрямую. Файл нужен, чтобы
+# systemd-networkd не назначал свои и не снимал чужие.
+[Match]
+Name=eth0
+
+[Network]
+DHCP=no
+KeepConfiguration=yes
+KeepMaster=yes
+DNS=203.0.113.53
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+ActivationPolicy=up
+RequiredForOnline=carrier
+--- 05-netos-eth1.network
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+#
+# Адресами этого интерфейса управляет netOS напрямую. Файл нужен, чтобы
+# systemd-networkd не назначал свои и не снимал чужие.
+[Match]
+Name=eth1
+
+[Network]
+DHCP=no
+KeepConfiguration=yes
+KeepMaster=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+ActivationPolicy=up
+RequiredForOnline=carrier
+--- 05-netos-eth2.network
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+#
+# Адресами этого интерфейса управляет netOS напрямую. Файл нужен, чтобы
+# systemd-networkd не назначал свои и не снимал чужие.
+[Match]
+Name=eth2
+
+[Network]
+DHCP=no
+KeepConfiguration=yes
+KeepMaster=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+ActivationPolicy=up
+RequiredForOnline=carrier
+--- 05-netos-wlan0-n1.network
+[Match]
+Property="INTERFACE=wlan0-n1"
+
+[Network]
+DHCP=no
+KeepMaster=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[Link]
+ActivationPolicy=manual
+RequiredForOnline=no

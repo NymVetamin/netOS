@@ -1,0 +1,105 @@
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:NETOS-POLICY - [0:0]
+-A PREROUTING -m conntrack --ctdir ORIGINAL -j CONNMARK --restore-mark
+-A PREROUTING -m conntrack --ctdir ORIGINAL -m mark --mark 0 -j NETOS-POLICY
+-A NETOS-POLICY -s 192.168.1.0/24 -m comment --comment "канал сегмента «Дом»" -j MARK --set-mark 0x1001
+-A NETOS-POLICY -m mark --mark 0x1001 -j CONNMARK --save-mark
+-A NETOS-POLICY -m mark --mark 0x1001 -j RETURN
+-A INPUT -i wg-ch1 -m conntrack --ctdir ORIGINAL -j CONNMARK --set-mark 0x80001001
+-A OUTPUT -m conntrack --ctdir REPLY -m connmark --mark 0x80000000/0x80000000 -j CONNMARK --restore-mark --nfmask 0x7fffffff --ctmask 0x7fffffff
+-A FORWARD -o wg-ch1 -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1201:65535 -j TCPMSS --set-mss 1200
+-A FORWARD -i wg-ch1 -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1201:65535 -j TCPMSS --set-mss 1200
+-A FORWARD -o eth0 -p tcp --tcp-flags SYN,RST SYN -m comment --comment "подгонка размера пакетов" -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o wg-ch1 -p tcp --tcp-flags SYN,RST SYN -m comment --comment "подгонка размера пакетов" -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o wg-srv2 -p tcp --tcp-flags SYN,RST SYN -m comment --comment "подгонка размера пакетов" -j TCPMSS --clamp-mss-to-pmtu
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A POSTROUTING -o eth0 -m comment --comment "Маскарад" -j MASQUERADE
+-A POSTROUTING -o wg-ch1 -m comment --comment "NAT канала «Выход WireGuard»" -j MASQUERADE
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:LAN-IN - [0:0]
+:LAN-FWD - [0:0]
+:LAN-OUT - [0:0]
+:WAN-IN - [0:0]
+:WAN-FWD - [0:0]
+:WAN-OUT - [0:0]
+:VPN-IN - [0:0]
+:VPN-FWD - [0:0]
+:VPN-OUT - [0:0]
+# --- правила без привязки к зоне ---
+-A INPUT -i lo -m comment --comment "Локальная петля" -j ACCEPT
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "Ответы на запросы самого роутера" -j ACCEPT
+-A INPUT -m conntrack --ctstate INVALID -m comment --comment "Отбрасывать некорректные пакеты к роутеру" -j DROP
+-A INPUT -p tcp -m multiport --dports 22 -m comment --comment "Доступ по SSH" -j ACCEPT
+-A INPUT -p tcp -m multiport --dports 80,8443 -m comment --comment "Веб-панель netOS" -j ACCEPT
+-A INPUT -p icmp -m comment --comment "Отвечать на пинг" -j ACCEPT
+-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "Ответы на запросы клиентов" -j ACCEPT
+-A FORWARD -m conntrack --ctstate INVALID -m comment --comment "Отбрасывать некорректные транзитные пакеты" -j DROP
+# --- разбор по зонам ---
+-A INPUT -i eth1 -j LAN-IN
+-A FORWARD -i eth1 -j LAN-FWD
+-A OUTPUT -o eth1 -j LAN-OUT
+-A INPUT -i eth0 -j WAN-IN
+-A INPUT -i wg-ch1 -j WAN-IN
+-A FORWARD -i eth0 -j WAN-FWD
+-A FORWARD -i wg-ch1 -j WAN-FWD
+-A OUTPUT -o eth0 -j WAN-OUT
+-A OUTPUT -o wg-ch1 -j WAN-OUT
+-A INPUT -i wg-srv2 -j VPN-IN
+-A FORWARD -i wg-srv2 -j VPN-FWD
+-A OUTPUT -o wg-srv2 -j VPN-OUT
+# --- LAN-IN: трафик из зоны «Локальная сеть» к самому роутеру ---
+-A LAN-IN -p udp -m multiport --dports 67 -m comment --comment "Запросы DHCP из локальной сети" -j ACCEPT
+-A LAN-IN -p udp -m multiport --dports 53 -m comment --comment "Запросы DNS из локальной сети" -j ACCEPT
+-A LAN-IN -p tcp -m multiport --dports 53 -m comment --comment "Запросы DNS из локальной сети (TCP)" -j ACCEPT
+-A LAN-IN -m comment --comment "политика зоны" -j ACCEPT
+# --- LAN-FWD: транзитный трафик из зоны «Локальная сеть» ---
+-A LAN-FWD -o eth0 -m comment --comment "Разрешить транзит из локальной сети в интернет" -j ACCEPT
+-A LAN-FWD -o wg-ch1 -m comment --comment "Разрешить транзит из локальной сети в интернет" -j ACCEPT
+-A LAN-FWD -m comment --comment "политика зоны" -j ACCEPT
+# --- LAN-OUT: трафик самого роутера в зону «Локальная сеть» ---
+-A LAN-OUT -j RETURN
+# --- WAN-IN: трафик из зоны «Интернет» к самому роутеру ---
+-A WAN-IN -p udp --dport 51820 -m comment --comment "VPN-сервер «Удалённый доступ»" -j ACCEPT
+-A WAN-IN -m comment --comment "политика зоны" -j DROP
+# --- WAN-FWD: транзитный трафик из зоны «Интернет» ---
+-A WAN-FWD -m comment --comment "политика зоны" -j DROP
+# --- WAN-OUT: трафик самого роутера в зону «Интернет» ---
+-A WAN-OUT -j RETURN
+# --- VPN-IN: трафик из зоны «VPN» к самому роутеру ---
+-A VPN-IN -m comment --comment "политика зоны" -j ACCEPT
+# --- VPN-FWD: транзитный трафик из зоны «VPN» ---
+-A VPN-FWD -m comment --comment "политика зоны" -j ACCEPT
+# --- VPN-OUT: трафик самого роутера в зону «VPN» ---
+-A VPN-OUT -j RETURN
+COMMIT
+
+# --- ip6tables ---
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+# Локальная петля остаётся: часть системного софта ходит на ::1.
+-A INPUT -i lo -j ACCEPT
+-A OUTPUT -o lo -j ACCEPT
+COMMIT

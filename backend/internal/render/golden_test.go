@@ -84,14 +84,14 @@ func renderGoldenCase(t *testing.T, path string) map[string]string {
 		// Каталог netOS собирается через filepath.Join: на Windows, где тест
 		// запускают разработчики, он печатается с обратными слешами.
 		text = strings.ReplaceAll(text, filepath.FromSlash(generatedDir), generatedDir)
-		out[artifact.ID+".txt"] = text
+		out[artifact.ID+".golden"] = text
 	}
 	return out
 }
 
 func readGolden(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
+	files, err := filepath.Glob(filepath.Join(dir, "*.golden"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func readGolden(t *testing.T, dir string) map[string]string {
 
 func writeGolden(t *testing.T, dir string, artifacts map[string]string) {
 	t.Helper()
-	stale, _ := filepath.Glob(filepath.Join(dir, "*.txt"))
+	stale, _ := filepath.Glob(filepath.Join(dir, "*.golden"))
 	for _, file := range stale {
 		if err := os.Remove(file); err != nil {
 			t.Fatal(err)

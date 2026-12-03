@@ -1,0 +1,12 @@
+# --- Выход WireGuard (wg-ch1) ---
+# Сгенерировано netOS. Файл содержит секреты; права 0600.
+[Interface]
+PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+[Peer]
+PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=
+PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+Endpoint = 198.51.100.7:51820
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 0
+

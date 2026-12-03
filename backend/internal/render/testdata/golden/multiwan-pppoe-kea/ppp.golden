@@ -1,0 +1,27 @@
+# --- /var/lib/netos/generated/pppoe-fiber.conf ---
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+
+plugin rp-pppoe.so
+nic-eth0
+ifname ppp-fiber
+
+user "golden-user"
+password "golden-pass"
+hide-password
+noauth
+
+noipdefault
+defaultroute
+defaultroute-metric 100
+
+# usepeerdns не указан намеренно: резолвером роутера владеет netOS
+mtu 1492
+mru 1492
+noipv6
+
+lcp-echo-interval 20
+lcp-echo-failure 3
+persist
+maxfail 0
+holdoff 5
+

@@ -1,0 +1,45 @@
+{
+  "Dhcp4": {
+    "authoritative": true,
+    "early-global-reservations-lookup": true,
+    "interfaces-config": {
+      "interfaces": [
+        "eth2"
+      ],
+      "service-sockets-max-retries": 0
+    },
+    "lease-database": {
+      "lfc-interval": 3600,
+      "name": "/var/lib/kea/netos-leases4.csv",
+      "persist": true,
+      "type": "memfile"
+    },
+    "option-def": [],
+    "reservations": [],
+    "reservations-global": true,
+    "subnet4": [
+      {
+        "id": 1,
+        "interface": "eth2",
+        "option-data": [
+          {
+            "data": "10.0.0.1",
+            "name": "routers"
+          },
+          {
+            "data": "10.0.0.1",
+            "name": "domain-name-servers"
+          }
+        ],
+        "pools": [
+          {
+            "pool": "10.0.0.100 - 10.0.0.200"
+          }
+        ],
+        "reservations": [],
+        "subnet": "10.0.0.0/24",
+        "valid-lifetime": 43200
+      }
+    ]
+  }
+}

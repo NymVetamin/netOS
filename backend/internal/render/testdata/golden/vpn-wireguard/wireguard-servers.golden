@@ -1,0 +1,12 @@
+# --- Удалённый доступ (wg-srv2) ---
+# Сгенерировано netOS. Файл содержит секреты; права 0600.
+[Interface]
+PrivateKey = CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA=
+ListenPort = 51820
+
+[Peer]
+# Телефон
+PublicKey = DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA=
+PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+AllowedIPs = 10.8.0.2/32
+

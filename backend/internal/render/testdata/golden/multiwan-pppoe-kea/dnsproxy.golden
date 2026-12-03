@@ -1,0 +1,23 @@
+# Сгенерировано netOS. Правки будут перезаписаны при следующем применении.
+---
+listen-addrs:
+  - "127.0.0.1"
+  - "10.0.0.1"
+listen-ports:
+  - 53
+upstream:
+  - "tls://1.1.1.1"
+  - "https://dns.quad9.net/dns-query"
+bootstrap:
+  - "1.1.1.1:53"
+  - "9.9.9.9:53"
+cache: true
+cache-size: 524288
+ipv6-disabled: true
+private-subnets:
+  - "10.0.0.0/8"
+  - "172.16.0.0/12"
+  - "192.168.0.0/16"
+  - "169.254.0.0/16"
+  - "127.0.0.0/8"
+refuse-any: true

@@ -1,0 +1,507 @@
+{
+  "iptv": {
+    "enabled": false,
+    "upstream": "",
+    "networks": null,
+    "sources": null
+  },
+  "traffic_monitor": {
+    "enabled": false
+  },
+  "socks": {
+    "enabled": false,
+    "port": 0,
+    "networks": null,
+    "vpns": null,
+    "allow_wan": false,
+    "auth": false,
+    "username": "",
+    "udp": false,
+    "channel": ""
+  },
+  "version": 3,
+  "system": {
+    "hostname": "netos",
+    "timezone": "UTC",
+    "ntp": {
+      "enabled": true,
+      "servers": [
+        "0.debian.pool.ntp.org",
+        "1.debian.pool.ntp.org"
+      ]
+    },
+    "panel": {
+      "port": 8443,
+      "commit_timeout": 30,
+      "tls": {
+        "mode": "selfsigned"
+      }
+    },
+    "network_backend": "netos"
+  },
+  "ipv6": {
+    "mode": "off",
+    "filter_aaaa": true
+  },
+  "components": [
+    {
+      "id": "hostapd",
+      "installed": true
+    },
+    {
+      "id": "isc-dhcp-server",
+      "installed": true
+    },
+    {
+      "id": "unbound",
+      "installed": true
+    }
+  ],
+  "interfaces": [
+    {
+      "id": "wan0",
+      "name": "eth0",
+      "type": "physical",
+      "enabled": true
+    },
+    {
+      "id": "p1",
+      "name": "eth1",
+      "type": "physical",
+      "enabled": true
+    },
+    {
+      "id": "p2",
+      "name": "eth2",
+      "type": "physical",
+      "enabled": true
+    },
+    {
+      "id": "br",
+      "name": "br0",
+      "type": "bridge",
+      "members": [
+        "p1",
+        "p2"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "gbr",
+      "name": "br1",
+      "type": "bridge",
+      "enabled": true
+    },
+    {
+      "id": "tag",
+      "name": "br0.100",
+      "type": "vlan",
+      "parent": "br",
+      "vlan_id": 100,
+      "enabled": true
+    }
+  ],
+  "networks": [
+    {
+      "id": "home",
+      "name": "Дом",
+      "interface": "br",
+      "router_address": "192.168.10.1/24",
+      "enabled": true,
+      "zone": "lan",
+      "isolated": false,
+      "dhcp_pool": {
+        "enabled": true,
+        "start": "192.168.10.50",
+        "end": "192.168.10.150",
+        "lease_time": 86400
+      }
+    },
+    {
+      "id": "iot",
+      "name": "Устройства",
+      "interface": "tag",
+      "router_address": "192.168.100.1/24",
+      "enabled": true,
+      "zone": "lan",
+      "isolated": true,
+      "dhcp_pool": {
+        "enabled": true,
+        "start": "192.168.100.10",
+        "end": "192.168.100.200",
+        "lease_time": 3600
+      }
+    },
+    {
+      "id": "guest",
+      "name": "Гости",
+      "interface": "gbr",
+      "router_address": "192.168.50.1/24",
+      "enabled": true,
+      "zone": "lan",
+      "isolated": true,
+      "dhcp_pool": {
+        "enabled": true,
+        "start": "192.168.50.10",
+        "end": "192.168.50.200",
+        "lease_time": 3600
+      }
+    }
+  ],
+  "wans": [
+    {
+      "id": "isp",
+      "index": 1,
+      "name": "Провайдер",
+      "interface": "wan0",
+      "enabled": true,
+      "proto": "static",
+      "address": "203.0.113.10/24",
+      "gateway": "203.0.113.1",
+      "dns_servers": [
+        "203.0.113.53"
+      ],
+      "metric": 100,
+      "weight": 1,
+      "probe": {
+        "enabled": false,
+        "type": "",
+        "targets": null,
+        "interval": 0,
+        "timeout": 0,
+        "fail_threshold": 0,
+        "rise_threshold": 0
+      }
+    }
+  ],
+  "multiwan": {
+    "enabled": false,
+    "mode": "failover",
+    "sticky_connections": true
+  },
+  "routing": {
+    "static": [],
+    "tables": [],
+    "rules": []
+  },
+  "firewall": {
+    "enabled": true,
+    "zones": [
+      {
+        "name": "lan",
+        "title": "Локальная сеть",
+        "description": "Устройства внутри сети, которым роутер доверяет.",
+        "policy": "accept",
+        "mss_clamp": false
+      },
+      {
+        "name": "wan",
+        "title": "Интернет",
+        "description": "Аплинки провайдеров и интернет-каналы через VPN. Новые соединения оттуда по умолчанию не пропускаются.",
+        "policy": "drop",
+        "mss_clamp": true
+      },
+      {
+        "name": "vpn",
+        "title": "VPN",
+        "description": "Клиенты, подключившиеся к VPN-серверам роутера.",
+        "policy": "accept",
+        "mss_clamp": true
+      }
+    ],
+    "output_policy": "accept",
+    "rules": [
+      {
+        "id": "sys-loopback",
+        "name": "Локальная петля",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "in",
+        "action": "accept",
+        "interface": "lo",
+        "log": false,
+        "comment": "Обращения роутера к самому себе."
+      },
+      {
+        "id": "sys-established-in",
+        "name": "Ответы на запросы самого роутера",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "in",
+        "action": "accept",
+        "conn_state": "established,related",
+        "log": false,
+        "comment": "Без этого правила ответы на исходящие запросы роутера не вернутся."
+      },
+      {
+        "id": "sys-established-fwd",
+        "name": "Ответы на запросы клиентов",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "forward",
+        "action": "accept",
+        "conn_state": "established,related",
+        "log": false,
+        "comment": "Без этого правила ответы из интернета не дойдут до клиентов."
+      },
+      {
+        "id": "sys-invalid-in",
+        "name": "Отбрасывать некорректные пакеты к роутеру",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "in",
+        "action": "drop",
+        "conn_state": "invalid",
+        "log": false,
+        "comment": "Пакеты, не относящиеся ни к одному известному соединению."
+      },
+      {
+        "id": "sys-invalid-fwd",
+        "name": "Отбрасывать некорректные транзитные пакеты",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "forward",
+        "action": "drop",
+        "conn_state": "invalid",
+        "log": false,
+        "comment": "Пакеты, не относящиеся ни к одному известному соединению."
+      },
+      {
+        "id": "sys-ssh",
+        "name": "Доступ по SSH",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "in",
+        "action": "accept",
+        "protocol": "tcp",
+        "dst_port": "22",
+        "log": false,
+        "comment": "Аварийный доступ к роутеру. Выключайте, только если уверены в другом способе войти."
+      },
+      {
+        "id": "sys-panel",
+        "name": "Веб-панель netOS",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "in",
+        "action": "accept",
+        "protocol": "tcp",
+        "dst_port": "80,8443",
+        "log": false,
+        "comment": "HTTPS-порт из настроек панели и HTTP-переход на него (порт 80)."
+      },
+      {
+        "id": "sys-icmp",
+        "name": "Отвечать на пинг",
+        "enabled": true,
+        "system": true,
+        "zone": "global",
+        "flow": "in",
+        "action": "accept",
+        "protocol": "icmp",
+        "log": false,
+        "comment": "Помогает проверять доступность роутера."
+      },
+      {
+        "id": "sys-dhcp",
+        "name": "Запросы DHCP из локальной сети",
+        "enabled": true,
+        "system": true,
+        "zone": "lan",
+        "flow": "in",
+        "action": "accept",
+        "protocol": "udp",
+        "dst_port": "67",
+        "log": false,
+        "comment": "Нужно, если роутер раздаёт адреса."
+      },
+      {
+        "id": "sys-dns-udp",
+        "name": "Запросы DNS из локальной сети",
+        "enabled": true,
+        "system": true,
+        "zone": "lan",
+        "flow": "in",
+        "action": "accept",
+        "protocol": "udp",
+        "dst_port": "53",
+        "log": false,
+        "comment": "Нужно, если роутер работает резолвером."
+      },
+      {
+        "id": "sys-dns-tcp",
+        "name": "Запросы DNS из локальной сети (TCP)",
+        "enabled": true,
+        "system": true,
+        "zone": "lan",
+        "flow": "in",
+        "action": "accept",
+        "protocol": "tcp",
+        "dst_port": "53",
+        "log": false,
+        "comment": "Длинные ответы DNS передаются по TCP."
+      },
+      {
+        "id": "sys-lan-out",
+        "name": "Разрешить транзит из локальной сети в интернет",
+        "enabled": true,
+        "system": true,
+        "zone": "lan",
+        "flow": "forward",
+        "dst_zone": "wan",
+        "action": "accept",
+        "log": false,
+        "comment": "Разрешение пропускать пакеты. Адреса при этом не меняются — за подмену отвечает отдельное правило трансляции."
+      }
+    ],
+    "nat": [
+      {
+        "id": "nat-wan",
+        "name": "Маскарад",
+        "enabled": true,
+        "system": true,
+        "direction": "source",
+        "interface": "eth0"
+      }
+    ]
+  },
+  "dhcp": {
+    "provider": "isc-dhcp-server",
+    "enabled": true,
+    "reservations": [
+      {
+        "id": "printer",
+        "enabled": true,
+        "mac": "02:00:00:00:00:01",
+        "ip": "192.168.10.20",
+        "hostname": "printer",
+        "network": "home"
+      }
+    ]
+  },
+  "dns": {
+    "provider": "unbound",
+    "enabled": true,
+    "port": 53,
+    "upstreams": [
+      {
+        "id": "up-1",
+        "type": "plain",
+        "address": "1.1.1.1",
+        "enabled": true,
+        "comment": "Cloudflare"
+      },
+      {
+        "id": "up-2",
+        "type": "plain",
+        "address": "9.9.9.9",
+        "enabled": true,
+        "comment": "Quad9"
+      }
+    ],
+    "bootstrap": [
+      "1.1.1.1",
+      "9.9.9.9"
+    ],
+    "cache_size": 4096,
+    "dnssec": false,
+    "local_domain": "lan",
+    "static_records": [
+      {
+        "id": "nas",
+        "type": "A",
+        "name": "nas.lan",
+        "value": "192.168.10.5"
+      }
+    ],
+    "split_rules": [],
+    "blocklists": [],
+    "rebind_protection": true,
+    "force_local": false,
+    "query_log": false
+  },
+  "clients": [],
+  "channels": [
+    {
+      "id": "direct",
+      "index": 0,
+      "name": "Напрямую",
+      "enabled": true,
+      "type": "direct",
+      "mode": "tun",
+      "fail_mode": "block",
+      "probe": {
+        "enabled": false,
+        "type": "",
+        "targets": null,
+        "interval": 0,
+        "timeout": 0,
+        "fail_threshold": 0,
+        "rise_threshold": 0
+      }
+    }
+  ],
+  "policies": [],
+  "vpn_servers": [],
+  "wifi": [
+    {
+      "id": "r0",
+      "device": "wlan0",
+      "enabled": true,
+      "band": "2.4",
+      "channel": 6,
+      "width": 20,
+      "country": "RU",
+      "ssids": [
+        {
+          "id": "main",
+          "ssid": "Home",
+          "enabled": true,
+          "security": "wpa2",
+          "password": "golden-pass-1",
+          "network": "home",
+          "hidden": false,
+          "isolate": false
+        },
+        {
+          "id": "g",
+          "ssid": "Guest",
+          "enabled": true,
+          "security": "wpa2",
+          "password": "golden-pass-2",
+          "network": "guest",
+          "hidden": false,
+          "isolate": true
+        }
+      ]
+    }
+  ],
+  "qos": {
+    "enabled": false,
+    "wans": []
+  },
+  "ddns": {
+    "enabled": false,
+    "provider": "",
+    "hostname": "",
+    "address_source": "interface",
+    "interval": 300
+  },
+  "samba": {
+    "enabled": false,
+    "discovery": true,
+    "workgroup": "WORKGROUP",
+    "networks": null,
+    "vpns": null,
+    "volumes": null,
+    "users": null,
+    "shares": null
+  }
+}

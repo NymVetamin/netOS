@@ -1,0 +1,29 @@
+# --- wlan0 ---
+# Сгенерировано netOS. Файл содержит секреты; права 0600.
+interface=wlan0
+ctrl_interface=/run/netos-hostapd-dd191696e15e
+driver=nl80211
+country_code=RU
+ieee80211d=1
+channel=6
+hw_mode=g
+ieee80211n=1
+ssid=Home
+bridge=br0
+ignore_broadcast_ssid=0
+ap_isolate=0
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=golden-pass-1
+
+bss=wlan0-n1
+ssid=Guest
+bridge=br1
+ignore_broadcast_ssid=0
+ap_isolate=1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=golden-pass-2
+
