@@ -1,0 +1,77 @@
+package netconf
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/netos-router/netos/internal/config"
+)
+
+type lanHandoffRunner struct {
+	*backendUnitRunner
+	ifdown string
+}
+
+func (r *lanHandoffRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name == "ifdown" {
+		r.ifdown = strings.Join(args, " ")
+		return "", os.WriteFile(ifupdownStatePath, nil, 0600)
+	}
+	return r.backendUnitRunner.Run(ctx, name, args...)
+}
+
+func TestIfupdownLANHandoff(t *testing.T) {
+	for _, tc := range []string{"unchanged", "foreign", "hook", "new-address", "mapped", "bridge", "not-included", "entering"} {
+		t.Run(tc, func(t *testing.T) {
+			useTemporaryPaths(t)
+			cfg := routerConfig()
+			name := "br-lan"
+			if tc != "bridge" {
+				name = "eth3"
+				cfg.Interfaces = append(cfg.Interfaces, config.Interface{ID: "physical-lan", Name: name, Type: "physical", Enabled: true})
+				cfg.Networks[0].Interface = "physical-lan"
+			}
+			main := "source " + ifupdownPath + "\n"
+			owned := renderIfupdown(cfg)
+			logical := name
+			switch tc {
+			case "foreign":
+				main += "iface " + name + " inet dhcp\n"
+			case "hook":
+				owned += "    down /usr/local/bin/custom\n"
+			case "mapped":
+				logical = "another"
+			case "not-included":
+				main = ""
+			case "new-address":
+				cfg.Networks[0].RouterAddress = "192.0.2.1/24"
+			}
+			if err := os.MkdirAll(ifupdownDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			for path, data := range map[string]string{ifupdownMain: main, ifupdownPath: owned, ifupdownStatePath: name + "=" + logical + "\n"} {
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := &lanHandoffRunner{backendUnitRunner: newBackendUnitRunner()}
+			s := New(r, nil)
+			if err := s.releaseIfupdown(context.Background(), cfg, tc != "entering"); err != nil {
+				t.Fatal(err)
+			}
+			want := name
+			if tc == "unchanged" {
+				want = "--no-scripts -i /dev/null " + name
+			}
+			if r.ifdown != want {
+				t.Fatalf("ifdown %q, want %q", r.ifdown, want)
+			}
+			r.ifdown = ""
+			if err := s.releaseIfupdown(context.Background(), cfg, true); err != nil || r.ifdown != "" {
+				t.Fatalf("repeat %q: %v", r.ifdown, err)
+			}
+		})
+	}
+}

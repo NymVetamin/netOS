@@ -13,7 +13,10 @@ import (
 // Файл кладётся в interfaces.d. Конфликтующие записи штатной конфигурации
 // переносятся отдельно, с сохранением оригиналов для отката и удаления.
 func renderIfupdown(cfg *config.Config) string {
-	p := buildPlan(cfg)
+	return renderIfupdownPlan(buildPlan(cfg))
+}
+
+func renderIfupdownPlan(p plan) string {
 
 	var b strings.Builder
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }

@@ -29,16 +29,16 @@ func ifupUnit(name string) string {
 
 // Both sources matter: auto links may belong to networking.service, while
 // hotplug links run in independent ifup@ instances even with networking off.
-func (s *Subsystem) liveIfupdown(ctx context.Context) (map[string]bool, map[string]bool, error) {
-	registered, active := map[string]bool{}, map[string]bool{}
+func (s *Subsystem) liveIfupdown(ctx context.Context) (map[string]string, map[string]bool, error) {
+	registered, active := map[string]string{}, map[string]bool{}
 	data, err := os.ReadFile(ifupdownStatePath)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		name, _, ok := strings.Cut(line, "=")
+		name, logical, ok := strings.Cut(line, "=")
 		if ok {
-			registered[name] = true
+			registered[name] = logical
 		}
 	}
 	out, err := s.Runner.Run(ctx, "systemctl", "list-units", "--all", "--plain", "--no-legend", "--full", "ifup@*.service")
@@ -54,10 +54,52 @@ func (s *Subsystem) liveIfupdown(ctx context.Context) (map[string]bool, map[stri
 	return registered, active, nil
 }
 
-func (s *Subsystem) releaseIfupdown(ctx context.Context, cfg *config.Config) error {
+// A byte-identical generated profile and an unambiguous active stanza prove
+// these gateway addresses should survive the handoff to the new backend.
+func continuingIfupdownLANs(cfg *config.Config) (map[string]bool, error) {
+	data, err := os.ReadFile(ifupdownPath)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p := buildPlan(cfg)
+	if string(data) != renderIfupdownPlan(p) {
+		return nil, nil
+	}
+	files, included, err := ifupdownInputs(os.ReadFile)
+	if err != nil || !included {
+		return nil, err
+	}
+	keep := map[string]bool{}
+	for _, iface := range p.Order {
+		if iface.Enabled && iface.Type == "physical" && len(p.Addresses[iface.Name]) != 0 && !p.Uplink[iface.Name] && p.Master[iface.Name].ID == "" {
+			keep[iface.Name] = true
+		}
+	}
+	for _, data := range files {
+		for _, line := range ifupdownLines(data) {
+			fields := ifupdownFields(line)
+			if len(fields) >= 2 && fields[0] == "iface" {
+				delete(keep, fields[1])
+			}
+		}
+	}
+	return keep, nil
+}
+
+func (s *Subsystem) releaseIfupdown(ctx context.Context, cfg *config.Config, leaving bool) error {
 	registered, active, err := s.liveIfupdown(ctx)
 	if err != nil {
 		return err
+	}
+	var keep map[string]bool
+	if leaving && len(registered) != 0 {
+		keep, err = continuingIfupdownLANs(cfg)
+		if err != nil {
+			return err
+		}
 	}
 	for _, name := range managedInterfaces(cfg) {
 		unit := ifupUnit(name)
@@ -65,8 +107,14 @@ func (s *Subsystem) releaseIfupdown(ctx context.Context, cfg *config.Config) err
 			if _, err := s.Runner.Run(ctx, "systemctl", "stop", unit); err != nil {
 				return fmt.Errorf("остановка %s: %w", unit, err)
 			}
-		} else if registered[name] {
-			if _, err := s.Runner.Run(ctx, "ifdown", name); err != nil {
+		} else if logical, ok := registered[name]; ok {
+			args := []string{name}
+			if keep[name] && logical == name {
+				// ifdown clears its own state and lock, without running down
+				// hooks or removing the address that the new backend retains.
+				args = []string{"--no-scripts", "-i", "/dev/null", name}
+			}
+			if _, err := s.Runner.Run(ctx, "ifdown", args...); err != nil {
 				return fmt.Errorf("освобождение интерфейса %s от ifupdown: %w", name, err)
 			}
 		}
@@ -94,7 +142,7 @@ func (s *Subsystem) releaseForeignIfupdown(ctx context.Context, cfg *config.Conf
 	if len(selected.Interfaces) == 0 {
 		return nil
 	}
-	return s.releaseIfupdown(ctx, &selected)
+	return s.releaseIfupdown(ctx, &selected, false)
 }
 
 func (s *Subsystem) ifupdownRuntimeHealth(ctx context.Context, cfg *config.Config) error {
@@ -103,7 +151,7 @@ func (s *Subsystem) ifupdownRuntimeHealth(ctx context.Context, cfg *config.Confi
 		return err
 	}
 	for _, name := range managedInterfaces(cfg) {
-		if registered[name] || active[ifupUnit(name)] {
+		if _, ok := registered[name]; ok || active[ifupUnit(name)] {
 			return fmt.Errorf("интерфейс %s остаётся под управлением ifupdown", name)
 		}
 	}

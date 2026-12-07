@@ -203,7 +203,7 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) (retErr error
 		})
 	} else {
 		undoInput, err = takeOverIfupdownAfter(managedInterfaces(cfg), false, func() error {
-			return s.releaseIfupdown(ctx, cfg)
+			return s.releaseIfupdown(ctx, cfg, true)
 		})
 	}
 	if err != nil {
