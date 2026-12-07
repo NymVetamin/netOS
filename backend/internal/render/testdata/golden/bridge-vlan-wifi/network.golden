@@ -114,6 +114,7 @@ Property="INTERFACE=wlan0-n1"
 [Network]
 DHCP=no
 KeepMaster=yes
+KeepConfiguration=yes
 LinkLocalAddressing=no
 IPv6AcceptRA=no
 

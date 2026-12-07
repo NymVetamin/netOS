@@ -46,7 +46,7 @@ func HostapdPortProfiles(cfg *config.Config) map[string]string {
 				// Property matches a shell pattern. Treat punctuation in device names literally.
 				pattern := literalPortPattern.Replace(device)
 				files[networkdPrefix+url.PathEscape(device)+".network"] = "[Match]\nProperty=" + strconv.Quote("INTERFACE="+pattern) +
-					"\n\n[Network]\nDHCP=no\nKeepMaster=yes\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Link]\nActivationPolicy=manual\nRequiredForOnline=no\n"
+					"\n\n[Network]\nDHCP=no\nKeepMaster=yes\nKeepConfiguration=yes\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Link]\nActivationPolicy=manual\nRequiredForOnline=no\n"
 			}
 			index++
 		}

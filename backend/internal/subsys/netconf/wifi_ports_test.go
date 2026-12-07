@@ -18,7 +18,7 @@ func TestNetworkdPreservesHostapdPorts(t *testing.T) {
 		files := generate(cfg)
 		for _, name := range []string{"wlan0-n1", "wlan0-n2"} {
 			content := files[networkdPrefix+name+".network"]
-			for _, setting := range []string{"INTERFACE=" + name, "KeepMaster=yes", "RequiredForOnline=no", "ActivationPolicy=manual"} {
+			for _, setting := range []string{"INTERFACE=" + name, "KeepMaster=yes", "KeepConfiguration=yes", "RequiredForOnline=no", "ActivationPolicy=manual"} {
 				if !strings.Contains(content, setting) {
 					t.Fatalf("%s missing %s: %q", name, setting, content)
 				}
