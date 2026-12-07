@@ -65,6 +65,9 @@ func (e *Exec) runInput(ctx context.Context, input string, name string, args ...
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
+	if name == "systemctl" && timeout < time.Minute && sysvDisable(args, "/etc/init.d") {
+		timeout = time.Minute
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -107,6 +110,19 @@ func (e *Exec) runInput(ctx context.Context, input string, name string, args ...
 		return stdout.String(), fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, msg)
 	}
 	return stdout.String(), nil
+}
+
+// On Debian this disable runs update-rc.d twice, each with a daemon-reload.
+func sysvDisable(args []string, initDir string) bool {
+	if len(args) != 2 || args[0] != "disable" {
+		return false
+	}
+	unit, ok := strings.CutSuffix(args[1], ".service")
+	if !ok || unit == "" || unit == "." || unit == ".." || strings.ContainsAny(unit, "/\\@") {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(initDir, unit))
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
 }
 
 // RestoreSymlinkAtomic replaces path with a symlink without following either target.

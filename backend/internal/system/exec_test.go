@@ -172,3 +172,27 @@ func TestWriteFileAtomicReportsInvalidParent(t *testing.T) {
 		t.Fatal("write below regular file succeeded")
 	}
 }
+
+func TestSysVDisableSelection(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "legacy"), []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"stop", "legacy.service"}, {"disable", "native.service"}, {"disable", "legacy.socket"}, {"disable", "../legacy.service"}, {"disable", "legacy@a.service"}, {"disable", "--runtime", "legacy.service"}} {
+		if sysvDisable(args, dir) {
+			t.Fatalf("extended timeout for %q", args)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		args := []string{"disable", "legacy.service"}
+		if !sysvDisable(args, dir) {
+			t.Fatal("executable init script ignored")
+		}
+		if err := os.Chmod(filepath.Join(dir, "legacy"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if sysvDisable(args, dir) {
+			t.Fatal("non-executable init script accepted")
+		}
+	}
+}
