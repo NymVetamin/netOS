@@ -5,10 +5,59 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestRestoreNetworkdDisabledSocket(t *testing.T) {
+	systemctl, err := exec.LookPath("systemctl")
+	if err != nil {
+		t.Skip("requires systemctl --root")
+	}
+	const service = "systemd-networkd.service"
+	const socket = "systemd-networkd.socket"
+	for _, mode := range []string{"enabled-runtime", "enabled"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			units := filepath.Join(root, "usr/lib/systemd/system")
+			if err := os.MkdirAll(units, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, install := range map[string]string{
+				service: "WantedBy=multi-user.target\nAlso=" + socket,
+				socket:  "WantedBy=sockets.target",
+			} {
+				if err := os.WriteFile(filepath.Join(units, name), []byte("[Install]\n"+install+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m, _ := testManager()
+			m.Run = func(ctx context.Context, c command) error {
+				if c.name != "systemctl" {
+					t.Fatalf("unexpected command %s", c.name)
+				}
+				if c.args[0] == "start" {
+					return nil // Offline roots support unit files only.
+				}
+				return exec.CommandContext(ctx, systemctl, append([]string{"--root", root}, c.args...)...).Run()
+			}
+			b := &systemBaseline{NetworkServices: map[string]serviceBaseline{
+				service: {Enabled: mode, Active: "active"}, socket: {Enabled: "disabled", Active: "active"},
+			}}
+			if _, err := m.restoreOriginalNetworkServices(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+			for unit, state := range b.NetworkServices {
+				out, err := exec.Command(systemctl, "--root", root, "is-enabled", unit).Output()
+				if strings.TrimSpace(string(out)) != state.Enabled {
+					t.Errorf("%s: got %q (%v), want %s", unit, out, err, state.Enabled)
+				}
+			}
+		})
+	}
+}
 
 func TestUninstallRestoresDHCPAfterNetworkdAndKeepsRecoveryOnFailure(t *testing.T) {
 	for _, tc := range []struct {

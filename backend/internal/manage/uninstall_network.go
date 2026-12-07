@@ -96,6 +96,20 @@ func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemB
 			}
 		}
 	}
+	// Enabling networkd also enables its socket via Also=, in the same scope.
+	const socket = "systemd-networkd.socket"
+	if b.NetworkServices[socket].Enabled == "disabled" {
+		var err error
+		switch b.NetworkServices["systemd-networkd.service"].Enabled {
+		case "enabled":
+			err = m.run(ctx, "systemctl", "disable", socket)
+		case "enabled-runtime":
+			err = m.run(ctx, "systemctl", "disable", "--runtime", socket)
+		}
+		if err != nil {
+			return true, fmt.Errorf("%s: %w", socket, err)
+		}
+	}
 	if serviceWasActive(b.NetworkServices["networking.service"]) {
 		if err := m.startOriginalIfupdownLinks(ctx); err != nil {
 			return true, err
