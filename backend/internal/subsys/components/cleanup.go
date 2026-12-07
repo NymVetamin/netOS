@@ -8,6 +8,8 @@ import (
 	"github.com/netos-router/netos/internal/config"
 )
 
+var cleanupComponents = [...]string{"ipset", "samba", "pppoe", "l2tp"}
+
 type Cleanup struct{ Components *Subsystem }
 
 func (s *Cleanup) Name() string                                     { return "components-cleanup" }
@@ -18,7 +20,7 @@ func (s *Cleanup) Apply(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range []string{"ipset", "samba"} {
+	for _, id := range cleanupComponents {
 		if desired[id] {
 			continue
 		}
@@ -37,7 +39,7 @@ func (s *Cleanup) Health(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range []string{"ipset", "samba"} {
+	for _, id := range cleanupComponents {
 		if desired[id] {
 			continue
 		}

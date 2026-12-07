@@ -99,3 +99,60 @@ func TestDomainPolicyKeepsImplicitIPSetPackage(t *testing.T) {
 		t.Fatal("ipset package remained after its last consumer was removed")
 	}
 }
+
+type pppRemovalRunner struct {
+	packageStateRunner
+	purges [][]string
+}
+
+func (r *pppRemovalRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name == "apt-get" && containsArgument(args, "purge") {
+		r.purges = append(r.purges, args)
+		for _, pkg := range args {
+			delete(r.packageStateRunner, pkg)
+		}
+		return "", nil
+	}
+	if name == "systemctl" {
+		return "inactive", nil
+	}
+	return r.packageStateRunner.Run(ctx, name, args...)
+}
+
+func TestPPPRemovalWaitsForConsumers(t *testing.T) {
+	isolateCleanupExternalTargets(t)
+	for _, keep := range []string{"", "l2tp", "pppoe"} {
+		r := &pppRemovalRunner{packageStateRunner: packageStateRunner{"ppp": true, "pppoe": true, "xl2tpd": true, "iperf3": true}}
+		s := New(r, testLogger{})
+		s.DeferPPPRemoval = true
+		c := &config.Config{}
+		if keep != "" {
+			c.Components = []config.Component{{ID: keep, Installed: true}}
+		}
+		ctx := context.Background()
+		if err := s.Apply(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		for _, pkg := range []string{"ppp", "pppoe", "xl2tpd"} {
+			if !r.packageStateRunner[pkg] {
+				t.Fatalf("removed %s early", pkg)
+			}
+			for _, args := range r.purges {
+				if !containsArgument(args, "APT::NeverAutoRemove::=^"+pkg+"$") {
+					t.Fatalf("early autoremove can remove %s", pkg)
+				}
+			}
+		}
+		cleanup := &Cleanup{Components: s}
+		if err := cleanup.Apply(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if r.packageStateRunner["ppp"] != (keep != "") || r.packageStateRunner["pppoe"] != (keep == "pppoe") || r.packageStateRunner["xl2tpd"] != (keep == "l2tp") {
+			t.Fatalf("keep %q: %v", keep, r.packageStateRunner)
+		}
+		before := len(r.purges)
+		if err := cleanup.Apply(ctx, c); err != nil || len(r.purges) != before {
+			t.Fatalf("repeat: %v", err)
+		}
+	}
+}

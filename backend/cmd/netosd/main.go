@@ -627,6 +627,7 @@ func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger a
 	}
 	componentSubsystem.DeferIPSetRemoval = true
 	componentSubsystem.DeferSambaRemoval = true
+	componentSubsystem.DeferPPPRemoval = true
 	componentSubsystem.ExternalMigrationPath = filepath.Join(filepath.Dir(stateDir), "external-ownership-v1")
 	interfaces := netiface.NewInterfaces(runner)
 	interfaces.CurrentConfig = engine.Current

@@ -39,6 +39,7 @@ type Subsystem struct {
 	// Keep ipset available until firewall and policy cleanup release its sets.
 	DeferIPSetRemoval bool
 	DeferSambaRemoval bool
+	DeferPPPRemoval   bool
 }
 
 type Logger interface {
@@ -184,6 +185,16 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 			}
 		}
 	}
+	// A purge of an unrelated component also runs autoremove. Keep PPP
+	// available until WAN and VPN have stopped their dependent units.
+	if s.DeferPPPRemoval {
+		for _, id := range []string{"pppoe", "l2tp"} {
+			info, _ := config.ComponentByID(id)
+			for _, pkg := range info.Packages {
+				protected[pkg] = true
+			}
+		}
+	}
 	// The third-party source must exist before the first shared apt-get update
 	// of this Apply, whichever component triggers it.
 	if desired[amneziaWGID] {
@@ -216,6 +227,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 				s.Logger.Warnf("компонент %s: %v", info.Title, err)
 				failures = append(failures, info.Title+": "+err.Error())
 			}
+			continue
+		}
+		if s.DeferPPPRemoval && (info.ID == "pppoe" || info.ID == "l2tp") {
 			continue
 		}
 		if !s.componentRemovable(ctx, info, protected) {
