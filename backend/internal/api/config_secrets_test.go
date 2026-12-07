@@ -81,3 +81,25 @@ func TestAdminConfigRedactsSecretsAndPreservesThemOnSave(t *testing.T) {
 		t.Fatal("merge changed the stored configuration")
 	}
 }
+
+func TestXrayWireGuardPeerKeyEditing(t *testing.T) {
+	peer := func(pub, psk string) map[string]any {
+		return map[string]any{"publicKey": pub, "preSharedKey": psk}
+	}
+	c := config.Default()
+	c.Channels = []config.Channel{{ID: "xr", Type: "xray", Config: map[string]any{"outbound": map[string]any{"protocol": "wireguard", "settings": map[string]any{"peers": []any{peer("a", "first"), peer("b", "second")}}}}}}
+	view, err := redactAdminConfig(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := view.Channels[0].Config["outbound"].(map[string]any)["settings"].(map[string]any)
+	peers := settings["peers"].([]any)
+	if peers[0].(map[string]any)["preSharedKey"] != "" || !view.Channels[0].SecretsSet["outbound.settings.peers[0].preSharedKey"] {
+		t.Fatal("expected a hidden key and a presence flag")
+	}
+	settings["peers"] = []any{peers[1], peer("new", ""), peer("a", "replacement")}
+	mergeRedactedSecrets(view, c)
+	if !reflect.DeepEqual(settings["peers"], []any{peer("b", "second"), peer("new", ""), peer("a", "replacement")}) {
+		t.Fatal("edited keys do not belong to the intended peers")
+	}
+}

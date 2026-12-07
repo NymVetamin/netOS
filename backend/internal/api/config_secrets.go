@@ -81,6 +81,9 @@ func secretField(key string) bool {
 // Xray uses generic names for credentials inside outbound settings. Keep
 // those aliases scoped: an id elsewhere identifies an editable object.
 func secretConfigField(path, key string) bool {
+	if path == "outbound.settings.peers" && key == "preSharedKey" {
+		return true
+	}
 	if secretField(key) {
 		return true
 	}
@@ -247,18 +250,23 @@ func mergeSecretMapAt(next, previous map[string]any, path string) {
 		case []any:
 			if oldList, ok := old.([]any); ok {
 				childPath := configChildPath(path, key)
-				skipID := secretConfigField(childPath, "id")
+				fields := []string{"id", "name", "email"}
+				if childPath == "outbound.settings.peers" {
+					fields = []string{"publicKey"}
+				} else if secretConfigField(childPath, "id") {
+					fields = fields[1:]
+				}
 				var byIdentity map[[2]string]map[string]any
 				for i, child := range typed {
 					if childMap, ok := child.(map[string]any); ok {
 						var oldMap map[string]any
-						field, identity := secretMapIdentity(childMap, skipID)
+						field, identity := secretMapIdentity(childMap, fields)
 						if field != "" {
 							if byIdentity == nil {
-								byIdentity = indexSecretMaps(oldList, skipID)
+								byIdentity = indexSecretMaps(oldList, fields)
 							}
 							oldMap = byIdentity[[2]string{field, identity}]
-						} else if i < len(oldList) {
+						} else if childPath != "outbound.settings.peers" && i < len(oldList) {
 							oldMap, _ = oldList[i].(map[string]any)
 						}
 						if oldMap != nil {
@@ -280,17 +288,14 @@ func configChildPath(path, key string) string {
 
 // Index each field independently: matching uses the first nonempty identity
 // field of the new object, and the first old object with that value.
-func indexSecretMaps(oldList []any, skipID bool) map[[2]string]map[string]any {
+func indexSecretMaps(oldList []any, fields []string) map[[2]string]map[string]any {
 	result := make(map[[2]string]map[string]any)
 	for _, item := range oldList {
 		m, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		for _, field := range []string{"id", "name", "email"} {
-			if field == "id" && skipID {
-				continue
-			}
+		for _, field := range fields {
 			value, ok := m[field].(string)
 			if !ok || value == "" {
 				continue
@@ -304,11 +309,8 @@ func indexSecretMaps(oldList []any, skipID bool) map[[2]string]map[string]any {
 	return result
 }
 
-func secretMapIdentity(child map[string]any, skipID bool) (string, string) {
-	for _, field := range []string{"id", "name", "email"} {
-		if field == "id" && skipID {
-			continue
-		}
+func secretMapIdentity(child map[string]any, fields []string) (string, string) {
+	for _, field := range fields {
 		identity, ok := child[field].(string)
 		if !ok || identity == "" {
 			continue
