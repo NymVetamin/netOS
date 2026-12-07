@@ -989,6 +989,8 @@ func TestExtractArchiveIgnoresStoredOwnersAndModes(t *testing.T) {
 		{Name: "var/lib/netos/", Mode: 0o777, Uid: 65534, Gid: 65534, Typeflag: tar.TypeDir},
 		{Name: "var/lib/netos/netos.db", Mode: 0o666, Uid: 65534, Gid: 65534, Size: 4, Typeflag: tar.TypeReg},
 		{Name: "var/lib/netos/generated/run.sh", Mode: 0o4755, Uid: 65534, Size: 4, Typeflag: tar.TypeReg},
+		{Name: "var/lib/netos/generated/samba/msg.lock/", Mode: 0o755, Typeflag: tar.TypeDir},
+		{Name: "var/lib/netos/generated/samba/smbpasswd", Mode: 0o644, Size: 4, Typeflag: tar.TypeReg},
 		{Name: "etc/netos/tls/", Mode: 0o777, Uid: 65534, Typeflag: tar.TypeDir},
 		{Name: "etc/netos/tls/panel.key", Mode: 0o644, Uid: 65534, Size: 4, Typeflag: tar.TypeReg},
 		{Name: "var/log/netos/dns.log", Mode: 0o666, Uid: 65534, Size: 4, Typeflag: tar.TypeReg},
@@ -1002,12 +1004,14 @@ func TestExtractArchiveIgnoresStoredOwnersAndModes(t *testing.T) {
 	}
 	for name, want := range map[string]os.FileMode{
 		m.StateDir: 0o700, m.ConfigDir: 0o755, m.LogDir: 0o755,
-		filepath.Join(m.StateDir, "netos.db"):            0o600,
-		filepath.Join(m.StateDir, "generated"):           0o700,
-		filepath.Join(m.StateDir, "generated", "run.sh"): 0o700,
-		filepath.Join(m.ConfigDir, "tls"):                0o700,
-		filepath.Join(m.ConfigDir, "tls", "panel.key"):   0o600,
-		filepath.Join(m.LogDir, "dns.log"):               0o600,
+		filepath.Join(m.StateDir, "netos.db"):                        0o600,
+		filepath.Join(m.StateDir, "generated"):                       0o700,
+		filepath.Join(m.StateDir, "generated", "run.sh"):             0o700,
+		filepath.Join(m.StateDir, "generated", "samba", "msg.lock"):  0o755,
+		filepath.Join(m.StateDir, "generated", "samba", "smbpasswd"): 0o600,
+		filepath.Join(m.ConfigDir, "tls"):                            0o700,
+		filepath.Join(m.ConfigDir, "tls", "panel.key"):               0o600,
+		filepath.Join(m.LogDir, "dns.log"):                           0o600,
 	} {
 		info, err := os.Stat(name)
 		if err != nil {
@@ -1021,6 +1025,34 @@ func TestExtractArchiveIgnoresStoredOwnersAndModes(t *testing.T) {
 		}
 		if owner := reflect.ValueOf(info.Sys()).Elem().FieldByName("Uid").Uint(); owner != uint64(os.Getuid()) {
 			t.Errorf("%s belongs to %d", name, owner)
+		}
+	}
+}
+
+func TestExtractArchiveSambaLockDirectory(t *testing.T) {
+	m, _ := testManager()
+	sandbox(t, m)
+	if err := m.extractArchive(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(m.StateDir, "generated", "samba")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "msg.lock")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.extractArchive(context.Background(), nil); err == nil {
+		t.Fatal("accepted a regular file as the Samba lock directory")
+	}
+	if runtime.GOOS == "linux" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("unexpected file permissions: %o", info.Mode().Perm())
 		}
 	}
 }

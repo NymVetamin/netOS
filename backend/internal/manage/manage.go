@@ -1157,7 +1157,19 @@ func (m *Manager) extractArchive(ctx context.Context, archive *os.File) error {
 			return err
 		}
 	}
-	return nil
+	// smbd requires exactly 0755 here, even under a private state directory.
+	lockDir := filepath.Join(m.StateDir, "generated", "samba", "msg.lock")
+	info, err := os.Lstat(lockDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s: ожидался каталог блокировок Samba", lockDir)
+	}
+	return os.Chmod(lockDir, 0o755)
 }
 
 func (m *Manager) rollbackRestore(_ context.Context, safety string, cause error, uplink managementUplink) error {
