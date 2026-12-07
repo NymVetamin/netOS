@@ -258,10 +258,12 @@ func (m *Manager) Execute(ctx context.Context, args []string) error {
 		if err := m.requireRoot(); err != nil {
 			return err
 		}
-		if len(args) != 2 || !contains(renderableArtifacts, args[1]) {
-			return fmt.Errorf("использование: netos render %s", strings.Join(renderableArtifacts, "|"))
+		if len(args) == 2 {
+			if _, ok := render.ByID(args[1]); ok {
+				return m.run(ctx, m.Binary, "-render", args[1])
+			}
 		}
-		return m.run(ctx, m.Binary, "-render", args[1])
+		return fmt.Errorf("использование: netos render %s", strings.Join(renderableArtifacts, "|"))
 	case "backup":
 		if len(args) != 1 {
 			return fmt.Errorf("команда backup не принимает параметры")

@@ -28,6 +28,7 @@ func TestExecuteDispatchesEveryReadOnlyAndServiceCommand(t *testing.T) {
 		{[]string{"stop"}, "systemctl stop netosd"},
 		{[]string{"restart"}, "systemctl restart netosd"},
 		{[]string{"plan"}, "BIN -plan"},
+		{[]string{"render", "ikev2"}, "BIN -render ikev2"},
 	} {
 		t.Run(strings.Join(tc.args, "_"), func(t *testing.T) {
 			m, _ := testManager()
