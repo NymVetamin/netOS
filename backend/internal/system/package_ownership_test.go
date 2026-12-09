@@ -3,10 +3,13 @@ package system
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type ownershipRunner struct{ after, fail, inventoryFails bool }
@@ -61,15 +64,97 @@ func TestEnsureRecordsDependenciesEvenAfterPartialFailure(t *testing.T) {
 	}
 }
 
+// fakeProc подменяет /proc: boot_id, время загрузки и живые PID.
+func fakeProc(t *testing.T, boot string, booted time.Time, alive ...int) {
+	t.Helper()
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "sys/kernel/random"), 0700)
+	_ = os.WriteFile(filepath.Join(root, "sys/kernel/random/boot_id"), []byte(boot+"\n"), 0600)
+	_ = os.WriteFile(filepath.Join(root, "stat"), []byte(fmt.Sprintf("cpu 1 2 3\nbtime %d\n", booted.Unix())), 0600)
+	for _, pid := range alive {
+		_ = os.Mkdir(filepath.Join(root, strconv.Itoa(pid)), 0700)
+	}
+	old := procRoot
+	procRoot = root
+	t.Cleanup(func() { procRoot = old })
+}
+
 func TestPendingPackageTransactionBlocksAnotherInstall(t *testing.T) {
 	withTestPolicyPath(t)
-	dir := t.TempDir()
-	_ = WritePackageNames(filepath.Join(dir, "initial.txt"), map[string]bool{})
-	_ = os.WriteFile(filepath.Join(dir, "pending"), nil, 0600)
-	r := &ownershipRunner{}
-	p := &Packages{R: r, OwnershipDir: dir}
-	if _, err := p.Ensure(context.Background(), "unbound"); err == nil || r.after {
-		t.Fatal("unresolved transaction ignored")
+	booted := time.Now().Add(-time.Hour)
+	for name, marker := range map[string]string{
+		"empty marker after boot": "",
+		"live process":            fmt.Sprintf("boot-a %d\n", 4242),
+		"this process":            fmt.Sprintf("boot-a %d\n", os.Getpid()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeProc(t, "boot-a", booted, 4242)
+			dir := t.TempDir()
+			_ = WritePackageNames(filepath.Join(dir, "initial.txt"), map[string]bool{})
+			_ = os.WriteFile(filepath.Join(dir, "pending"), []byte(marker), 0600)
+			r := &ownershipRunner{}
+			p := &Packages{R: r, OwnershipDir: dir}
+			if _, err := p.Ensure(context.Background(), "unbound"); err == nil || r.after {
+				t.Fatal("unresolved transaction ignored")
+			}
+			if data, _ := os.ReadFile(filepath.Join(dir, "pending")); string(data) != marker {
+				t.Fatalf("live marker changed: %q", data)
+			}
+		})
+	}
+}
+
+// Маркер операции, оборванной потерей питания или гибелью netosd, не должен
+// запрещать установку пакетов навсегда. Учёт прерванной операции дописывается
+// по её списку «до»; без списка ей ничего не приписывается.
+func TestStalePackageMarkerIsFinishedAndInstallProceeds(t *testing.T) {
+	withTestPolicyPath(t)
+	booted := time.Now().Add(-time.Minute)
+	cases := []struct {
+		name, marker, beforeFile string
+		markerTime               time.Time
+		wantOwned                []string
+	}{
+		{name: "previous boot", marker: "boot-old 77\n", beforeFile: "pending-before.txt", wantOwned: []string{"foreign"}},
+		{name: "dead process", marker: "boot-a 77\n", beforeFile: "pending-before.txt", wantOwned: []string{"foreign"}},
+		{name: "installer before reboot", marker: "", beforeFile: "before.txt", markerTime: booted.Add(-time.Hour), wantOwned: []string{"foreign"}},
+		{name: "legacy marker before reboot", marker: "", markerTime: booted.Add(-time.Hour)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeProc(t, "boot-a", booted)
+			dir := t.TempDir()
+			_ = WritePackageNames(filepath.Join(dir, "initial.txt"), map[string]bool{})
+			pending := filepath.Join(dir, "pending")
+			_ = os.WriteFile(pending, []byte(tc.marker), 0600)
+			if !tc.markerTime.IsZero() {
+				_ = os.Chtimes(pending, tc.markerTime, tc.markerTime)
+			}
+			if tc.beforeFile != "" {
+				_ = WritePackageNames(filepath.Join(dir, tc.beforeFile), map[string]bool{"base:amd64": true})
+			}
+			r := &ownershipRunner{}
+			p := &Packages{R: r, OwnershipDir: dir}
+			if _, err := p.Ensure(context.Background(), "unbound"); err != nil || !r.after {
+				t.Fatalf("install blocked: %v", err)
+			}
+			owned, err := ReadPackageNames(filepath.Join(dir, "owned.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]bool{"unbound": true, "libnew:amd64": true, "original-reinstalled": true}
+			for _, name := range tc.wantOwned {
+				want[name] = true
+			}
+			if fmt.Sprint(owned) != fmt.Sprint(want) {
+				t.Fatalf("owned=%v want=%v", owned, want)
+			}
+			for _, name := range []string{"pending", "pending-before.txt"} {
+				if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+					t.Fatalf("%s retained", name)
+				}
+			}
+		})
 	}
 }
 

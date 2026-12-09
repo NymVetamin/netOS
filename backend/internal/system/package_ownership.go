@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Kept outside the database and installer rollback: apt transactions cannot be
@@ -84,11 +86,37 @@ func (p *Packages) beginPackageCapture(ctx context.Context) (func() error, error
 		return nil, err
 	}
 	pending := filepath.Join(dir, "pending")
+	pendingBefore := filepath.Join(dir, "pending-before.txt")
 	f, err := os.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(err) {
+		// Операция, оборванная потерей питания или гибелью netosd, иначе
+		// запрещала бы любую установку пакетов навсегда.
+		stale, staleErr := pendingStale(pending)
+		if staleErr != nil {
+			return nil, staleErr
+		}
+		if stale {
+			if err := finishStaleCapture(dir, before, initial, owned); err != nil {
+				return nil, fmt.Errorf("завершение учёта прерванной установки пакетов: %w", err)
+			}
+			f, err = os.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("учёт предыдущей установки пакетов не завершён: %w", err)
 	}
-	if err := f.Close(); err != nil {
+	_, err = fmt.Fprintf(f, "%s %d\n", bootID(), os.Getpid())
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		// Список «до» пишется после захвата маркера: иначе вторая операция
+		// перезаписала бы его у живой первой.
+		err = WritePackageNames(pendingBefore, before)
+	}
+	if err != nil {
+		_ = os.Remove(pendingBefore)
+		_ = os.Remove(pending)
 		return nil, err
 	}
 	return func() error {
@@ -96,16 +124,106 @@ func (p *Packages) beginPackageCapture(ctx context.Context) (func() error, error
 		if err != nil {
 			return err
 		}
-		for name := range after {
-			if !before[name] && !initial[name] {
-				owned[name] = true
-			}
-		}
+		addOwned(owned, after, before, initial)
 		if err := WritePackageNames(filepath.Join(dir, "owned.txt"), owned); err != nil {
+			return err
+		}
+		if err := os.Remove(pendingBefore); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return os.Remove(pending)
 	}, nil
+}
+
+func addOwned(owned, after, before, initial map[string]bool) {
+	for name := range after {
+		if !before[name] && !initial[name] {
+			owned[name] = true
+		}
+	}
+}
+
+// procRoot подменяется в тестах.
+var procRoot = "/proc"
+
+func bootID() string {
+	data, _ := os.ReadFile(filepath.Join(procRoot, "sys/kernel/random/boot_id"))
+	return strings.TrimSpace(string(data))
+}
+
+// pendingStale сообщает, что операция, оставившая маркер, уже не идёт. Маркер
+// netosd хранит boot_id и PID автора. Пустой маркер пишет установщик и прежние
+// версии netOS: о нём можно судить только по времени до текущей загрузки.
+func pendingStale(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	if fields := strings.Fields(string(data)); len(fields) == 2 {
+		boot := bootID()
+		if boot == "" {
+			return false, nil
+		}
+		if fields[0] != boot {
+			return true, nil
+		}
+		pid, err := strconv.Atoi(fields[1])
+		if err != nil || pid <= 0 {
+			return false, nil
+		}
+		if pid == os.Getpid() {
+			return false, nil // идёт в этом же процессе
+		}
+		_, err = os.Stat(filepath.Join(procRoot, strconv.Itoa(pid)))
+		return os.IsNotExist(err), nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	booted := bootTime()
+	return !booted.IsZero() && info.ModTime().Before(booted), nil
+}
+
+func bootTime() time.Time {
+	data, err := os.ReadFile(filepath.Join(procRoot, "stat"))
+	if err != nil {
+		return time.Time{}
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, ok := strings.CutPrefix(line, "btime "); ok {
+			if sec, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil {
+				return time.Unix(sec, 0)
+			}
+		}
+	}
+	return time.Time{}
+}
+
+// finishStaleCapture делает за прерванную операцию то, что сделало бы её
+// завершение. Список «до» берётся у netosd или у установщика; без него новых
+// пакетов операции не приписывается: лишний пакет на машине безопаснее, чем
+// удаление чужого при удалении netOS.
+func finishStaleCapture(dir string, current, initial, owned map[string]bool) error {
+	before := current
+	for _, name := range []string{"pending-before.txt", "before.txt"} {
+		saved, err := ReadPackageNames(filepath.Join(dir, name))
+		if err == nil {
+			before = saved
+			break
+		}
+		if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	addOwned(owned, current, before, initial)
+	if err := WritePackageNames(filepath.Join(dir, "owned.txt"), owned); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, "pending-before.txt")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.Remove(filepath.Join(dir, "pending"))
 }
 
 func (e *Exec) PackageStateDir() string { return PackageOwnershipDir }
