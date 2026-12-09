@@ -225,7 +225,7 @@ func (s *Interfaces) captureMTUBaselines(ctx context.Context, cfg *config.Config
 	changed := false
 	var readErr error
 	for _, iface := range cfg.Interfaces {
-		if iface.MTU <= 0 || s.mtuBaseline[iface.Name] > 0 || !linkExists(iface.Name) {
+		if (iface.MTU <= 0 && !wanSetsMTU(cfg, iface.ID)) || s.mtuBaseline[iface.Name] > 0 || !linkExists(iface.Name) {
 			continue
 		}
 		out, err := s.Runner.Run(ctx, "ip", "-o", "link", "show", "dev", iface.Name)
@@ -248,7 +248,19 @@ func (s *Interfaces) captureMTUBaselines(ctx context.Context, cfg *config.Config
 	return readErr
 }
 
-func (s *Interfaces) applyInterfaceMTU(ctx context.Context, iface config.Interface) error {
+// wanSetsMTU сообщает, что MTU интерфейса задаёт включённый аплинк. Исходное
+// значение запоминается и здесь: без этого снятый в панели MTU аплинка
+// оставался в ядре до перезагрузки.
+func wanSetsMTU(cfg *config.Config, id string) bool {
+	for _, w := range cfg.WANs {
+		if w.Enabled && w.MTU > 0 && w.Interface == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Interfaces) applyInterfaceMTU(ctx context.Context, iface config.Interface, wanOwned bool) error {
 	if iface.MTU > 0 {
 		if s.mtuBaseline[iface.Name] == 0 {
 			out, err := s.Runner.Run(ctx, "ip", "-o", "link", "show", "dev", iface.Name)
@@ -265,6 +277,9 @@ func (s *Interfaces) applyInterfaceMTU(ctx context.Context, iface config.Interfa
 		}
 		_, err := s.Runner.Run(ctx, "ip", "link", "set", iface.Name, "mtu", fmt.Sprint(iface.MTU))
 		return err
+	}
+	if wanOwned {
+		return nil // MTU поставит подсистема wan
 	}
 	if baseline := s.mtuBaseline[iface.Name]; baseline > 0 {
 		if _, err := s.Runner.Run(ctx, "ip", "link", "set", iface.Name, "mtu", fmt.Sprint(baseline)); err != nil {
@@ -392,7 +407,7 @@ func (s *Interfaces) configure(ctx context.Context, cfg *config.Config, iface co
 		return nil
 	}
 
-	if err := s.applyInterfaceMTU(ctx, iface); err != nil {
+	if err := s.applyInterfaceMTU(ctx, iface, wanSetsMTU(cfg, iface.ID)); err != nil {
 		return err
 	}
 	if iface.Type == "bond" {

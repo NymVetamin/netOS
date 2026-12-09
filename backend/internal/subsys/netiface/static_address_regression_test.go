@@ -52,7 +52,7 @@ func TestExplicitMTURestoresOriginalAcrossRestart(t *testing.T) {
 	if err := s.loadMTUBaseline(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applyInterfaceMTU(context.Background(), config.Interface{Name: "eth5", MTU: 1400}); err != nil {
+	if err := s.applyInterfaceMTU(context.Background(), config.Interface{Name: "eth5", MTU: 1400}, false); err != nil {
 		t.Fatal(err)
 	}
 	if mtu != 1400 || s.mtuBaseline["eth5"] != 8942 {
@@ -62,7 +62,7 @@ func TestExplicitMTURestoresOriginalAcrossRestart(t *testing.T) {
 	if err := s.loadMTUBaseline(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applyInterfaceMTU(context.Background(), config.Interface{Name: "eth5"}); err != nil {
+	if err := s.applyInterfaceMTU(context.Background(), config.Interface{Name: "eth5"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if mtu != 8942 || len(s.mtuBaseline) != 0 {
@@ -216,6 +216,63 @@ func TestNetworkBroadcastReconcilesMissingAndIncorrectBroadcast(t *testing.T) {
 		}
 		if !networkAddressMatches(line+" scope global", tc.address) {
 			t.Fatal("correct address would be reapplied")
+		}
+	}
+}
+
+// MTU, заданный аплинком, обязан сниматься вместе с настройкой: прежде порт
+// оставался с ним до перезагрузки (QA 7.4).
+func TestWANMTURestoresOriginalAfterRemovalAcrossRestart(t *testing.T) {
+	newFakeNet(t, "eth2")
+	mtu := 8942
+	var sets []int
+	runner := netifaceRunnerFunc(func(_ context.Context, name string, args ...string) (string, error) {
+		command := name + " " + strings.Join(args, " ")
+		if strings.HasPrefix(command, "ip -o link show dev eth2") {
+			return "4: eth2: <BROADCAST,UP,LOWER_UP> mtu " + fmt.Sprint(mtu), nil
+		}
+		if strings.HasPrefix(command, "ip link set eth2 mtu ") {
+			_, err := fmt.Sscan(strings.TrimPrefix(command, "ip link set eth2 mtu "), &mtu)
+			sets = append(sets, mtu)
+			return "", err
+		}
+		return "", nil
+	})
+	path := filepath.Join(t.TempDir(), "owned")
+	iface := config.Interface{ID: "if-up", Name: "eth2", Type: "physical", Enabled: true}
+	withMTU := &config.Config{Interfaces: []config.Interface{iface}, WANs: []config.WAN{{ID: "wan2", Interface: "if-up", Enabled: true, Proto: "static", MTU: 1300}}}
+	s := &Interfaces{Runner: runner, OwnedPath: path}
+	if err := s.loadMTUBaseline(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.captureMTUBaselines(context.Background(), withMTU); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.applyInterfaceMTU(context.Background(), iface, wanSetsMTU(withMTU, iface.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sets) != 0 || s.mtuBaseline["eth2"] != 8942 {
+		t.Fatalf("interfaces must leave WAN MTU alone: sets=%v baseline=%v", sets, s.mtuBaseline)
+	}
+	mtu = 1300 // подсистема wan
+	without := &config.Config{Interfaces: withMTU.Interfaces, WANs: []config.WAN{{ID: "wan2", Interface: "if-up", Enabled: true, Proto: "static"}}}
+	for name, cfg := range map[string]*config.Config{"removed": without, "disabled": {Interfaces: withMTU.Interfaces, WANs: []config.WAN{{ID: "wan2", Interface: "if-up", MTU: 1300}}}} {
+		mtu, sets = 1300, nil
+		s = &Interfaces{Runner: runner, OwnedPath: path} // перезапуск netosd
+		if err := s.loadMTUBaseline(); err != nil {
+			t.Fatal(err)
+		}
+		if name == "disabled" {
+			s.mtuBaseline["eth2"] = 8942
+		}
+		if err := s.captureMTUBaselines(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.applyInterfaceMTU(context.Background(), iface, wanSetsMTU(cfg, iface.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if mtu != 8942 || len(s.mtuBaseline) != 0 {
+			t.Fatalf("%s: mtu=%d baseline=%v", name, mtu, s.mtuBaseline)
 		}
 	}
 }
