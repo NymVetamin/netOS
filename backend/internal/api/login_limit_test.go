@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +134,22 @@ func TestPruneLoginFailuresKeepsRecentEntries(t *testing.T) {
 	}
 	if _, ok := s.loginFails["recent"]; !ok {
 		t.Fatal("свежая запись удалена")
+	}
+}
+
+// Память Argon2id (64 МБ на проверку) обязана возвращаться ОС сразу, а не
+// держаться минутами после входа (QA 24.8).
+func TestPasswordCheckReturnsArgonMemory(t *testing.T) {
+	hash, err := HashPassword("correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !VerifyPassword("correct horse battery", hash) {
+		t.Fatal("password rejected")
+	}
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	if held := m.HeapSys - m.HeapReleased; held > 32<<20 {
+		t.Fatalf("heap still holds %d MiB after password check", held>>20)
 	}
 }

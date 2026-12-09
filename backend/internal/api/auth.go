@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -32,6 +33,15 @@ const (
 // пользователи панели и сброс через CLI.
 const MinPasswordBytes = 12
 
+// argonKey возвращает ОС память Argon2id сразу. Каждое вычисление занимает
+// 64 МБ, и без этого после двух входов netosd держал 170–220 МБ ещё минуты:
+// сборщик мусора не торопится отдавать освободившиеся страницы.
+func argonKey(password, salt []byte, timeCost, memory uint32, threads uint8, keyLen uint32) []byte {
+	key := argon2.IDKey(password, salt, timeCost, memory, threads, keyLen)
+	debug.FreeOSMemory()
+	return key
+}
+
 // HashPassword возвращает строку вида
 // $argon2id$v=19$m=65536,t=2,p=2$<соль>$<хэш>, самодостаточную для проверки:
 // параметры хранятся вместе с хэшем, поэтому их можно менять без миграции.
@@ -40,7 +50,7 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	hash := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	hash := argonKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt),
@@ -86,7 +96,7 @@ func VerifyPassword(password, encoded string) bool {
 	// len(want) is proven to be in [16, 64] immediately above, so narrowing to
 	// uint32 cannot overflow. Keep the check next to the conversion.
 	keyLen := uint32(len(want)) // #nosec G115 -- bounded to 16..64 above
-	got := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, keyLen)
+	got := argonKey([]byte(password), salt, timeCost, memory, threads, keyLen)
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
