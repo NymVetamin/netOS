@@ -1030,10 +1030,15 @@ func (s *Subsystem) filesHealth(ctx context.Context, cfg *config.Config) error {
 	}
 
 	networkdPresent := s.unitPresent(ctx, "systemd-networkd.service")
+	nmPresent := s.unitPresent(ctx, "NetworkManager.service")
+	// Ответ systemctl, не полученный из-за истёкшего срока, читается как
+	// «службы нет»: вместо прерванной проверки откат сообщал о лишнем файле.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("проверка служб сети прервана: %w", err)
+	}
 	if err := exact(networkdOwnershipDropIn, []byte(renderNetworkdOwnershipConf()), networkdPresent); err != nil {
 		return err
 	}
-	nmPresent := s.unitPresent(ctx, "NetworkManager.service")
 	names := managedInterfaces(cfg)
 	if err := exact(nmConfPath, []byte(renderNetworkManagerConf(names)), nmPresent && len(names) > 0); err != nil {
 		return err
@@ -1053,6 +1058,9 @@ func (s *Subsystem) filesHealth(ctx context.Context, cfg *config.Config) error {
 		wanted = renderNetworkd(cfg)
 	} else if (backend == "netos" || backend == "") && networkdPresent && s.unitActive(ctx, "systemd-networkd.service") {
 		wanted = passiveFiles(cfg)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("проверка systemd-networkd прервана: %w", err)
 	}
 	existing, err := filepath.Glob(filepath.Join(networkdDir, networkdPrefix+"*"))
 	if err != nil {

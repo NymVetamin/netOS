@@ -2,6 +2,7 @@ package netconf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -355,5 +356,47 @@ func TestPublicNamePlanAndRenderForAllBackends(t *testing.T) {
 	cfg.System.NetworkBackend = "bogus"
 	if _, err := RenderFor(cfg); err == nil {
 		t.Fatal("unknown backend rendered successfully")
+	}
+}
+
+type expiringRunner struct {
+	*backendUnitRunner
+	expire string
+	cancel context.CancelFunc
+}
+
+func (r *expiringRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name+" "+strings.Join(args, " ") == r.expire {
+		r.cancel()
+		return "", ctx.Err()
+	}
+	return r.backendUnitRunner.Run(ctx, name, args...)
+}
+
+// Истёкший срок проверки не должен превращаться в «лишний управляемый
+// файл»: так откат без интернета сообщал о повреждении, которого нет (QA 2.22).
+func TestFilesHealthReportsExpiredCheckInsteadOfStaleFile(t *testing.T) {
+	useTemporaryPaths(t)
+	base := newBackendUnitRunner()
+	cfg := routerConfig()
+	cfg.System.NetworkBackend = "netos"
+	if err := New(base, nil).Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{
+		"systemctl is-active systemd-networkd.service",
+		"systemctl list-unit-files --no-legend systemd-networkd.service",
+		"systemctl list-unit-files --no-legend NetworkManager.service",
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		s := New(&expiringRunner{backendUnitRunner: base, expire: command, cancel: cancel}, nil)
+		err := s.filesHealth(ctx, cfg)
+		cancel()
+		if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "лишний") {
+			t.Fatalf("%s: err=%v", command, err)
+		}
+	}
+	if err := New(base, nil).filesHealth(context.Background(), cfg); err != nil {
+		t.Fatal(err)
 	}
 }
