@@ -653,11 +653,25 @@ func (e *Engine) doRollback(ctx context.Context, p *pendingCommit, reason, detai
 	return nil
 }
 
+type restoringKey struct{}
+
+// WithRestoring помечает контекст отката применения failing.
+func WithRestoring(ctx context.Context, failing *config.Config) context.Context {
+	return context.WithValue(ctx, restoringKey{}, failing)
+}
+
+// RestoringFrom возвращает конфигурацию, применение которой сейчас
+// откатывается, или nil вне отката.
+func RestoringFrom(ctx context.Context) *config.Config {
+	cfg, _ := ctx.Value(restoringKey{}).(*config.Config)
+	return cfg
+}
+
 // restoreRuntime возвращает cfg вместо failing. Возврат прежних настроек не
 // должен зависеть от того, отвечает ли сейчас провайдер или VPN-сервер.
 func (e *Engine) restoreRuntime(ctx context.Context, failing, cfg *config.Config) error {
 	t := e.newTolerance(ctx, failing, cfg, true)
-	ctx = withTolerance(ctx, t)
+	ctx = WithRestoring(withTolerance(ctx, t), failing)
 	if err := e.runRuntime(ctx, cfg); err != nil {
 		return err
 	}

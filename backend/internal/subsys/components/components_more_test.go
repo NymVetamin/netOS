@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 )
 
@@ -719,4 +720,49 @@ func TestRemoveExternalFileAndReportFilesystemError(t *testing.T) {
 	if err := s.remove(context.Background(), config.ComponentInfo{ID: "tool", External: true}); err == nil {
 		t.Fatal("filesystem removal error was hidden")
 	}
+}
+
+// Откат не должен снова ставить через apt компонент, который откатываемое
+// применение не удаляло: без сети это обрывало весь откат (QA 2.22). Компонент,
+// удалённый откатываемым применением, откат возвращает.
+func TestRollbackSkipsComponentKeptByFailingApply(t *testing.T) {
+	originalCatalog := config.Catalog
+	config.Catalog = []config.ComponentInfo{
+		{ID: "diagnostics", Title: "Diagnostics", Packages: []string{"tcpdump"}},
+		{ID: "dnsmasq", Title: "dnsmasq", Packages: []string{"dnsmasq-base"}},
+	}
+	t.Cleanup(func() { config.Catalog = originalCatalog })
+	previous := &config.Config{Components: []config.Component{{ID: "diagnostics", Installed: true}, {ID: "dnsmasq", Installed: true}}}
+	failing := &config.Config{Components: []config.Component{{ID: "diagnostics", Installed: true}}}
+
+	installs := func(ctx context.Context) []string {
+		t.Helper()
+		runner := &aptLogRunner{sharedPackageRunner: sharedPackageRunner{installed: map[string]bool{}}}
+		if err := New(runner, testLogger{}).Apply(ctx, previous); err != nil {
+			t.Fatal(err)
+		}
+		return runner.all
+	}
+	if got := installs(apply.WithRestoring(context.Background(), failing)); containsArgument(got, "tcpdump") || !containsArgument(got, "dnsmasq-base") {
+		t.Fatalf("rollback apt args = %v", got)
+	}
+	if got := installs(context.Background()); !containsArgument(got, "tcpdump") || !containsArgument(got, "dnsmasq-base") {
+		t.Fatalf("ordinary apply no longer installs missing components: %v", got)
+	}
+}
+
+type aptLogRunner struct {
+	sharedPackageRunner
+	all []string
+}
+
+func (r *aptLogRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name == "apt-get" {
+		r.all = append(r.all, args...)
+	}
+	return r.sharedPackageRunner.Run(ctx, name, args...)
+}
+
+func (r *aptLogRunner) RunInput(ctx context.Context, _ string, name string, args ...string) (string, error) {
+	return r.Run(ctx, name, args...)
 }

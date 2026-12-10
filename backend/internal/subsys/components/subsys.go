@@ -163,6 +163,13 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 	aptRefreshed := false
 	var aptRefreshErr error
 	desired := desiredComponentState(cfg)
+	// Компонент, нужный и откатываемой конфигурации, это применение не
+	// удаляло, а поставить уже пыталось. Повтор в откате без сети ждал apt,
+	// съедал срок отката и обрывал его целиком (QA 2.22).
+	var keptByFailing map[string]bool
+	if failing := apply.RestoringFrom(ctx); failing != nil {
+		keptByFailing = desiredComponentState(failing)
+	}
 	protected, err := s.removalProtection(desired)
 	if err != nil {
 		return err
@@ -212,6 +219,10 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 		if want {
 			_, allInstalled := s.componentState(ctx, info)
 			if allInstalled {
+				continue
+			}
+			if keptByFailing[info.ID] {
+				s.Logger.Warnf("компонент %s установлен не полностью; откат оставляет его как было до применения", info.Title)
 				continue
 			}
 			refresh := func() error {
