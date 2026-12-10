@@ -119,6 +119,9 @@ func TestStalePackageMarkerIsFinishedAndInstallProceeds(t *testing.T) {
 		{name: "dead process", marker: "boot-a 77\n", beforeFile: "pending-before.txt", wantOwned: []string{"foreign"}},
 		{name: "installer before reboot", marker: "", beforeFile: "before.txt", markerTime: booted.Add(-time.Hour), wantOwned: []string{"foreign"}},
 		{name: "legacy marker before reboot", marker: "", markerTime: booted.Add(-time.Hour)},
+		// QA 2026-12-10: маркер netosd без своего списка и с оставшимся
+		// before.txt установщика приписывал netOS посторонний пакет.
+		{name: "netosd marker ignores installer list", marker: "boot-old 77\n", beforeFile: "before.txt"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,7 +152,7 @@ func TestStalePackageMarkerIsFinishedAndInstallProceeds(t *testing.T) {
 			if fmt.Sprint(owned) != fmt.Sprint(want) {
 				t.Fatalf("owned=%v want=%v", owned, want)
 			}
-			for _, name := range []string{"pending", "pending-before.txt"} {
+			for _, name := range []string{"pending", "pending-before.txt", "before.txt"} {
 				if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 					t.Fatalf("%s retained", name)
 				}

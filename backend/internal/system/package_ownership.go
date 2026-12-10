@@ -91,12 +91,12 @@ func (p *Packages) beginPackageCapture(ctx context.Context) (func() error, error
 	if os.IsExist(err) {
 		// Операция, оборванная потерей питания или гибелью netosd, иначе
 		// запрещала бы любую установку пакетов навсегда.
-		stale, staleErr := pendingStale(pending)
+		stale, installer, staleErr := pendingStale(pending)
 		if staleErr != nil {
 			return nil, staleErr
 		}
 		if stale {
-			if err := finishStaleCapture(dir, before, initial, owned); err != nil {
+			if err := finishStaleCapture(dir, installer, before, initial, owned); err != nil {
 				return nil, fmt.Errorf("завершение учёта прерванной установки пакетов: %w", err)
 			}
 			f, err = os.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -154,35 +154,39 @@ func bootID() string {
 // pendingStale сообщает, что операция, оставившая маркер, уже не идёт. Маркер
 // netosd хранит boot_id и PID автора. Пустой маркер пишет установщик и прежние
 // версии netOS: о нём можно судить только по времени до текущей загрузки.
-func pendingStale(path string) (bool, error) {
+// installer сообщает, что маркер пуст, то есть оставлен не netosd.
+func pendingStale(path string) (stale, installer bool, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if fields := strings.Fields(string(data)); len(fields) == 2 {
 		boot := bootID()
 		if boot == "" {
-			return false, nil
+			return false, false, nil
 		}
 		if fields[0] != boot {
-			return true, nil
+			return true, false, nil
 		}
 		pid, err := strconv.Atoi(fields[1])
 		if err != nil || pid <= 0 {
-			return false, nil
+			return false, false, nil
 		}
 		if pid == os.Getpid() {
-			return false, nil // идёт в этом же процессе
+			return false, false, nil // идёт в этом же процессе
 		}
 		_, err = os.Stat(filepath.Join(procRoot, strconv.Itoa(pid)))
-		return os.IsNotExist(err), nil
+		return os.IsNotExist(err), false, nil
+	}
+	if len(strings.TrimSpace(string(data))) != 0 {
+		return false, false, nil // неизвестный формат: судить не по чему
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	booted := bootTime()
-	return !booted.IsZero() && info.ModTime().Before(booted), nil
+	return !booted.IsZero() && info.ModTime().Before(booted), true, nil
 }
 
 func bootTime() time.Time {
@@ -201,27 +205,32 @@ func bootTime() time.Time {
 }
 
 // finishStaleCapture делает за прерванную операцию то, что сделало бы её
-// завершение. Список «до» берётся у netosd или у установщика; без него новых
-// пакетов операции не приписывается: лишний пакет на машине безопаснее, чем
-// удаление чужого при удалении netOS.
-func finishStaleCapture(dir string, current, initial, owned map[string]bool) error {
+// завершение. Список «до» берётся только у автора маркера: у netosd —
+// pending-before.txt, у установщика — before.txt. Чужой или оставшийся от
+// прошлого сбоя список приписал бы netOS пакеты, поставленные мимо неё, и
+// uninstall удалил бы их. Без своего списка операции ничего не приписывается:
+// лишний пакет на машине безопаснее, чем удаление чужого. Оба списка
+// удаляются, чтобы не дожить до следующего сбоя.
+func finishStaleCapture(dir string, installer bool, current, initial, owned map[string]bool) error {
+	name := "pending-before.txt"
+	if installer {
+		name = "before.txt"
+	}
 	before := current
-	for _, name := range []string{"pending-before.txt", "before.txt"} {
-		saved, err := ReadPackageNames(filepath.Join(dir, name))
-		if err == nil {
-			before = saved
-			break
-		}
-		if !os.IsNotExist(err) {
-			return err
-		}
+	saved, err := ReadPackageNames(filepath.Join(dir, name))
+	if err == nil {
+		before = saved
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	addOwned(owned, current, before, initial)
 	if err := WritePackageNames(filepath.Join(dir, "owned.txt"), owned); err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(dir, "pending-before.txt")); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, name := range []string{"pending-before.txt", "before.txt"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return os.Remove(filepath.Join(dir, "pending"))
 }
