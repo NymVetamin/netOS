@@ -35,7 +35,8 @@ func snapshotDNSDomainTransition(ctx context.Context, m *Manager, cfg *config.Co
 		backendConf, backendUnit = dnsproxyConfPath, dnsproxyUnit
 		paths = append(paths, dnsproxyHostsPath)
 	}
-	paths = append(paths, backendConf, filepath.Join(systemdUnitDir, backendUnit))
+	paths = append(paths, backendConf, filepath.Join(systemdUnitDir, backendUnit),
+		policyDNSConfPath, filepath.Join(systemdUnitDir, policyDNSUnit))
 	tx := &dnsTransition{m: m}
 	for _, path := range paths {
 		item := blocklistFileSnapshot{path: path}
@@ -57,7 +58,9 @@ func snapshotDNSDomainTransition(ctx context.Context, m *Manager, cfg *config.Co
 		item.exists, item.mode = true, info.Mode().Perm()
 		tx.files = append(tx.files, item)
 	}
-	for _, unit := range []string{backendUnit, dnsmasqUnit} {
+	// Restored in this order: the frontend forwards to the policy handler,
+	// which forwards to the backend.
+	for _, unit := range []string{backendUnit, policyDNSUnit, dnsmasqUnit} {
 		snapshot, err := snapshotDNSUnit(ctx, m.Dnsmasq.Runner, unit)
 		if err != nil {
 			return nil, err

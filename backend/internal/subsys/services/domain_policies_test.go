@@ -123,14 +123,14 @@ func TestDomainPolicyFrontendFailureRestoresFirstApplyState(t *testing.T) {
 		t.Fatal("injected frontend failure accepted")
 	}
 	for _, path := range []string{
-		dnsmasqConfPath, unboundConfPath,
-		filepath.Join(systemdUnitDir, dnsmasqUnit), filepath.Join(systemdUnitDir, unboundUnit),
+		dnsmasqConfPath, unboundConfPath, policyDNSConfPath,
+		filepath.Join(systemdUnitDir, dnsmasqUnit), filepath.Join(systemdUnitDir, unboundUnit), filepath.Join(systemdUnitDir, policyDNSUnit),
 	} {
 		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 			t.Fatalf("partial DNS transition file survived: %s (%v)", path, statErr)
 		}
 	}
-	if r.active[dnsmasqUnit] || r.active[unboundUnit] {
+	if r.active[dnsmasqUnit] || r.active[unboundUnit] || r.active[policyDNSUnit] {
 		t.Fatalf("partial DNS services survived: %+v", r.active)
 	}
 }
@@ -192,6 +192,8 @@ func TestDomainPolicyFrontendFailureRestoresExistingFilesAndServices(t *testing.
 		dnsmasqConfPath: "old dnsmasq\n", unboundConfPath: "old unbound\n",
 		filepath.Join(systemdUnitDir, dnsmasqUnit): "old dnsmasq unit\n",
 		filepath.Join(systemdUnitDir, unboundUnit): "old unbound unit\n",
+		policyDNSConfPath: "old handler config\n",
+		filepath.Join(systemdUnitDir, policyDNSUnit): "old handler unit\n",
 	}
 	for path, content := range old {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -201,7 +203,7 @@ func TestDomainPolicyFrontendFailureRestoresExistingFilesAndServices(t *testing.
 			t.Fatal(err)
 		}
 	}
-	r.active[dnsmasqUnit], r.active[unboundUnit] = true, true
+	r.active[dnsmasqUnit], r.active[unboundUnit], r.active[policyDNSUnit] = true, true, true
 	r.failContains = "systemctl restart " + dnsmasqUnit
 	err := NewDNS(m).Apply(context.Background(), dnsDomainPolicyConfig("unbound"))
 	if err == nil {
@@ -213,7 +215,7 @@ func TestDomainPolicyFrontendFailureRestoresExistingFilesAndServices(t *testing.
 			t.Fatalf("rollback %s=%q err=%v want=%q", path, data, readErr, want)
 		}
 	}
-	if !r.active[dnsmasqUnit] || !r.active[unboundUnit] {
+	if !r.active[dnsmasqUnit] || !r.active[unboundUnit] || !r.active[policyDNSUnit] {
 		t.Fatalf("previous active services not restored: %+v", r.active)
 	}
 }
