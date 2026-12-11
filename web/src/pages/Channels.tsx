@@ -6,6 +6,7 @@ import { createContext, Fragment, memo, ReactNode, useContext, useEffect, useMem
 import { api } from "../api";
 import { channelComponents, channelComponentReady, channelKind, channelAWGServers } from "../channelComponents";
 import { newID } from "../id";
+import { policyClientChoices } from "../deviceList";
 import { parseWireGuardConfig } from "../wireguardImport";
 import { AMNEZIAWG_DEFAULTS } from "../amneziawg";
 import { AmneziaWGFields } from "../AmneziaWGFields";
@@ -731,12 +732,14 @@ function Policies({ config, patch, policies }: Props & { policies: any[] }) {
       for (const peer of server.peers || []) peers.set(peer.id, peer.name || peer.id);
       servers.set(server.id, { name: server.name || server.id, peers });
     }
-    return { networks, servers };
-  }, [config.networks, config.vpn_servers]);
+    const clients = new Map<string, string>();
+    for (const client of config.clients || []) if (client.name) clients.set(String(client.mac).toLowerCase(), client.name);
+    return { networks, servers, clients };
+  }, [config.networks, config.vpn_servers, config.clients]);
 
   function sourceCell(policy: any) {
     const server = sourceNames.servers.get(policy.vpn_server);
-    const parts = [policy.src_ip, policy.src_mac];
+    const parts = [policy.src_ip, sourceNames.clients.get(String(policy.src_mac || "").toLowerCase()) || policy.src_mac];
     if (policy.network) parts.push(`Сегмент ${sourceNames.networks.get(policy.network) || policy.network}`);
     if (policy.vpn_server) parts.push(`VPN ${server?.name || policy.vpn_server}`);
     if (policy.vpn_peer) parts.push(`Пир ${server?.peers.get(policy.vpn_peer) || policy.vpn_peer}`);
@@ -781,6 +784,7 @@ const PolicyEditor = memo(function PolicyEditor({ policy, config, choices, patch
     <div className="form-grid">
       <Cap label="Приоритет"><input aria-label={`Приоритет политики ${policy.name || policy.id}`} type="number" value={policy.priority || 0} onChange={(e) => updatePolicy(patch, policy.id, "priority", Number(e.target.value))} /></Cap>
       <Cap label="Название"><input aria-label="Название политики" value={policy.name || ""} onChange={(e) => updatePolicy(patch, policy.id, "name", e.target.value)} /></Cap>
+      <PolicyClientPicker policy={policy} config={config} patch={patch} />
       <Cap label="Источник"><input aria-label={`IP источника политики ${policy.name || policy.id}`} className="mono" placeholder="IP/CIDR" value={policy.src_ip || ""} onChange={(e) => updatePolicy(patch, policy.id, "src_ip", e.target.value)} /></Cap>
       <Cap label="Назначение"><input aria-label={`IP назначения политики ${policy.name || policy.id}`} className="mono" placeholder="IP/CIDR" value={policy.dst_ip || ""} onChange={(e) => updatePolicy(patch, policy.id, "dst_ip", e.target.value)} /></Cap>
       <Cap label="Протокол"><select aria-label={`Протокол политики ${policy.name || policy.id}`} value={policy.protocol || "any"} onChange={(e) => updatePolicy(patch, policy.id, "protocol", e.target.value)}><option value="any">any</option><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option></select></Cap>
@@ -839,6 +843,25 @@ const PolicyEditor = memo(function PolicyEditor({ policy, config, choices, patch
     <div className="row-actions end"><button className="btn ghost sm" onClick={() => patch((draft) => { draft.policies = draft.policies.filter((item: any) => item.id !== policy.id); })}>Убрать</button></div>
   </>;
 });
+
+// Loaded once when the editor opens: a picker needs a list, not live status.
+function PolicyClientPicker({ policy, config, patch }: Props & { policy: any }) {
+  const [live, setLive] = useState<any[]>([]);
+  useEffect(() => {
+    let stopped = false;
+    api.clients().then((r) => { if (!stopped) setLive(r.clients || []); }).catch(() => {}); // offline: configured clients still listed
+    return () => { stopped = true; };
+  }, []);
+  const choices = useMemo(() => policyClientChoices(live, config), [live, config.clients, config.dhcp?.reservations, config.networks, config.interfaces]);
+  const value = String(policy.src_mac || "").toLowerCase();
+  return <Cap label="Клиент">
+    <select aria-label={`Клиент политики ${policy.name || policy.id}`} value={value} onChange={(e) => updatePolicy(patch, policy.id, "src_mac", e.target.value)}>
+      <option value="">Любой</option>
+      {value && !choices.some((c) => c.mac === value) && <option value={value}>{policy.src_mac}</option>}
+      {choices.map((c) => <option key={c.mac} value={c.mac}>{c.label}</option>)}
+    </select>
+  </Cap>;
+}
 
 function updatePolicy(patch: Props["patch"], id: string, key: string, value: unknown) {
   patch((draft) => { draft.policies.find((policy: any) => policy.id === id)[key] = value; });

@@ -19,6 +19,25 @@ export function localDevices(clients: any[], config: any): any[] {
   return [...rows.values()];
 }
 
+// Policy source picker: known devices plus named clients that are offline now.
+export function policyClientChoices(live: any[], config: any): { mac: string; label: string }[] {
+  const names = new Map<string, string>();
+  for (const c of config.clients || []) {
+    const mac = String(c.mac || "").toLowerCase();
+    if (mac && !names.has(mac)) names.set(mac, c.name || "");
+  }
+  const out: { mac: string; label: string }[] = [];
+  const seen = new Set<string>();
+  const push = (mac: string, name: string, ip: string) => {
+    if (!mac || seen.has(mac)) return;
+    seen.add(mac);
+    out.push({ mac, label: [name, ip, mac].filter(Boolean).join(" · ") });
+  };
+  for (const d of localDevices(live, config)) push(d.mac, names.get(d.mac) || d.hostname || "", d.ip || "");
+  for (const [mac, name] of names) push(mac, name, "");
+  return out;
+}
+
 // Row labels use the first matching network; reservation validation is separate.
 export function clientNetworkLookup(config: any) {
   const interfaces = new Map<string, any>();
