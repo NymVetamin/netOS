@@ -204,6 +204,143 @@ func IPv4(names []string) (map[string][]string, error) {
 	return cache.prefixes, nil
 }
 
+// siteCodes caches the category names in geosite.dat by file identity, so
+// validating a config does not keep the categories themselves in memory.
+var siteCodes struct {
+	sync.Mutex
+	stat  os.FileInfo
+	codes map[string]bool
+}
+
+// CheckSites reports geosite categories (lowercase) missing from geosite.dat.
+func CheckSites(names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	path := Path(Site)
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("нет данных geosite: %w", err)
+	}
+	siteCodes.Lock()
+	defer siteCodes.Unlock()
+	if !sameFile(siteCodes.stat, info) {
+		codes := map[string]bool{}
+		stat, err := scan(path, info, func(code, _ []byte) error {
+			codes[strings.ToLower(string(code))] = true
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("geosite.dat: %w", err)
+		}
+		siteCodes.stat, siteCodes.codes = stat, codes
+	}
+	var missing []string
+	for _, name := range names {
+		if !siteCodes.codes[name] && !slices.Contains(missing, Site.prefix()+name) {
+			missing = append(missing, Site.prefix()+name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("в geosite.dat нет списков: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+func (k Kind) prefix() string { return string(k) + ":" }
+
+// SiteMatch is how a geosite entry matches a name (v2fly Domain.Type).
+type SiteMatch int
+
+const (
+	Keyword SiteMatch = 0 // name contains the value
+	Regexp  SiteMatch = 1 // name matches the RE2 expression
+	Suffix  SiteMatch = 2 // the name itself or any subdomain
+	Full    SiteMatch = 3 // exactly the name
+)
+
+type SiteRule struct {
+	Match SiteMatch
+	Value string // lowercase except Regexp; without edge dots for Suffix and Full
+}
+
+// Sites reads geosite categories (lowercase names). It is not cached: the
+// policy DNS handler builds its index from it once at start.
+func Sites(names []string) (map[string][]SiteRule, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	set := map[string]bool{}
+	for _, name := range names {
+		set[name] = true
+	}
+	out := map[string][]SiteRule{}
+	_, err := scan(Path(Site), nil, func(code, body []byte) error {
+		name := strings.ToLower(string(code))
+		if !set[name] {
+			return nil
+		}
+		rules, err := parseSite(body)
+		if err != nil {
+			return fmt.Errorf("geosite:%s: %w", name, err)
+		}
+		out[name] = rules
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("geosite.dat: %w", err)
+	}
+	var missing []string
+	for name := range set {
+		if _, ok := out[name]; !ok {
+			missing = append(missing, Site.prefix()+name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return nil, fmt.Errorf("в geosite.dat нет списков: %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+func parseSite(body []byte) ([]SiteRule, error) {
+	var rules []SiteRule
+	err := fields(body, func(num protowire.Number, typ protowire.Type, value []byte, _ uint64) error {
+		if num != 2 || typ != protowire.BytesType {
+			return nil
+		}
+		rule := SiteRule{Match: Keyword}
+		err := fields(value, func(num protowire.Number, typ protowire.Type, value []byte, scalar uint64) error {
+			switch {
+			case num == 1 && typ == protowire.VarintType:
+				rule.Match = SiteMatch(scalar)
+			case num == 2 && typ == protowire.BytesType:
+				rule.Value = string(value)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		// Names are matched lowercase; an expression keeps its spelling,
+		// since case changes the meaning of escapes such as \D.
+		switch rule.Match {
+		case Suffix, Full:
+			rule.Value = strings.Trim(strings.ToLower(rule.Value), ".")
+		case Keyword:
+			rule.Value = strings.ToLower(rule.Value)
+		case Regexp:
+		default:
+			return fmt.Errorf("неизвестный тип записи %d", rule.Match)
+		}
+		if rule.Value != "" {
+			rules = append(rules, rule)
+		}
+		return nil
+	})
+	return rules, err
+}
+
 func sameFile(a, b os.FileInfo) bool {
 	return a != nil && b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }

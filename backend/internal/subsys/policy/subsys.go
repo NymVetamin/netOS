@@ -99,7 +99,7 @@ func desiredSets(cfg *config.Config) ([]ownedSet, error) {
 		codes []string
 	}
 	var geo []geoPolicy
-	var codes []string
+	var codes, sites []string
 	for _, item := range cfg.Policies {
 		if !item.Enabled || len(item.Domains) == 0 || xrayServers[item.VPNServer] {
 			continue
@@ -115,11 +115,20 @@ func desiredSets(cfg *config.Config) ([]ownedSet, error) {
 		// Names keep their former spelling, so an upgrade does not flush the
 		// addresses already learned for an unchanged policy.
 		names := append([]string(nil), dest.Domains...)
+		for _, site := range dest.Sites {
+			names = append(names, config.GeoSitePrefix+site)
+		}
+		sites = append(sites, dest.Sites...)
 		sort.Strings(names)
 		digest := sha256.Sum256([]byte(strings.Join(names, "\n")))
 		out = append(out, ownedSet{
 			Policy: item.ID, Name: IPv4SetName(item.ID), Family: "inet", Definition: fmt.Sprintf("%x", digest[:8]),
 		})
+	}
+	// The DNS handler reads the categories; a missing one must fail here, with
+	// its name, rather than leave the handler unable to start.
+	if err := geodata.CheckSites(sites); err != nil {
+		return nil, err
 	}
 	if len(geo) > 0 {
 		prefixes, err := geodata.IPv4(codes)
@@ -140,15 +149,24 @@ func desiredSets(cfg *config.Config) ([]ownedSet, error) {
 	return out, nil
 }
 
-// geoIPNeeded reports whether enabled kernel policies name geoip lists.
-// geosite for kernel channels is rejected by validation.
-func geoIPNeeded(cfg *config.Config) bool {
+// geoKinds lists the data files enabled policies name.
+func geoKinds(cfg *config.Config) []geodata.Kind {
+	sites, ips := false, false
 	for _, item := range cfg.Policies {
-		if item.Enabled && len(item.Destinations().IPs) > 0 {
-			return true
+		if item.Enabled {
+			dest := item.Destinations()
+			sites = sites || len(dest.Sites) > 0
+			ips = ips || len(dest.IPs) > 0
 		}
 	}
-	return false
+	var kinds []geodata.Kind
+	if sites {
+		kinds = append(kinds, geodata.Site)
+	}
+	if ips {
+		kinds = append(kinds, geodata.IP)
+	}
+	return kinds
 }
 
 // ownership keeps a geo set's digest, not its prefixes: they come from
@@ -373,10 +391,8 @@ func setHealthy(detail string, item ownedSet) bool {
 }
 
 func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
-	if geoIPNeeded(cfg) {
-		if err := geodata.Ensure(ctx, geodata.IP); err != nil {
-			return err
-		}
+	if err := geodata.Ensure(ctx, geoKinds(cfg)...); err != nil {
+		return err
 	}
 	desired, err := desiredSets(cfg)
 	if err != nil {

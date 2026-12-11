@@ -25,6 +25,7 @@ import (
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/eventlog"
 	"github.com/netos-router/netos/internal/manage"
+	"github.com/netos-router/netos/internal/policydns"
 	"github.com/netos-router/netos/internal/render"
 	"github.com/netos-router/netos/internal/runtime"
 	"github.com/netos-router/netos/internal/store"
@@ -90,10 +91,11 @@ func main() {
 		captureBase = flag.Bool("capture-system-baseline", false, "сохранить состояние системы до первой установки и выйти")
 		showPort    = flag.Bool("panel-port", false, "показать фактический порт панели и выйти")
 		showVersion = flag.Bool("version", false, "показать версию и выйти")
+		policyDNS   = flag.String("policy-dns", "", "запустить DNS-обработчик доменных политик с этим конфигом")
 	)
 	flag.Parse()
 	logger := &stdLogger{}
-	daemonMode := !*dryRun && !*showPlan && *render == "" && !*initOnly && !*applyNow && !*captureBase && !*showPort && !*showVersion
+	daemonMode := !*dryRun && !*showPlan && *render == "" && !*initOnly && !*applyNow && !*captureBase && !*showPort && !*showVersion && *policyDNS == ""
 	if daemonMode {
 		// Type=simple становится active до окончания стартового Apply. Старый
 		// маркер снимает сам новый процесс: команды обслуживания ждут готовой
@@ -111,6 +113,15 @@ func main() {
 	}
 	if *showVersion {
 		fmt.Printf("netOS %s\n", version)
+		return
+	}
+	if *policyDNS != "" {
+		// Its own unit, so restarting the panel does not interrupt DNS.
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := policydns.Run(ctx, *policyDNS, policydns.Netlink{}); err != nil {
+			log.Fatalf("DNS-обработчик доменных политик: %v", err)
+		}
 		return
 	}
 

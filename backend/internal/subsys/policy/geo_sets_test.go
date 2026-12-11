@@ -2,7 +2,9 @@ package policy
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -94,6 +96,31 @@ func TestGeoPolicyFailsClearlyForUnknownList(t *testing.T) {
 	actions, err := s.Plan(nil, cfg)
 	if err != nil || len(actions) != 1 || !strings.Contains(actions[0].Detail, "geoip:zz") {
 		t.Fatalf("plan = %+v, %v", actions, err)
+	}
+}
+
+func TestGeoSitePolicyChecksCategoriesAndFlushesOnChange(t *testing.T) {
+	geodatatest.Install(t, map[string][]string{"youtube": {"youtube.com"}, "google": {"google.com"}}, nil)
+	s := New(newPolicyRunner(), t.TempDir())
+	if err := s.Apply(context.Background(), geoPolicyConfig("geosite:nope")); err == nil || !strings.Contains(err.Error(), "geosite:nope") {
+		t.Fatalf("unknown category error = %v", err)
+	}
+	first, err := desiredSets(geoPolicyConfig("geosite:youtube"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := desiredSets(geoPolicyConfig("geosite:google"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Addresses learned for one category must not stay routed for another.
+	if first[0].Definition == second[0].Definition {
+		t.Fatal("changed category keeps the set definition")
+	}
+	plain, _ := desiredSets(geoPolicyConfig("example.com"))
+	legacy := sha256.Sum256([]byte("example.com"))
+	if plain[0].Definition != fmt.Sprintf("%x", legacy[:8]) {
+		t.Fatal("plain domain policy changed its definition and would flush on upgrade")
 	}
 }
 

@@ -335,6 +335,11 @@ var artifacts = []Artifact{
 		Render: func(cfg *config.Config) (string, error) { return dnsmasq.Render(cfg), nil },
 	},
 	{
+		ID: "policy-dns", Title: "DNS-обработчик доменных политик",
+		Active: func(cfg *config.Config) bool { return cfg.KernelDomainPolicies() },
+		Render: services.RenderPolicyDNS,
+	},
+	{
 		ID: "isc-dhcp", Title: "Конфигурация ISC DHCP",
 		Active: isc.Needed,
 		Render: func(cfg *config.Config) (string, error) { return isc.Render(cfg), nil },

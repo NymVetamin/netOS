@@ -1,0 +1,17 @@
+{
+  "listen": "127.0.0.1:5357",
+  "upstreams": [
+    "1.1.1.1:53",
+    "9.9.9.9:53"
+  ],
+  "policies": [
+    {
+      "set": "netos-p4-588e2a90320e0bdf",
+      "domains": [
+        "video.example",
+        "cdn.video.example"
+      ]
+    }
+  ],
+  "timeout": 300
+}

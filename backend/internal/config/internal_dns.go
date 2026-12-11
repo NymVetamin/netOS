@@ -1,5 +1,12 @@
 package config
 
+import (
+	"fmt"
+	"net/netip"
+	"strconv"
+	"strings"
+)
+
 // Порты внутренних DNS-служб на loopback.
 const (
 	// LocalDNSPort — подчинённый dnsmasq локальной зоны, когда порт DNS держит
@@ -8,6 +15,9 @@ const (
 	// PolicyDNSBackendPort — выбранный резолвер за фронтендом dnsmasq.
 	// 5356, а не 5355: 5355 до захвата resolv.conf держит LLMNR systemd-resolved.
 	PolicyDNSBackendPort = 5356
+	// PolicyDNSHandlerPort — обработчик доменных политик: dnsmasq пересылает
+	// ему запросы, он заполняет наборы адресов и спрашивает резолвер.
+	PolicyDNSHandlerPort = 5357
 )
 
 // DNSFrontendNeeded also covers ocserv's transient worker interfaces. Neither
@@ -77,6 +87,26 @@ func (c *Config) internalDNSPortBusy(port int) bool {
 		return c.UsesLocalDNSPort()
 	case PolicyDNSBackendPort:
 		return c.DNS.Provider != "dnsmasq" && c.DNSFrontendNeeded()
+	case PolicyDNSHandlerPort:
+		return c.KernelDomainPolicies()
 	}
 	return false
+}
+
+// PlainUpstreamAddr reads dnsmasq's host[#port] form of a plain upstream.
+// Domain policies need a literal address: the handler resolving a name
+// through the router's own DNS would wait on itself.
+func PlainUpstreamAddr(address string) (netip.AddrPort, error) {
+	host, portText, custom := strings.Cut(strings.TrimSpace(address), "#")
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("для доменных политик укажите IP-адрес DNS-сервера %q, а не имя", address)
+	}
+	port := 53
+	if custom {
+		if port, err = strconv.Atoi(portText); err != nil || port < 1 || port > 65535 {
+			return netip.AddrPort{}, fmt.Errorf("неверный порт DNS-сервера %q", address)
+		}
+	}
+	return netip.AddrPortFrom(addr.Unmap(), uint16(port)), nil
 }

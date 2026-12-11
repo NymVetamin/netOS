@@ -244,13 +244,14 @@ func (d *Dnsmasq) renderDNS(b *strings.Builder, cfg *config.Config, ifaceByID ma
 	if hasEnabledBlocklists(cfg) && cfg.DNS.Provider == "dnsmasq" {
 		w("conf-file=%s", dnsmasqBlocklistPath)
 	}
+	if domainPolicies {
+		// The policy DNS handler fills the policy sets from answers. Servers
+		// after it serve, in strict order, while it restarts.
+		w("strict-order")
+		w("server=%s", policyDNSAddress)
+	}
 	if policyFrontend {
 		w("server=127.0.0.1#%d", policyDNSBackendPort)
-	}
-	if domainPolicies {
-		for _, line := range renderDomainPolicyIPSets(cfg) {
-			w("%s", line)
-		}
 	}
 
 	// Апстримы. Порядок в конфиге определяет порядок опроса.
@@ -283,6 +284,11 @@ func (d *Dnsmasq) renderDNS(b *strings.Builder, cfg *config.Config, ifaceByID ma
 			continue
 		}
 		for _, domain := range rule.Domains {
+			if domainPolicies {
+				// The handler applies the rule itself, so a policy name under
+				// a split domain still fills its set.
+				w("server=/%s/%s", strings.TrimPrefix(domain, "."), policyDNSAddress)
+			}
 			w("server=/%s/%s", strings.TrimPrefix(domain, "."), up.Address)
 		}
 	}
@@ -495,6 +501,9 @@ func (d *Dnsmasq) Apply(ctx context.Context, cfg *config.Config) error {
 }
 
 func (d *Dnsmasq) ApplyPrepared(ctx context.Context, cfg *config.Config, forceRestart bool) error {
+	if err := d.applyPolicyDNS(ctx, cfg); err != nil {
+		return err
+	}
 	if !d.Needed(cfg) {
 		if err := removeManagedUnit(ctx, d.Systemd, dnsmasqUnit); err != nil {
 			return err
@@ -576,6 +585,9 @@ WantedBy=multi-user.target
 }
 
 func (d *Dnsmasq) Health(ctx context.Context, cfg *config.Config) error {
+	if err := d.policyDNSHealth(ctx, cfg); err != nil {
+		return err
+	}
 	if !d.Needed(cfg) {
 		if d.Systemd.IsActive(ctx, dnsmasqUnit) {
 			return fmt.Errorf("dnsmasq запущен, хотя не выбран")

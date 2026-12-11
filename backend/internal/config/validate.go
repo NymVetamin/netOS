@@ -2041,6 +2041,16 @@ func (c *Config) validateDNS(r *ValidationResult) {
 			}
 		}
 	}
+	if c.DNS.Provider == "dnsmasq" && c.KernelDomainPolicies() {
+		// The policy DNS handler takes dnsmasq's place towards these servers.
+		for i, u := range c.DNS.Upstreams {
+			if u.Type == "plain" { // split rules may name a disabled one
+				if _, err := PlainUpstreamAddr(u.Address); err != nil {
+					r.errf(fmt.Sprintf("dns.upstreams[%d].address", i), "%v", err)
+				}
+			}
+		}
+	}
 	if c.DNS.Enabled && c.DNS.Provider == "unbound" && unboundHasPlain && unboundHasDoT {
 		r.errf("dns.upstreams", "unbound не поддерживает одновременное использование открытых DNS и DoT-апстримов: выберите один тип для всех включённых серверов")
 	}
@@ -2783,9 +2793,6 @@ func (c *Config) validatePolicies(r *ValidationResult) {
 				r.errf(domainPath, "домен уже указан в этой политике")
 			}
 			seenDomains[canonical] = true
-		}
-		if serverTypes[p.VPNServer] != "xray" && len(p.Destinations().Sites) > 0 {
-			r.errf(path+".domains", "списки geosite пока работают только в политиках Xray-сервера; для каналов используйте домены или geoip")
 		}
 		if p.Enabled && p.Destinations().ByName() && serverTypes[p.VPNServer] != "xray" {
 			if !c.DNS.Enabled {

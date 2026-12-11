@@ -90,11 +90,29 @@ func TestPolicyGeoListsValidation(t *testing.T) {
 		t.Fatalf("geoip-only policy requires DNS: %+v", result.Problems)
 	}
 
-	// geosite reaches kernel channels with the DNS handler, not yet.
+	// geosite is learned from DNS like names.
 	cfg = validDomainPolicyConfig()
 	cfg.Policies[0].Domains = []string{"geosite:youtube"}
+	if result := cfg.Validate(); result.HasErrors() {
+		t.Fatalf("geosite for a channel policy rejected: %+v", result.Problems)
+	}
+	cfg.DNS.Enabled = false
 	if result := cfg.Validate(); !hasErrorAt(result, "policies[0].domains") {
-		t.Fatalf("geosite for a channel policy accepted: %+v", result.Problems)
+		t.Fatalf("geosite without DNS accepted: %+v", result.Problems)
+	}
+
+	// The DNS handler asks dnsmasq's servers itself and cannot resolve their names.
+	cfg = validDomainPolicyConfig()
+	cfg.DNS.Upstreams = append(cfg.DNS.Upstreams, Upstream{ID: "named", Type: "plain", Address: "dns.example#5353"})
+	if result := cfg.Validate(); !hasErrorAt(result, "dns.upstreams[") {
+		t.Fatalf("named upstream accepted with domain policies: %+v", result.Problems)
+	}
+	cfg.Policies[0].Enabled = false
+	if result := cfg.Validate(); hasErrorAt(result, "dns.upstreams[") {
+		t.Fatalf("named upstream rejected without domain policies: %+v", result.Problems)
+	}
+	if got, err := PlainUpstreamAddr("192.0.2.1#5353"); err != nil || got.String() != "192.0.2.1:5353" {
+		t.Fatalf("PlainUpstreamAddr = %v, %v", got, err)
 	}
 
 	for _, bad := range [][]string{{"geosite:"}, {"geosite:google@cn"}, {"geoip:r u"}, {"geoip:ru", "GEOIP:RU"}} {

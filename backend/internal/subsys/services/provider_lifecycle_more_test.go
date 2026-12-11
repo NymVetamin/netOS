@@ -77,7 +77,7 @@ func useProviderPaths(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
 	oldUnitDir := systemdUnitDir
-	oldDnsmasqConf, oldDnsmasqLease := dnsmasqConfPath, dnsmasqLeasePath
+	oldDnsmasqConf, oldDnsmasqLease, oldPolicyDNS := dnsmasqConfPath, dnsmasqLeasePath, policyDNSConfPath
 	oldISCConf, oldISCLease := iscConfPath, iscLeasePath
 	oldKeaConf, oldKeaLease := keaConfPath, keaLeasePath
 	oldUnboundConf, oldAnchor := unboundConfPath, unboundAnchorPath
@@ -85,6 +85,7 @@ func useProviderPaths(t *testing.T) {
 	oldBlockCache, oldDnsmasqBlock, oldUnboundBlock, oldProxyBlock := blocklistCacheDir, dnsmasqBlocklistPath, unboundBlocklistPath, dnsproxyBlocklistPath
 	systemdUnitDir = filepath.Join(root, "systemd")
 	dnsmasqConfPath, dnsmasqLeasePath = filepath.Join(root, "dnsmasq.conf"), filepath.Join(root, "dnsmasq.leases")
+	policyDNSConfPath = filepath.Join(root, "policy-dns.json")
 	iscConfPath, iscLeasePath = filepath.Join(root, "dhcpd.conf"), filepath.Join(root, "dhcpd.leases")
 	keaConfPath, keaLeasePath = filepath.Join(root, "kea.json"), filepath.Join(root, "kea-leases.csv")
 	unboundConfPath, unboundAnchorPath = filepath.Join(root, "unbound.conf"), filepath.Join(root, "root.key")
@@ -96,7 +97,7 @@ func useProviderPaths(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		systemdUnitDir = oldUnitDir
-		dnsmasqConfPath, dnsmasqLeasePath = oldDnsmasqConf, oldDnsmasqLease
+		dnsmasqConfPath, dnsmasqLeasePath, policyDNSConfPath = oldDnsmasqConf, oldDnsmasqLease, oldPolicyDNS
 		iscConfPath, iscLeasePath = oldISCConf, oldISCLease
 		keaConfPath, keaLeasePath = oldKeaConf, oldKeaLease
 		unboundConfPath, unboundAnchorPath = oldUnboundConf, oldAnchor

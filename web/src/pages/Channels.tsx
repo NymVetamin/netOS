@@ -814,8 +814,8 @@ const PolicyEditor = memo(function PolicyEditor({ policy, config, choices, patch
             {((config.vpn_servers || []).find((server: any) => server.id === policy.vpn_server)?.peers || []).map((peer: any) => <option key={peer.id} value={peer.id}>{peer.name || peer.id}</option>)}
           </select>
         </Field>
-        <Field label="Домены и списки" hint="По одному в строке: домен или geoip:код страны (geoip:ru). Домены работают через DNS роутера, адреса обновляются автоматически, запись живёт до 5 минут. geosite:категория пока работает только в политиках Xray-сервера. Списки загружаются при применении и обновляются, если им больше суток.">
-          <ListTextarea aria-label={`Домены политики ${policy.name || policy.id}`} className="mono" placeholder={"example.com\ngeoip:ru"} values={policy.domains || []} onValuesChange={(items) => updatePolicy(patch, policy.id, "domains", items)} />
+        <Field label="Домены и списки" hint="По одному в строке: домен, geosite:категория (geosite:youtube) или geoip:код страны (geoip:ru). Домены и geosite работают через DNS роутера: адреса добавляются при ответе, запись живёт до 5 минут. Списки загружаются при применении и обновляются, если им больше суток.">
+          <ListTextarea aria-label={`Домены политики ${policy.name || policy.id}`} className="mono" placeholder={"example.com\ngeosite:youtube\ngeoip:ru"} values={policy.domains || []} onValuesChange={(items) => updatePolicy(patch, policy.id, "domains", items)} />
         </Field>
         <Field label="Комментарий">
           <input value={policy.comment || ""} onChange={(e) => updatePolicy(patch, policy.id, "comment", e.target.value)} />

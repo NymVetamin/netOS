@@ -28,7 +28,8 @@ host-record=netos.lan,netos,192.168.2.1
 stop-dns-rebind
 rebind-localhost-ok
 filter-AAAA
-ipset=/cdn.video.example/video.example/netos-p4-588e2a90320e0bdf
+strict-order
+server=127.0.0.1#5357
 server=1.1.1.1
 server=9.9.9.9
 

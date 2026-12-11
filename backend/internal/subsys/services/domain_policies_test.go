@@ -2,13 +2,17 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/netos-router/netos/internal/config"
+	"github.com/netos-router/netos/internal/geodata/geodatatest"
+	"github.com/netos-router/netos/internal/policydns"
 	"github.com/netos-router/netos/internal/subsys/policy"
 )
 
@@ -34,19 +38,22 @@ func TestDomainPolicyDNSFrontendAllProviders(t *testing.T) {
 			for _, want := range []string{
 				"max-ttl=" + strconv.Itoa(policy.DomainSetTimeout),
 				"max-cache-ttl=" + strconv.Itoa(policy.DomainSetTimeout),
-				"ipset=/cdn.example.net/example.com/" + policy.IPv4SetName("video"),
+				"strict-order\nserver=127.0.0.1#5357\n",
 			} {
 				if !strings.Contains(front, want) {
 					t.Errorf("frontend missing %q:\n%s", want, front)
 				}
 			}
+			if strings.Contains(front, "ipset=") {
+				t.Fatalf("frontend still matches names itself:\n%s", front)
+			}
 			if provider == "dnsmasq" {
-				if strings.Contains(front, "127.0.0.1#5356") || !strings.Contains(front, "server=1.1.1.1") {
+				if strings.Contains(front, "127.0.0.1#5356") || !strings.Contains(front, "server=127.0.0.1#5357\nserver=1.1.1.1") {
 					t.Fatalf("native dnsmasq upstreams wrong:\n%s", front)
 				}
 				return
 			}
-			if !strings.Contains(front, "server=127.0.0.1#5356") || strings.Contains(front, "server=1.1.1.1") {
+			if !strings.Contains(front, "server=127.0.0.1#5357\nserver=127.0.0.1#5356") || strings.Contains(front, "server=1.1.1.1") {
 				t.Fatalf("frontend backend routing wrong:\n%s", front)
 			}
 			if provider == "unbound" {
@@ -211,16 +218,47 @@ func TestDomainPolicyFrontendFailureRestoresExistingFilesAndServices(t *testing.
 	}
 }
 
-func TestDomainPolicyKeepsGeoIPOutOfDNSSet(t *testing.T) {
-	cfg := dnsDomainPolicyConfig("dnsmasq")
-	cfg.Policies[0].Domains = []string{"Example.COM.", "geoip:ru"}
+func TestPolicyDNSConfigFollowsResolver(t *testing.T) {
+	geodatatest.Install(t, map[string][]string{"youtube": {"youtube.com"}}, nil)
+	cfg := dnsDomainPolicyConfig("unbound")
+	cfg.Policies[0].Domains = []string{"Example.COM.", "geosite:YouTube", "geoip:ru"}
 	cfg.Policies = append(cfg.Policies, config.Policy{ID: "ips", Name: "IPs", Enabled: true, Priority: 20, Channel: "direct", Domains: []string{"geoip:us"}})
-	lines := renderDomainPolicyIPSets(cfg)
-	if want := []string{"ipset=/example.com/" + policy.IPv4SetName("video")}; strings.Join(lines, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("dnsmasq ipset lines = %q, want %q", lines, want)
+	data, err := renderPolicyDNS(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
+	var got policydns.Config
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("handler config is not JSON: %v\n%s", err, data)
+	}
+	want := []policydns.Policy{{Set: policy.IPv4SetName("video"), Domains: []string{"example.com"}, Sites: []string{"youtube"}}}
+	if !reflect.DeepEqual(got.Policies, want) || !reflect.DeepEqual(got.Upstreams, []string{"127.0.0.1:5356"}) || got.Listen != "127.0.0.1:5357" || got.Timeout != policy.DomainSetTimeout || got.Data == "" {
+		t.Fatalf("handler config %+v", got)
+	}
+
+	// dnsmasq as resolver: the handler asks its upstreams and applies split rules.
+	cfg.DNS.Provider = "dnsmasq"
+	cfg.DNS.Upstreams = append(cfg.DNS.Upstreams, config.Upstream{ID: "corp", Type: "plain", Address: "10.0.0.53#5353"})
+	cfg.DNS.SplitRules = []config.DNSSplitRule{{ID: "s", Enabled: true, Upstream: "corp", Domains: []string{"corp.example"}}}
+	data, err = renderPolicyDNS(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = policydns.Config{}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Upstreams, []string{"1.1.1.1:53", "9.9.9.9:53"}) || !reflect.DeepEqual(got.Split, []policydns.Split{{Domain: "corp.example", Upstreams: []string{"10.0.0.53:5353"}}}) {
+		t.Fatalf("native handler config %+v", got)
+	}
+	front := NewDnsmasq(nil).Render(cfg)
+	if !strings.Contains(front, "server=/corp.example/127.0.0.1#5357\nserver=/corp.example/10.0.0.53#5353\n") {
+		t.Fatalf("split rule bypasses the handler:\n%s", front)
+	}
+
+	// geoip-only policies need no handler.
 	cfg.Policies = cfg.Policies[1:]
-	if hasKernelDomainPolicies(cfg) {
-		t.Fatal("geoip-only policy requires the DNS frontend")
+	if hasKernelDomainPolicies(cfg) || strings.Contains(NewDnsmasq(nil).Render(cfg), "5357") {
+		t.Fatal("geoip-only policy starts the handler")
 	}
 }
