@@ -2,7 +2,9 @@ package policydns
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -26,14 +29,24 @@ const (
 	maxInFlight = 512
 )
 
+// StatusPath receives the SHA-256 of the config the handler serves, written
+// after each successful load. netOS waits for it before pointing dnsmasq at
+// the handler and checks it in Health, so a config the handler refused never
+// passes for applied. A variable for tests.
+var StatusPath = "/run/netos-policy-dns/loaded"
+
 // Adder puts an address into a kernel set.
 type Adder interface {
 	Add(set string, ip netip.Addr, timeout uint32) error
 }
 
-type Server struct {
+type state struct {
 	cfg   Config
 	index *Index
+}
+
+type Server struct {
+	state atomic.Pointer[state]
 	add   Adder
 	slots chan struct{}
 
@@ -42,35 +55,83 @@ type Server struct {
 }
 
 func NewServer(cfg Config, index *Index, add Adder) *Server {
-	return &Server{cfg: cfg, index: index, add: add, slots: make(chan struct{}, maxInFlight)}
+	s := &Server{add: add, slots: make(chan struct{}, maxInFlight)}
+	s.state.Store(&state{cfg: cfg, index: index})
+	return s
 }
 
-// Run loads the config and serves until ctx ends.
-func Run(ctx context.Context, path string, add Adder) error {
+// ConfigHash is what the handler reports in StatusPath for a config file.
+func ConfigHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func load(path string) (*state, string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return nil, "", fmt.Errorf("%s: %w", path, err)
 	}
 	index, warnings, err := Build(cfg)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	for _, warning := range warnings {
 		log.Print(warning)
 	}
-	return NewServer(cfg, index, add).Serve(ctx)
+	return &state{cfg: cfg, index: index}, ConfigHash(data), nil
 }
 
-func (s *Server) Serve(ctx context.Context) error {
-	packets, err := net.ListenPacket("udp", s.cfg.Listen)
+// Run serves the config at path until ctx ends. SIGHUP reloads it in place:
+// the sockets stay open, so dnsmasq never finds the handler missing. A config
+// that fails to load leaves the previous one serving, and its hash is not
+// reported.
+func Run(ctx context.Context, path string, add Adder, reload <-chan os.Signal) error {
+	initial, hash, err := load(path)
 	if err != nil {
 		return err
 	}
-	stream, err := net.Listen("tcp", s.cfg.Listen)
+	s := NewServer(initial.cfg, initial.index, add)
+	ready := make(chan error, 1)
+	go func() { ready <- s.Serve(ctx, func() { writeStatus(hash) }) }()
+	for {
+		select {
+		case err := <-ready:
+			return err
+		case <-reload:
+			next, hash, err := load(path)
+			if err != nil {
+				log.Printf("конфигурация не перечитана, работает прежняя: %v", err)
+				continue
+			}
+			if next.cfg.Listen != s.state.Load().cfg.Listen {
+				log.Printf("адрес прослушивания меняется только перезапуском")
+				continue
+			}
+			s.state.Store(next)
+			writeStatus(hash)
+		}
+	}
+}
+
+func writeStatus(hash string) {
+	if err := os.WriteFile(StatusPath, []byte(hash+"\n"), 0o644); err != nil {
+		log.Printf("состояние не записано: %v", err)
+	}
+}
+
+// Serve listens on the config's address and calls listening once both
+// sockets accept queries.
+func (s *Server) Serve(ctx context.Context, listening func()) error {
+	listen := s.state.Load().cfg.Listen
+	packets, err := net.ListenPacket("udp", listen)
+	if err != nil {
+		return err
+	}
+	stream, err := net.Listen("tcp", listen)
 	if err != nil {
 		packets.Close()
 		return err
@@ -80,6 +141,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		packets.Close()
 		stream.Close()
 	}()
+	if listening != nil {
+		listening()
+	}
 	errs := make(chan error, 2)
 	go func() { errs <- s.serveUDP(packets) }()
 	go func() { errs <- s.serveTCP(stream) }()
@@ -137,7 +201,9 @@ func (s *Server) serveTCP(listener net.Listener) error {
 }
 
 // Handle forwards one query and fills policy sets from the answer before
-// returning it. A query it cannot parse gets no reply.
+// returning it. A query it cannot parse gets no reply. When an address
+// cannot be added the answer is withheld (SERVFAIL): the client must not
+// connect around a VPN or block policy.
 func (s *Server) Handle(query []byte, tcp bool) []byte {
 	var parser dnsmessage.Parser
 	header, err := parser.Start(query)
@@ -148,23 +214,22 @@ func (s *Server) Handle(query []byte, tcp bool) []byte {
 	if err != nil {
 		return nil
 	}
+	st := s.state.Load()
 	name := question.Name.String()
-	reply, err := s.forward(query, header.ID, s.index.Upstreams(name, s.cfg.Upstreams), tcp)
+	reply, err := s.forward(query, header.ID, st.index.Upstreams(name, st.cfg.Upstreams), tcp)
 	if err != nil {
-		// SERVFAIL lets dnsmasq (strict-order) try its next server.
 		s.logf("%s: %v", name, err)
 		return serverFailure(header, question)
 	}
-	sets := s.index.Sets(name)
+	sets := st.index.Sets(name)
 	if len(sets) == 0 {
 		return reply
 	}
 	for _, ip := range answerIPv4(reply) {
 		for _, set := range sets {
-			if err := s.add.Add(set, ip, s.cfg.Timeout); err != nil {
-				// The answer is still returned: refusing it would break the
-				// name, while a missed address only costs the policy route.
-				s.logf("%s: адрес %s не добавлен в %s: %v", name, ip, set, err)
+			if err := s.add.Add(set, ip, st.cfg.Timeout); err != nil {
+				s.logf("%s: адрес %s не добавлен в %s, ответ не выдан: %v", name, ip, set, err)
+				return serverFailure(header, question)
 			}
 		}
 	}

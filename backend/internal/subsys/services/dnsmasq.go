@@ -245,18 +245,18 @@ func (d *Dnsmasq) renderDNS(b *strings.Builder, cfg *config.Config, ifaceByID ma
 		w("conf-file=%s", dnsmasqBlocklistPath)
 	}
 	if domainPolicies {
-		// The policy DNS handler fills the policy sets from answers. Servers
-		// after it serve, in strict order, while it restarts.
-		w("strict-order")
+		// The policy DNS handler fills the policy sets from answers and asks
+		// the resolver, upstreams and split rules itself. It is the only
+		// server: a second one would hand out addresses that never reached
+		// a policy set, and the connection would leave around the channel.
 		w("server=%s", policyDNSAddress)
-	}
-	if policyFrontend {
+	} else if policyFrontend {
 		w("server=127.0.0.1#%d", policyDNSBackendPort)
 	}
 
 	// Апстримы. Порядок в конфиге определяет порядок опроса.
 	for _, u := range rootDNSUpstreams(cfg) {
-		if policyFrontend {
+		if policyFrontend || domainPolicies {
 			break
 		}
 		if u.Type != "plain" {
@@ -273,7 +273,7 @@ func (d *Dnsmasq) renderDNS(b *strings.Builder, cfg *config.Config, ifaceByID ma
 		upstreamByID[u.ID] = u
 	}
 	for _, rule := range cfg.DNS.SplitRules {
-		if policyFrontend {
+		if policyFrontend || domainPolicies {
 			break
 		}
 		if !rule.Enabled || rule.Upstream == "" {
@@ -284,11 +284,6 @@ func (d *Dnsmasq) renderDNS(b *strings.Builder, cfg *config.Config, ifaceByID ma
 			continue
 		}
 		for _, domain := range rule.Domains {
-			if domainPolicies {
-				// The handler applies the rule itself, so a policy name under
-				// a split domain still fills its set.
-				w("server=/%s/%s", strings.TrimPrefix(domain, "."), policyDNSAddress)
-			}
 			w("server=/%s/%s", strings.TrimPrefix(domain, "."), up.Address)
 		}
 	}
@@ -501,10 +496,21 @@ func (d *Dnsmasq) Apply(ctx context.Context, cfg *config.Config) error {
 }
 
 func (d *Dnsmasq) ApplyPrepared(ctx context.Context, cfg *config.Config, forceRestart bool) error {
+	if !hasKernelDomainPolicies(cfg) {
+		// dnsmasq stops forwarding to the handler before the handler goes.
+		if err := d.applyDnsmasq(ctx, cfg, forceRestart, false); err != nil {
+			return err
+		}
+		return d.removePolicyDNS(ctx)
+	}
 	policiesChanged, err := d.applyPolicyDNS(ctx, cfg)
 	if err != nil {
 		return err
 	}
+	return d.applyDnsmasq(ctx, cfg, forceRestart, policiesChanged)
+}
+
+func (d *Dnsmasq) applyDnsmasq(ctx context.Context, cfg *config.Config, forceRestart, policiesChanged bool) error {
 	if !d.Needed(cfg) {
 		if err := removeManagedUnit(ctx, d.Systemd, dnsmasqUnit); err != nil {
 			return err

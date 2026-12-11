@@ -28,10 +28,7 @@ host-record=netos.lan,netos,192.168.2.1
 stop-dns-rebind
 rebind-localhost-ok
 filter-AAAA
-strict-order
 server=127.0.0.1#5357
-server=1.1.1.1
-server=9.9.9.9
 
 # --- DHCP ---
 dhcp-leasefile=/var/lib/netos/dnsmasq.leases

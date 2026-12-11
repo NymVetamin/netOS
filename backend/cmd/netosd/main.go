@@ -119,7 +119,9 @@ func main() {
 		// Its own unit, so restarting the panel does not interrupt DNS.
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
-		if err := policydns.Run(ctx, *policyDNS, policydns.Netlink{}); err != nil {
+		reload := make(chan os.Signal, 1)
+		signal.Notify(reload, syscall.SIGHUP)
+		if err := policydns.Run(ctx, *policyDNS, policydns.Netlink{}, reload); err != nil {
 			log.Fatalf("DNS-обработчик доменных политик: %v", err)
 		}
 		return

@@ -1,10 +1,12 @@
 package services
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/netos-router/netos/internal/policydns"
 	"github.com/netos-router/netos/internal/system"
 )
 
@@ -20,6 +22,11 @@ func TestMain(m *testing.M) {
 	dhcpArmorDir, dhcpArmorProfiles = filepath.Join(root, "apparmor.d"), filepath.Join(root, "apparmor-profiles")
 	dnsmasqConfPath, dnsmasqLeasePath = filepath.Join(root, "dnsmasq.conf"), filepath.Join(root, "dnsmasq.leases")
 	policyDNSConfPath = filepath.Join(root, "policy-dns.json")
+	// The handler reports the config it loaded; tests have no handler.
+	policydns.StatusPath = filepath.Join(root, "policy-dns.loaded")
+	waitPolicyDNS = func(_ context.Context, hash string) error {
+		return os.WriteFile(policydns.StatusPath, []byte(hash+"\n"), 0o644)
+	}
 	iscConfPath, iscLeasePath = filepath.Join(root, "dhcpd.conf"), filepath.Join(root, "dhcpd.leases")
 	keaConfPath, keaLeasePath = filepath.Join(root, "kea.json"), filepath.Join(root, "kea-leases.csv")
 	unboundConfPath, unboundAnchorPath = filepath.Join(root, "unbound.conf"), filepath.Join(root, "root.key")

@@ -38,7 +38,7 @@ func TestDomainPolicyDNSFrontendAllProviders(t *testing.T) {
 			for _, want := range []string{
 				"max-ttl=" + strconv.Itoa(policy.DomainSetTimeout),
 				"max-cache-ttl=" + strconv.Itoa(policy.DomainSetTimeout),
-				"strict-order\nserver=127.0.0.1#5357\n",
+				"\nserver=127.0.0.1#5357\n",
 			} {
 				if !strings.Contains(front, want) {
 					t.Errorf("frontend missing %q:\n%s", want, front)
@@ -47,14 +47,12 @@ func TestDomainPolicyDNSFrontendAllProviders(t *testing.T) {
 			if strings.Contains(front, "ipset=") {
 				t.Fatalf("frontend still matches names itself:\n%s", front)
 			}
-			if provider == "dnsmasq" {
-				if strings.Contains(front, "127.0.0.1#5356") || !strings.Contains(front, "server=127.0.0.1#5357\nserver=1.1.1.1") {
-					t.Fatalf("native dnsmasq upstreams wrong:\n%s", front)
-				}
-				return
+			// The handler is the only server: none may answer around it.
+			if strings.Count(front, "server=") != 1 || strings.Contains(front, "strict-order") {
+				t.Fatalf("dnsmasq can bypass the policy handler:\n%s", front)
 			}
-			if !strings.Contains(front, "server=127.0.0.1#5357\nserver=127.0.0.1#5356") || strings.Contains(front, "server=1.1.1.1") {
-				t.Fatalf("frontend backend routing wrong:\n%s", front)
+			if provider == "dnsmasq" {
+				return
 			}
 			if provider == "unbound" {
 				backend := NewUnbound(nil).Render(cfg)
@@ -190,9 +188,9 @@ func TestDomainPolicyFrontendFailureRestoresExistingFilesAndServices(t *testing.
 	m.Resolv.Root = t.TempDir()
 	old := map[string]string{
 		dnsmasqConfPath: "old dnsmasq\n", unboundConfPath: "old unbound\n",
-		filepath.Join(systemdUnitDir, dnsmasqUnit): "old dnsmasq unit\n",
-		filepath.Join(systemdUnitDir, unboundUnit): "old unbound unit\n",
-		policyDNSConfPath: "old handler config\n",
+		filepath.Join(systemdUnitDir, dnsmasqUnit):   "old dnsmasq unit\n",
+		filepath.Join(systemdUnitDir, unboundUnit):   "old unbound unit\n",
+		policyDNSConfPath:                            "old handler config\n",
 		filepath.Join(systemdUnitDir, policyDNSUnit): "old handler unit\n",
 	}
 	for path, content := range old {
@@ -254,7 +252,7 @@ func TestPolicyDNSConfigFollowsResolver(t *testing.T) {
 		t.Fatalf("native handler config %+v", got)
 	}
 	front := NewDnsmasq(nil).Render(cfg)
-	if !strings.Contains(front, "server=/corp.example/127.0.0.1#5357\nserver=/corp.example/10.0.0.53#5353\n") {
+	if strings.Contains(front, "corp.example") || strings.Count(front, "server=") != 1 {
 		t.Fatalf("split rule bypasses the handler:\n%s", front)
 	}
 
@@ -293,5 +291,64 @@ func TestChangedPolicyDomainsClearDnsmasqCache(t *testing.T) {
 	}
 	if hasCommand(r.commands, "systemctl reload "+dnsmasqUnit) || hasCommand(r.commands, "systemctl restart") {
 		t.Fatalf("unchanged apply touched services: %v", r.commands)
+	}
+}
+
+func TestPolicyHandlerReloadsInPlaceAndStopsAfterDnsmasq(t *testing.T) {
+	useProviderPaths(t)
+	r := newProviderRunner()
+	d := NewDnsmasq(r)
+	cfg := dnsDomainPolicyConfig("dnsmasq")
+	if err := d.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Health(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// A policy change reloads the handler without closing its sockets.
+	r.commands = nil
+	cfg.Policies[0].Domains = []string{"other.example"}
+	if err := d.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !hasCommand(r.commands, "systemctl reload "+policyDNSUnit) || hasCommand(r.commands, "systemctl restart "+policyDNSUnit) {
+		t.Fatalf("handler not reloaded in place: %v", r.commands)
+	}
+
+	// A handler still serving an older config is unhealthy.
+	if err := os.WriteFile(policydns.StatusPath, []byte("stale\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Health(context.Background(), cfg); err == nil {
+		t.Fatal("handler on a stale config reported healthy")
+	}
+	if err := d.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Health(context.Background(), cfg); err != nil {
+		t.Fatalf("apply did not bring the handler to the current config: %v", err)
+	}
+
+	// Turning policies off moves dnsmasq off the handler before stopping it.
+	r.commands = nil
+	cfg.Policies = nil
+	if err := d.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	front, stop := -1, -1
+	for i, command := range r.commands {
+		if strings.Contains(command, "systemctl restart "+dnsmasqUnit) && front < 0 {
+			front = i
+		}
+		if strings.Contains(command, policyDNSUnit) && (strings.Contains(command, "disable") || strings.Contains(command, "stop")) && stop < 0 {
+			stop = i
+		}
+	}
+	if front < 0 || stop < 0 || front > stop {
+		t.Fatalf("handler stopped before dnsmasq left it: front=%d stop=%d %v", front, stop, r.commands)
+	}
+	if _, err := os.Stat(policyDNSConfPath); !os.IsNotExist(err) {
+		t.Fatalf("handler config kept: %v", err)
 	}
 }

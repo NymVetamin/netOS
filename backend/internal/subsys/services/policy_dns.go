@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/geodata"
@@ -104,6 +106,8 @@ After=network.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/netosd -policy-dns ` + policyDNSConfPath + `
+ExecReload=/bin/kill -HUP $MAINPID
+RuntimeDirectory=netos-policy-dns
 Restart=always
 RestartSec=1
 NoNewPrivileges=true
@@ -118,18 +122,37 @@ WantedBy=multi-user.target
 `
 }
 
-// applyPolicyDNS runs before dnsmasq picks up a config forwarding to the
-// handler. dnsmasq keeps its previous servers after the handler in
-// strict order, so DNS keeps working while the handler restarts. It reports
-// whether the handler's config changed: dnsmasq's cache must not keep
-// answering names the new policies cover without the handler seeing them.
-func (d *Dnsmasq) applyPolicyDNS(ctx context.Context, cfg *config.Config) (bool, error) {
-	if !hasKernelDomainPolicies(cfg) {
-		if err := removeManagedUnit(ctx, d.Systemd, policyDNSUnit); err != nil {
-			return false, err
+// waitPolicyDNS waits until the handler reports serving the config with
+// this hash; a variable so tests need no running handler.
+var waitPolicyDNS = func(ctx context.Context, hash string) error {
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if loadedPolicyDNS() == hash {
+			return nil
 		}
-		return false, removeGenerated(policyDNSConfPath)
+		if time.Now().After(deadline) {
+			return fmt.Errorf("DNS-обработчик доменных политик не принял конфигурацию, см. journalctl -u %s", policyDNSUnit)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
+}
+
+func loadedPolicyDNS() string {
+	data, _ := os.ReadFile(policydns.StatusPath)
+	return strings.TrimSpace(string(data))
+}
+
+// applyPolicyDNS runs before dnsmasq points at the handler and returns once
+// the handler serves the new config. A changed config is reloaded in place
+// (SIGHUP): restarting would leave dnsmasq, which has no other server,
+// without DNS for the time the index takes to build. It reports whether the
+// config changed, so dnsmasq's cache is cleared of names the new policies
+// cover.
+func (d *Dnsmasq) applyPolicyDNS(ctx context.Context, cfg *config.Config) (bool, error) {
 	content, err := renderPolicyDNS(cfg)
 	if err != nil {
 		return false, err
@@ -147,13 +170,30 @@ func (d *Dnsmasq) applyPolicyDNS(ctx context.Context, cfg *config.Config) (bool,
 			return false, err
 		}
 	}
-	if !changed && !unitChanged && d.Systemd.IsActive(ctx, policyDNSUnit) {
+	hash := policydns.ConfigHash(content)
+	switch {
+	case unitChanged || !d.Systemd.IsActive(ctx, policyDNSUnit):
+		if err := d.Systemd.Enable(ctx, policyDNSUnit); err != nil {
+			return false, err
+		}
+		if err := d.Systemd.Restart(ctx, policyDNSUnit); err != nil {
+			return false, err
+		}
+	case changed || loadedPolicyDNS() != hash:
+		if err := d.Systemd.Reload(ctx, policyDNSUnit); err != nil {
+			return false, err
+		}
+	default:
 		return false, nil
 	}
-	if err := d.Systemd.Enable(ctx, policyDNSUnit); err != nil {
-		return false, err
+	return changed, waitPolicyDNS(ctx, hash)
+}
+
+func (d *Dnsmasq) removePolicyDNS(ctx context.Context) error {
+	if err := removeManagedUnit(ctx, d.Systemd, policyDNSUnit); err != nil {
+		return err
 	}
-	return changed, d.Systemd.Restart(ctx, policyDNSUnit)
+	return removeGenerated(policyDNSConfPath)
 }
 
 func (d *Dnsmasq) policyDNSHealth(ctx context.Context, cfg *config.Config) error {
@@ -172,6 +212,9 @@ func (d *Dnsmasq) policyDNSHealth(ctx context.Context, cfg *config.Config) error
 	}
 	if err := managedFileHealth(policyDNSConfPath, content, 0o644); err != nil {
 		return err
+	}
+	if loadedPolicyDNS() != policydns.ConfigHash(content) {
+		return fmt.Errorf("DNS-обработчик доменных политик работает не с текущей конфигурацией")
 	}
 	return managedFileHealth(filepath.Join(systemdUnitDir, policyDNSUnit), []byte(policyDNSUnitContent()), 0o644)
 }

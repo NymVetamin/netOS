@@ -2,10 +2,16 @@ package policydns
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -199,7 +205,7 @@ func TestServeOverSockets(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- NewServer(Config{Listen: listen, Upstreams: []string{resolver}, Timeout: 300}, ix, adder).Serve(ctx)
+		done <- NewServer(Config{Listen: listen, Upstreams: []string{resolver}, Timeout: 300}, ix, adder).Serve(ctx, nil)
 	}()
 	var reply []byte
 	for i := 0; i < 50 && reply == nil; i++ {
@@ -220,5 +226,103 @@ func TestServeOverSockets(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("Serve after cancel: %v", err)
+	}
+}
+
+type failingAdder struct{}
+
+func (failingAdder) Add(string, netip.Addr, uint32) error { return errors.New("no such set") }
+
+func TestServerWithholdsAnswerWhenSetCannotBeFilled(t *testing.T) {
+	resolver := fakeResolver(t)
+	ix, _, _ := Build(Config{Policies: []Policy{{Set: "s", Domains: []string{"youtube.com"}}}})
+	s := NewServer(Config{Upstreams: []string{resolver}, Timeout: 300}, ix, failingAdder{})
+	var p dnsmessage.Parser
+	h, err := p.Start(s.Handle(query(t, "youtube.com.", 5), false))
+	if err != nil || h.RCode != dnsmessage.RCodeServerFailure {
+		t.Fatalf("address returned although the set was not filled: %+v %v", h, err)
+	}
+	// Names no policy covers do not depend on ipset.
+	if got := answerIPv4(s.Handle(query(t, "example.org.", 6), false)); len(got) != 1 {
+		t.Fatalf("unrelated name withheld: %v", got)
+	}
+}
+
+func TestRunReloadsInPlaceAndReportsLoadedConfig(t *testing.T) {
+	resolver := fakeResolver(t)
+	dir := t.TempDir()
+	StatusPath = filepath.Join(dir, "loaded")
+	probe, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := probe.LocalAddr().String()
+	probe.Close()
+	path := filepath.Join(dir, "policy-dns.json")
+	write := func(domains ...string) []byte {
+		data, _ := json.Marshal(Config{Listen: listen, Upstreams: []string{resolver}, Timeout: 300, Policies: []Policy{{Set: "s", Domains: domains}}})
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	waitStatus := func(want string) {
+		t.Helper()
+		for i := 0; i < 200; i++ {
+			if data, _ := os.ReadFile(StatusPath); strings.TrimSpace(string(data)) == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("status never reported %s", want)
+	}
+	ask := func(name string) []netip.Addr {
+		conn, err := net.Dial("udp", listen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		_, _ = conn.Write(query(t, name, 3))
+		buf := make([]byte, 512)
+		n, err := conn.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answerIPv4(buf[:n])
+	}
+	adder := &recordingAdder{}
+	reload := make(chan os.Signal, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	first := write("youtube.com")
+	go func() { done <- Run(ctx, path, adder, reload) }()
+	waitStatus(ConfigHash(first))
+
+	second := write("example.org")
+	reload <- syscall.SIGHUP
+	waitStatus(ConfigHash(second))
+	adder.added = nil
+	ask("example.org.")
+	if !reflect.DeepEqual(adder.added, []string{"s 192.0.2.10"}) {
+		t.Fatalf("reloaded policy not applied: %v", adder.added)
+	}
+
+	// A broken config keeps the previous one serving and is not reported.
+	if err := os.WriteFile(path, []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reload <- syscall.SIGHUP
+	time.Sleep(100 * time.Millisecond)
+	waitStatus(ConfigHash(second))
+	adder.added = nil
+	ask("example.org.")
+	if len(adder.added) != 1 {
+		t.Fatalf("previous config dropped after a failed reload: %v", adder.added)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
