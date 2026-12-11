@@ -49,7 +49,9 @@ func (r *policyRunner) Run(_ context.Context, name string, args ...string) (stri
 			sort.Strings(names)
 			return strings.Join(names, "\n") + "\n", nil
 		}
-		set, ok := r.sets[args[1]]
+		terse := len(args) == 3 && args[1] == "-t"
+		target := args[len(args)-1]
+		set, ok := r.sets[target]
 		if !ok {
 			return "", fmt.Errorf("does not exist")
 		}
@@ -57,7 +59,10 @@ func (r *policyRunner) Run(_ context.Context, name string, args ...string) (stri
 		if kind == "" {
 			kind = "hash:ip"
 		}
-		return fmt.Sprintf("Name: %s\nType: %s\nHeader: family %s hashsize 1024 maxelem 65536 timeout %d\nMembers:\n%s\n", args[1], kind, set.family, set.timeout, strings.Join(set.entries, "\n")), nil
+		if terse {
+			return fmt.Sprintf("Name: %s\nType: %s\nHeader: family %s hashsize 1024 maxelem 65536 timeout %d\nReferences: 0\nNumber of entries: %d\n", target, kind, set.family, set.timeout, len(set.entries)), nil
+		}
+		return fmt.Sprintf("Name: %s\nType: %s\nHeader: family %s hashsize 1024 maxelem 65536 timeout %d\nMembers:\n%s\n", target, kind, set.family, set.timeout, strings.Join(set.entries, "\n")), nil
 	case "save":
 		set, ok := r.sets[args[1]]
 		if !ok {
@@ -256,7 +261,7 @@ func TestXrayInboundDomainPolicyDoesNotCreateKernelSets(t *testing.T) {
 	cfg := domainPolicyConfig("xray-domain")
 	cfg.VPNServers = []config.VPNServer{{ID: "xray", Type: "xray"}}
 	cfg.Policies[0].VPNServer = "xray"
-	if sets := desiredSets(cfg); len(sets) != 0 {
+	if sets, err := desiredSets(cfg); err != nil || len(sets) != 0 {
 		t.Fatalf("Xray-native policy sets=%+v", sets)
 	}
 }

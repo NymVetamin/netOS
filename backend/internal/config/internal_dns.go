@@ -34,7 +34,8 @@ func (c *Config) DNSFrontendNeeded() bool {
 }
 
 // KernelDomainPolicies сообщает, есть ли доменные политики, которые заполняют
-// ipset через DNS (политики серверов Xray маршрутизирует сам Xray).
+// ipset через DNS (политики серверов Xray маршрутизирует сам Xray). Списки
+// geoip известны заранее и DNS не требуют.
 func (c *Config) KernelDomainPolicies() bool {
 	if c == nil || !c.DNS.Enabled {
 		return false
@@ -46,7 +47,7 @@ func (c *Config) KernelDomainPolicies() bool {
 		}
 	}
 	for _, item := range c.Policies {
-		if item.Enabled && len(item.Domains) > 0 && !xrayServers[item.VPNServer] {
+		if item.Enabled && item.Destinations().ByName() && !xrayServers[item.VPNServer] {
 			return true
 		}
 	}

@@ -349,3 +349,48 @@ func TestPolicyBlockUsesBlackholeWithoutChangingClientInternetBlock(t *testing.T
 		t.Fatal("disabled block emitted")
 	}
 }
+
+func TestRenderXrayGeoListsAsSeparateRules(t *testing.T) {
+	cfg, server := xrayServerConfig()
+	cfg.Policies = []config.Policy{{
+		ID: "geo", Name: "Geo", Enabled: true, Priority: 10, Channel: "direct",
+		VPNServer: server.ID, Domains: []string{"example.com", "GeoSite:YouTube", "geoip:ru"},
+	}}
+	data, err := RenderXray(server, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Routing struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"routing"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	var named, byIP map[string]any
+	for _, rule := range document.Routing.Rules {
+		if rule["domain"] != nil {
+			named = rule
+		}
+		if ip, ok := rule["ip"].([]any); ok && len(ip) == 1 && ip[0] == "geoip:ru" {
+			byIP = rule
+		}
+	}
+	if named == nil || fmt.Sprint(named["domain"]) != "[domain:example.com geosite:youtube]" || named["ip"] != nil {
+		t.Fatalf("named rule = %v\n%s", named, data)
+	}
+	if byIP == nil || byIP["domain"] != nil {
+		t.Fatalf("geoip rule = %v\n%s", byIP, data)
+	}
+	if kinds := xrayGeoKinds(cfg, server); len(kinds) != 2 {
+		t.Fatalf("geo kinds = %v", kinds)
+	}
+	unit := renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", true)
+	if !strings.Contains(unit, "Environment=XRAY_LOCATION_ASSET=/var/lib/netos/geodata\n") {
+		t.Fatalf("unit without asset location:\n%s", unit)
+	}
+	if strings.Contains(renderXrayUnit(server, "/x.json", false), "XRAY_LOCATION_ASSET") {
+		t.Fatal("unit without geo lists changed")
+	}
+}

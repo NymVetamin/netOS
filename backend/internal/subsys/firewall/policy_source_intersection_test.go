@@ -15,7 +15,7 @@ func TestPolicySourceIntersection(t *testing.T) {
 		{"198.51.100.1/32", ""},
 		{"", " -s 192.0.3.0/24"},
 	} {
-		got, possible := policySelectors(cfg, config.Policy{Network: "lan", SrcIP: tc.source})
+		got, possible := policySelectors(cfg, config.Policy{Network: "lan", SrcIP: tc.source}, "")
 		if got != tc.want || possible != (tc.want != "") || (possible && strings.Count(got, " -s ") != 1) {
 			t.Errorf("source %q: %q, want %q", tc.source, got, tc.want)
 		}
@@ -44,7 +44,7 @@ func TestVPNSourceIntersectionPreservesIPsecAndPeerScope(t *testing.T) {
 		{"peer", "10.0.0.0/8", " -m policy --dir in --pol ipsec -s 10.2.0.2/32", true},
 		{"peer", "10.2.0.3/32", "", false},
 	} {
-		got, possible := policySelectors(cfg, config.Policy{VPNServer: "ike", VPNPeer: tc.peer, SrcIP: tc.source})
+		got, possible := policySelectors(cfg, config.Policy{VPNServer: "ike", VPNPeer: tc.peer, SrcIP: tc.source}, "")
 		if got != tc.want || possible != tc.possible {
 			t.Fatalf("peer %q source %q: (%q, %v), want (%q, %v)", tc.peer, tc.source, got, possible, tc.want, tc.possible)
 		}

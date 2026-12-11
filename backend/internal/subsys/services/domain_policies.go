@@ -32,9 +32,9 @@ func renderDomainPolicyIPSets(cfg *config.Config) []string {
 		if !item.Enabled || len(item.Domains) == 0 || xrayServers[item.VPNServer] {
 			continue
 		}
-		domains := make([]string, 0, len(item.Domains))
-		for _, raw := range item.Domains {
-			domain := strings.Trim(strings.ToLower(raw), ".")
+		// geoip prefixes go to their own set; only names are learned from DNS.
+		var domains []string
+		for _, domain := range item.Destinations().Domains {
 			if domain != "" {
 				domains = append(domains, domain)
 			}

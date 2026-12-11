@@ -210,3 +210,17 @@ func TestDomainPolicyFrontendFailureRestoresExistingFilesAndServices(t *testing.
 		t.Fatalf("previous active services not restored: %+v", r.active)
 	}
 }
+
+func TestDomainPolicyKeepsGeoIPOutOfDNSSet(t *testing.T) {
+	cfg := dnsDomainPolicyConfig("dnsmasq")
+	cfg.Policies[0].Domains = []string{"Example.COM.", "geoip:ru"}
+	cfg.Policies = append(cfg.Policies, config.Policy{ID: "ips", Name: "IPs", Enabled: true, Priority: 20, Channel: "direct", Domains: []string{"geoip:us"}})
+	lines := renderDomainPolicyIPSets(cfg)
+	if want := []string{"ipset=/example.com/" + policy.IPv4SetName("video")}; strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("dnsmasq ipset lines = %q, want %q", lines, want)
+	}
+	cfg.Policies = cfg.Policies[1:]
+	if hasKernelDomainPolicies(cfg) {
+		t.Fatal("geoip-only policy requires the DNS frontend")
+	}
+}

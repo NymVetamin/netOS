@@ -163,3 +163,28 @@ func TestLocalTunnelRepliesKeepIncomingChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestGeoPolicyMatchesNameSetOrGeoIPSet(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels = append(cfg.Channels, config.Channel{ID: "wg-home", Index: 7, Name: "VPN", Enabled: true, Type: "wireguard"})
+	cfg.Policies = []config.Policy{
+		{ID: "both", Name: "YouTube", Enabled: true, Priority: 100, Channel: "wg-home", Domains: []string{"youtube.com", "geoip:google"}},
+		{ID: "ips", Name: "Russia", Enabled: true, Priority: 200, Channel: "direct", Domains: []string{"geoip:ru"}},
+	}
+	rules, err := Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"-m set --match-set " + policy.IPv4SetName("both") + " dst -m comment --comment \"YouTube\" -j MARK --set-mark 0x1007",
+		"-m set --match-set " + policy.GeoSetName("both") + " dst -m comment --comment \"YouTube\" -j MARK --set-mark 0x1007",
+		"-m set --match-set " + policy.GeoSetName("ips") + " dst -m comment --comment \"Russia\" -j RETURN",
+	} {
+		if !strings.Contains(rules.IPv4, want) {
+			t.Errorf("нет %q:\n%s", want, rules.IPv4)
+		}
+	}
+	if strings.Contains(rules.IPv4, policy.IPv4SetName("ips")) {
+		t.Fatalf("geoip-only policy references a DNS set:\n%s", rules.IPv4)
+	}
+}

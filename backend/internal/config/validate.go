@@ -2756,6 +2756,9 @@ func (c *Config) validatePolicies(r *ValidationResult) {
 			if p.Protocol == "icmp" {
 				r.errf(path+".protocol", "VLESS не передаёт ICMP")
 			}
+			if p.DstIP != "" && len(p.Destinations().IPs) > 0 {
+				r.errf(path+".dst_ip", "для Xray-сервера адрес назначения и списки geoip нельзя сочетать в одной политике")
+			}
 		}
 		if len(p.Domains) > 128 {
 			r.errf(path+".domains", "в одной политике допускается не больше 128 доменов")
@@ -2765,14 +2768,26 @@ func (c *Config) validatePolicies(r *ValidationResult) {
 			domainPath := fmt.Sprintf("%s.domains[%d]", path, j)
 			domain := strings.Trim(raw, ".")
 			canonical := strings.ToLower(domain)
-			if domain == "" || unsafeConfigText(raw) || !validDNSName(domain) {
+			if list, ok := strings.CutPrefix(canonical, GeoSitePrefix); ok || strings.HasPrefix(canonical, GeoIPPrefix) {
+				if !ok {
+					list = strings.TrimPrefix(canonical, GeoIPPrefix)
+				}
+				if unsafeConfigText(raw) || !validGeoName(list) {
+					r.errf(domainPath, "нужно имя списка, например geosite:youtube или geoip:ru; атрибуты вида @cn не поддерживаются")
+				} else if seenDomains[canonical] {
+					r.errf(domainPath, "список уже указан в этой политике")
+				}
+			} else if domain == "" || unsafeConfigText(raw) || !validDNSName(domain) {
 				r.errf(domainPath, "нужно корректное DNS-имя без пробелов и управляющих символов")
 			} else if seenDomains[canonical] {
 				r.errf(domainPath, "домен уже указан в этой политике")
 			}
 			seenDomains[canonical] = true
 		}
-		if p.Enabled && len(p.Domains) > 0 && serverTypes[p.VPNServer] != "xray" {
+		if serverTypes[p.VPNServer] != "xray" && len(p.Destinations().Sites) > 0 {
+			r.errf(path+".domains", "списки geosite пока работают только в политиках Xray-сервера; для каналов используйте домены или geoip")
+		}
+		if p.Enabled && p.Destinations().ByName() && serverTypes[p.VPNServer] != "xray" {
 			if !c.DNS.Enabled {
 				r.errf(path+".domains", "для доменной политики включите DNS-резолвер netOS")
 			} else if !c.IPv6.FilterAAAA {

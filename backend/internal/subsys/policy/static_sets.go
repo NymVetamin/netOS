@@ -44,7 +44,17 @@ func (s *Subsystem) replaceStaticMembers(ctx context.Context, item ownedSet) err
 	for _, entry := range item.Entries {
 		fmt.Fprintf(&input, "add %s-next %s\n", item.Name, entry)
 	}
-	return s.swapStaticSet(ctx, item.Name, []string{"hash:net", "family", "inet", "maxelem", "65536"}, input.String())
+	return s.swapStaticSet(ctx, item.Name, staticOptions(item), input.String())
+}
+
+// staticOptions sizes the set for its entries: a geoip country can exceed the
+// default 65536 (geoip:us is about 130 thousand prefixes).
+func staticOptions(item ownedSet) []string {
+	maxelem := 65536
+	for maxelem < len(item.Entries) {
+		maxelem *= 2
+	}
+	return []string{"hash:net", "family", "inet", "maxelem", fmt.Sprint(maxelem)}
 }
 
 func (s *Subsystem) restoreStaticSet(ctx context.Context, name, snapshot string) error {

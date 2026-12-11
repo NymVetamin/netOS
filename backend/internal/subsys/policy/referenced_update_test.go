@@ -35,7 +35,8 @@ func TestDomainChangePreservesReferencedSetAndRollsBackEntries(t *testing.T) {
 					t.Fatalf("lost learned entries: %v", got)
 				}
 				owned, err := s.readOwned()
-				if err != nil || len(owned) != 1 || owned[0].Definition != desiredSets(domainPolicyConfig("domains"))[0].Definition {
+				want, _ := desiredSets(domainPolicyConfig("domains"))
+				if err != nil || len(owned) != 1 || owned[0].Definition != want[0].Definition {
 					t.Fatalf("ownership not restored: %+v, %v", owned, err)
 				}
 			} else if err != nil || len(r.sets[name].entries) != 0 {

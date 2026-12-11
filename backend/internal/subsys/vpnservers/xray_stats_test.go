@@ -25,7 +25,7 @@ func TestXrayStatsArePrivateAndDoNotChangeRouting(t *testing.T) {
 	if len(doc["inbounds"].([]any)) != 1 || len(doc["outbounds"].([]any)) != 1 {
 		t.Fatal("statistics changed data path")
 	}
-	unit := renderXrayUnit(server, "/var/lib/netos/generated/xray-srv3.json")
+	unit := renderXrayUnit(server, "/var/lib/netos/generated/xray-srv3.json", false)
 	for _, want := range []string{"RuntimeDirectory=netos-xray-srv3", "RuntimeDirectoryMode=0700", "UMask=0077", "ProtectSystem=strict"} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("missing %s", want)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/netos-router/netos/internal/config"
+	"github.com/netos-router/netos/internal/geodata"
 	"github.com/netos-router/netos/internal/subsys/channels"
 	"github.com/netos-router/netos/internal/system"
 	"github.com/netos-router/netos/internal/tlsutil"
@@ -200,14 +202,33 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		if policy.DstIP != "" {
 			rule["ip"] = []string{policy.DstIP}
 		}
-		if len(policy.Domains) > 0 {
-			domains := make([]string, 0, len(policy.Domains))
-			for _, domain := range policy.Domains {
-				domains = append(domains, "domain:"+strings.Trim(strings.ToLower(domain), "."))
-			}
-			rule["domain"] = domains
+		if len(policy.Domains) == 0 {
+			rules = append(rules, rule)
+			continue
 		}
-		rules = append(rules, rule)
+		// Xray ANDs the domain and ip fields of one rule; a destination named
+		// by either list must match, so geoip gets its own rule.
+		dest := policy.Destinations()
+		if dest.ByName() {
+			domains := make([]string, 0, len(dest.Domains)+len(dest.Sites))
+			for _, domain := range dest.Domains {
+				domains = append(domains, "domain:"+domain)
+			}
+			for _, site := range dest.Sites {
+				domains = append(domains, config.GeoSitePrefix+site)
+			}
+			named := maps.Clone(rule)
+			named["domain"] = domains
+			rules = append(rules, named)
+		}
+		if len(dest.IPs) > 0 {
+			ips := make([]string, 0, len(dest.IPs))
+			for _, code := range dest.IPs {
+				ips = append(ips, config.GeoIPPrefix+code)
+			}
+			rule["ip"] = ips // validation keeps DstIP out of policies with geoip
+			rules = append(rules, rule)
+		}
 	}
 	rules = append(rules, defaultRules...)
 	inboundTag := "xray-in"
@@ -322,7 +343,33 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 	return append(data, '\n'), err
 }
 
-func renderXrayUnit(server config.VPNServer, conf string) string {
+// xrayGeoKinds lists the geo files this server's policies name. Xray reads
+// them itself from XRAY_LOCATION_ASSET.
+func xrayGeoKinds(cfg *config.Config, server config.VPNServer) []geodata.Kind {
+	sites, ips := false, false
+	for _, policy := range cfg.Policies {
+		if !policy.Enabled || policy.VPNServer != server.ID {
+			continue
+		}
+		dest := policy.Destinations()
+		sites = sites || len(dest.Sites) > 0
+		ips = ips || len(dest.IPs) > 0
+	}
+	var kinds []geodata.Kind
+	if sites {
+		kinds = append(kinds, geodata.Site)
+	}
+	if ips {
+		kinds = append(kinds, geodata.IP)
+	}
+	return kinds
+}
+
+func renderXrayUnit(server config.VPNServer, conf string, geo bool) string {
+	environment := ""
+	if geo {
+		environment = "Environment=XRAY_LOCATION_ASSET=" + geodata.Dir + "\n"
+	}
 	return `[Unit]
 Description=netOS: Xray server ` + server.Name + `
 After=network-online.target
@@ -333,7 +380,7 @@ Type=simple
 RuntimeDirectory=netos-xray-srv` + fmt.Sprint(server.Index) + `
 RuntimeDirectoryMode=0700
 UMask=0077
-ExecStartPre=/usr/local/bin/xray run -test -config ` + conf + `
+` + environment + `ExecStartPre=/usr/local/bin/xray run -test -config ` + conf + `
 ExecStart=/usr/local/bin/xray run -config ` + conf + `
 Restart=always
 RestartSec=5
@@ -413,10 +460,18 @@ func (s *Subsystem) applyXray(ctx context.Context, cfg *config.Config, server co
 		return false, err
 	}
 	defer os.Remove(candidate)
-	if _, err := s.Runner.Run(ctx, "/usr/local/bin/xray", "run", "-test", "-config", candidate); err != nil {
+	test := []string{"/usr/local/bin/xray", "run", "-test", "-config", candidate}
+	geo := xrayGeoKinds(cfg, server)
+	if len(geo) > 0 {
+		if err := geodata.Ensure(ctx, geo...); err != nil {
+			return false, err
+		}
+		test = append([]string{"env", "XRAY_LOCATION_ASSET=" + geodata.Dir}, test...)
+	}
+	if _, err := s.Runner.Run(ctx, test[0], test[1:]...); err != nil {
 		return false, fmt.Errorf("проверка конфигурации Xray: %w", err)
 	}
-	unit := []byte(renderXrayUnit(server, confPath))
+	unit := []byte(renderXrayUnit(server, confPath, len(geo) > 0))
 	changed := system.FileChanged(confPath, conf) || system.FileChanged(unitPath, unit)
 	restart := string(certBefore) != string(certAfter) || system.FileChanged(confPath, conf) || system.UnitRuntimeChanged(unitPath, unit)
 	if err := os.Rename(candidate, confPath); err != nil {

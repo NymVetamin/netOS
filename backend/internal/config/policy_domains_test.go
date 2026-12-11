@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func validDomainPolicyConfig() *Config {
 	cfg := Default()
@@ -65,5 +68,53 @@ func TestPolicyDomainCountLimit(t *testing.T) {
 	}
 	if result := cfg.Validate(); !hasErrorAt(result, "policies[0].domains") {
 		t.Fatalf("domain limit accepted: %+v", result.Problems)
+	}
+}
+
+func TestPolicyGeoListsValidation(t *testing.T) {
+	cfg := validDomainPolicyConfig()
+	cfg.Policies[0].Domains = []string{"GeoIP:RU", "geoip:private", "example.com"}
+	if result := cfg.Validate(); result.HasErrors() {
+		t.Fatalf("geoip lists rejected: %+v", result.Problems)
+	}
+	got := (Policy{Domains: []string{"GeoSite:YouTube", "geosite:geolocation-!cn", "geoip:ru", "Example.COM."}}).Destinations()
+	if want := (PolicyDestinations{Domains: []string{"example.com"}, Sites: []string{"youtube", "geolocation-!cn"}, IPs: []string{"ru"}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("destinations %+v, want %+v", got, want)
+	}
+
+	// geoip prefixes are known in advance: no resolver or AAAA filter needed.
+	cfg.Policies[0].Domains = []string{"geoip:ru"}
+	cfg.DNS.Enabled = false
+	cfg.IPv6.FilterAAAA = false
+	if result := cfg.Validate(); result.HasErrors() {
+		t.Fatalf("geoip-only policy requires DNS: %+v", result.Problems)
+	}
+
+	// geosite reaches kernel channels with the DNS handler, not yet.
+	cfg = validDomainPolicyConfig()
+	cfg.Policies[0].Domains = []string{"geosite:youtube"}
+	if result := cfg.Validate(); !hasErrorAt(result, "policies[0].domains") {
+		t.Fatalf("geosite for a channel policy accepted: %+v", result.Problems)
+	}
+
+	for _, bad := range [][]string{{"geosite:"}, {"geosite:google@cn"}, {"geoip:r u"}, {"geoip:ru", "GEOIP:RU"}} {
+		cfg := validDomainPolicyConfig()
+		cfg.Policies[0].Domains = bad
+		if result := cfg.Validate(); !hasErrorAt(result, "policies[0].domains[") {
+			t.Fatalf("%v accepted: %+v", bad, result.Problems)
+		}
+	}
+}
+
+func TestXrayServerPolicyRejectsDstIPWithGeoIP(t *testing.T) {
+	cfg := Default()
+	cfg.VPNServers = []VPNServer{{ID: "reality", Index: 1, Name: "Reality", Type: "xray", Subnet: "10.9.0.1/24"}}
+	cfg.Policies = []Policy{{ID: "geo", Name: "Geo", Enabled: true, Channel: "direct", VPNServer: "reality", Domains: []string{"geoip:ru", "geosite:youtube"}}}
+	if result := cfg.Validate(); hasErrorAt(result, "policies[0]") {
+		t.Fatalf("Xray geo policy rejected: %+v", result.Problems)
+	}
+	cfg.Policies[0].DstIP = "198.51.100.0/24"
+	if result := cfg.Validate(); !hasErrorAt(result, "policies[0].dst_ip") {
+		t.Fatalf("DstIP with geoip accepted: %+v", result.Problems)
 	}
 }

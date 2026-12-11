@@ -761,7 +761,7 @@ function Policies({ config, patch, policies }: Props & { policies: any[] }) {
                 cells={[<strong>{policy.name || "без названия"}</strong>,
                   sourceCell(policy),
                   policy.dst_ip || policy.dst_port || (policy.domains || []).length
-                    ? <span className="mono">{[policy.dst_ip, policy.dst_port && `порт ${policy.dst_port}`, (policy.domains || []).length ? `доменов: ${policy.domains.length}` : ""].filter(Boolean).join(", ")}</span>
+                    ? <span className="mono">{[policy.dst_ip, policy.dst_port && `порт ${policy.dst_port}`, (policy.domains || []).length > 2 ? `${policy.domains[0]} и ещё ${policy.domains.length - 1}` : (policy.domains || []).join(", ")].filter(Boolean).join(", ")}</span>
                     : <span className="dim">любое</span>,
                   channelNames.get(policy.channel) || policy.channel,
                   <span className="mono">{policy.priority || 0}</span>]}
@@ -814,8 +814,8 @@ const PolicyEditor = memo(function PolicyEditor({ policy, config, choices, patch
             {((config.vpn_servers || []).find((server: any) => server.id === policy.vpn_server)?.peers || []).map((peer: any) => <option key={peer.id} value={peer.id}>{peer.name || peer.id}</option>)}
           </select>
         </Field>
-        <Field label="Домены политики" hint="По одному домену в строке. DNS-ответы обновляют маршрут автоматически; время жизни записи — до 5 минут.">
-          <ListTextarea aria-label={`Домены политики ${policy.name || policy.id}`} className="mono" placeholder={"example.com\nsub.example.org"} values={policy.domains || []} onValuesChange={(items) => updatePolicy(patch, policy.id, "domains", items)} />
+        <Field label="Домены и списки" hint="По одному в строке: домен или geoip:код страны (geoip:ru). Домены работают через DNS роутера, адреса обновляются автоматически, запись живёт до 5 минут. geosite:категория пока работает только в политиках Xray-сервера. Списки загружаются при применении и обновляются, если им больше суток.">
+          <ListTextarea aria-label={`Домены политики ${policy.name || policy.id}`} className="mono" placeholder={"example.com\ngeoip:ru"} values={policy.domains || []} onValuesChange={(items) => updatePolicy(patch, policy.id, "domains", items)} />
         </Field>
         <Field label="Комментарий">
           <input value={policy.comment || ""} onChange={(e) => updatePolicy(patch, policy.id, "comment", e.target.value)} />

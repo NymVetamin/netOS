@@ -1248,14 +1248,29 @@ func (b *builder) channelPolicies(cfg *config.Config) {
 		}
 		inline, groups := splitPortMatch(p.DstPort)
 		p.DstPort = inline
-		match, possible := policySelectors(cfg, p)
-		if !possible {
-			continue
+		// Names and geoip prefixes live in separate sets; a destination in
+		// either one matches, so each set gets its own rule.
+		sets := []string{""}
+		if len(p.Domains) > 0 {
+			sets = sets[:0]
+			dest := p.Destinations()
+			if dest.ByName() {
+				sets = append(sets, policy.IPv4SetName(p.ID))
+			}
+			if len(dest.IPs) > 0 {
+				sets = append(sets, policy.GeoSetName(p.ID))
+			}
 		}
-		rules = append(rules, policyRule{
-			priority: p.Priority, id: p.ID, match: match, portGroups: groups,
-			channel: p.Channel, comment: p.Name,
-		})
+		for _, set := range sets {
+			match, possible := policySelectors(cfg, p, set)
+			if !possible {
+				break
+			}
+			rules = append(rules, policyRule{
+				priority: p.Priority, id: p.ID, match: match, portGroups: groups,
+				channel: p.Channel, comment: p.Name,
+			})
+		}
 	}
 	sort.SliceStable(rules, func(i, j int) bool {
 		if rules[i].priority != rules[j].priority {
@@ -1364,7 +1379,7 @@ func (b *builder) channelPolicies(cfg *config.Config) {
 	}
 }
 
-func policySelectors(cfg *config.Config, p config.Policy) (string, bool) {
+func policySelectors(cfg *config.Config, p config.Policy, dstSet string) (string, bool) {
 	var s strings.Builder
 	var sources []string
 	if p.VPNServer != "" {
@@ -1416,8 +1431,8 @@ func policySelectors(cfg *config.Config, p config.Policy) (string, bool) {
 	if p.DstIP != "" {
 		fmt.Fprintf(&s, " -d %s", p.DstIP)
 	}
-	if len(p.Domains) > 0 {
-		fmt.Fprintf(&s, " -m set --match-set %s dst", policy.IPv4SetName(p.ID))
+	if dstSet != "" {
+		fmt.Fprintf(&s, " -m set --match-set %s dst", dstSet)
 	}
 	if p.DstPort != "" {
 		fmt.Fprintf(&s, " -m multiport --dports %s", p.DstPort)

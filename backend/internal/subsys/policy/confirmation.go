@@ -13,10 +13,18 @@ func (s *Subsystem) unusedStaticSetsOnly(ctx context.Context, old, next *config.
 		return false
 	}
 	before, after := map[string]ownedSet{}, map[string]ownedSet{}
-	for _, item := range desiredSets(old) {
+	oldSets, err := desiredSets(old)
+	if err != nil {
+		return false
+	}
+	nextSets, err := desiredSets(next)
+	if err != nil {
+		return false
+	}
+	for _, item := range oldSets {
 		before[item.Name] = item
 	}
-	for _, item := range desiredSets(next) {
+	for _, item := range nextSets {
 		after[item.Name] = item
 	}
 	changed := map[string]string{}

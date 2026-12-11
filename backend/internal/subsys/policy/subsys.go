@@ -15,6 +15,7 @@ import (
 
 	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
+	"github.com/netos-router/netos/internal/geodata"
 	"github.com/netos-router/netos/internal/system"
 )
 
@@ -26,6 +27,7 @@ type ownedSet struct {
 	Family     string   `json:"family"`
 	Definition string   `json:"definition"`
 	Static     bool     `json:"static,omitempty"`
+	Geo        bool     `json:"geo,omitempty"` // static set filled from geoip.dat for a policy
 	Entries    []string `json:"entries,omitempty"`
 }
 
@@ -56,6 +58,12 @@ func (s *CleanupSubsystem) Name() string { return "policy-cleanup" }
 func IPv4SetName(policyID string) string { return setName(policyID, "inet") }
 func IPv6SetName(policyID string) string { return setName(policyID, "inet6") }
 
+// GeoSetName is the hash:net set holding a policy's geoip prefixes.
+func GeoSetName(policyID string) string {
+	hash := sha256.Sum256([]byte(policyID))
+	return fmt.Sprintf("netos-pg-%x", hash[:8])
+}
+
 func FirewallSetName(id string) string {
 	hash := sha256.Sum256([]byte(id))
 	return fmt.Sprintf("netos-f4-%x", hash[:8])
@@ -70,9 +78,9 @@ func setName(policyID, family string) string {
 	return fmt.Sprintf("netos-p%s-%x", suffix, hash[:8])
 }
 
-func desiredSets(cfg *config.Config) []ownedSet {
+func desiredSets(cfg *config.Config) ([]ownedSet, error) {
 	if cfg == nil {
-		return nil
+		return nil, nil
 	}
 	xrayServers := map[string]bool{}
 	for _, server := range cfg.VPNServers {
@@ -86,21 +94,72 @@ func desiredSets(cfg *config.Config) []ownedSet {
 		digest := sha256.Sum256([]byte(strings.Join(entries, "\n")))
 		out = append(out, ownedSet{Policy: item.ID, Name: FirewallSetName(item.ID), Family: "inet", Static: true, Entries: entries, Definition: fmt.Sprintf("%x", digest[:8])})
 	}
+	type geoPolicy struct {
+		id    string
+		codes []string
+	}
+	var geo []geoPolicy
+	var codes []string
 	for _, item := range cfg.Policies {
 		if !item.Enabled || len(item.Domains) == 0 || xrayServers[item.VPNServer] {
 			continue
 		}
-		domains := make([]string, 0, len(item.Domains))
-		for _, raw := range item.Domains {
-			domains = append(domains, strings.Trim(strings.ToLower(raw), "."))
+		dest := item.Destinations()
+		if len(dest.IPs) > 0 {
+			geo = append(geo, geoPolicy{id: item.ID, codes: dest.IPs})
+			codes = append(codes, dest.IPs...)
 		}
-		sort.Strings(domains)
-		digest := sha256.Sum256([]byte(strings.Join(domains, "\n")))
+		if !dest.ByName() {
+			continue
+		}
+		// Names keep their former spelling, so an upgrade does not flush the
+		// addresses already learned for an unchanged policy.
+		names := append([]string(nil), dest.Domains...)
+		sort.Strings(names)
+		digest := sha256.Sum256([]byte(strings.Join(names, "\n")))
 		out = append(out, ownedSet{
 			Policy: item.ID, Name: IPv4SetName(item.ID), Family: "inet", Definition: fmt.Sprintf("%x", digest[:8]),
 		})
 	}
+	if len(geo) > 0 {
+		prefixes, err := geodata.IPv4(codes)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range geo {
+			var entries []string
+			for _, code := range item.codes {
+				entries = append(entries, prefixes[code]...)
+			}
+			entries = canonicalEntries(entries)
+			digest := sha256.Sum256([]byte(strings.Join(entries, "\n")))
+			out = append(out, ownedSet{Policy: item.id, Name: GeoSetName(item.id), Family: "inet", Static: true, Geo: true, Entries: entries, Definition: fmt.Sprintf("%x", digest[:8])})
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// geoIPNeeded reports whether enabled kernel policies name geoip lists.
+// geosite for kernel channels is rejected by validation.
+func geoIPNeeded(cfg *config.Config) bool {
+	for _, item := range cfg.Policies {
+		if item.Enabled && len(item.Destinations().IPs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ownership keeps a geo set's digest, not its prefixes: they come from
+// geoip.dat and run to a hundred thousand for a large country.
+func ownership(items []ownedSet) []ownedSet {
+	out := append([]ownedSet(nil), items...)
+	for i := range out {
+		if out[i].Geo {
+			out[i].Entries = nil
+		}
+	}
 	return out
 }
 
@@ -126,7 +185,15 @@ func (s *Subsystem) Plan(old, next *config.Config) ([]apply.Action, error) {
 }
 
 func (s *Subsystem) PlanContext(ctx context.Context, old, next *config.Config) ([]apply.Action, error) {
-	before, after := desiredSets(old), desiredSets(next)
+	before, beforeErr := desiredSets(old)
+	after, err := desiredSets(next)
+	if err != nil {
+		// The data files are downloaded by Apply; until then the sets are unknown.
+		return []apply.Action{{Kind: "update", Target: "наборы адресов и доменные политики", Detail: "загрузить списки geoip/geosite: " + err.Error()}}, nil
+	}
+	if beforeErr != nil {
+		before = nil
+	}
 	if !reflect.DeepEqual(before, after) || !domainPoliciesEqual(old, next) {
 		kind := "update"
 		if len(before) == 0 && len(after) > 0 {
@@ -152,10 +219,12 @@ func (s *Subsystem) ownedPath() string { return filepath.Join(s.StateDir, "owned
 
 func validOwned(item ownedSet) bool {
 	expectedName := setName(item.Policy, item.Family)
-	if item.Static {
+	if item.Geo {
+		expectedName = GeoSetName(item.Policy)
+	} else if item.Static {
 		expectedName = FirewallSetName(item.Policy)
 	}
-	if (item.Family != "inet" && item.Family != "inet6") || item.Name != expectedName || (item.Static && item.Family != "inet") {
+	if (item.Family != "inet" && item.Family != "inet6") || item.Name != expectedName || (item.Static && item.Family != "inet") || (item.Geo && !item.Static) {
 		return false
 	}
 	// Empty is the pre-fingerprint ownership format. It is safe because the set
@@ -214,7 +283,7 @@ func OwnedSetNames(stateDir string) ([]string, error) {
 }
 
 func (s *Subsystem) writeOwned(items []ownedSet) error {
-	data, err := json.Marshal(items)
+	data, err := json.Marshal(ownership(items))
 	if err != nil {
 		return err
 	}
@@ -263,7 +332,22 @@ func parseSetNames(output string) map[string]bool {
 	return out
 }
 
+// listArgs reads a geo set without its members: geoip:us alone is 130
+// thousand prefixes, and every plan and health check would dump and compare
+// them. netOS fills these sets only by atomic swap, so a type and entry count
+// mismatch catches a set left empty, partial or replaced.
+func listArgs(item ownedSet) []string {
+	if item.Geo {
+		return []string{"list", "-t", item.Name}
+	}
+	return []string{"list", item.Name}
+}
+
 func setHealthy(detail string, item ownedSet) bool {
+	if item.Geo {
+		return strings.Contains(detail, "Type: hash:net") && strings.Contains(detail, "family inet ") &&
+			strings.Contains(detail, fmt.Sprintf("\nNumber of entries: %d\n", len(item.Entries)))
+	}
 	if item.Static {
 		return strings.Contains(detail, "Type: hash:net") && strings.Contains(detail, "family inet ") && reflect.DeepEqual(setMembers(detail), canonicalEntries(item.Entries))
 	}
@@ -289,7 +373,15 @@ func setHealthy(detail string, item ownedSet) bool {
 }
 
 func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
-	desired := desiredSets(cfg)
+	if geoIPNeeded(cfg) {
+		if err := geodata.Ensure(ctx, geodata.IP); err != nil {
+			return err
+		}
+	}
+	desired, err := desiredSets(cfg)
+	if err != nil {
+		return err
+	}
 	owned, err := s.readOwned()
 	if err != nil {
 		return err
@@ -389,7 +481,7 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 	for _, item := range desired {
 		if item.Static {
 			if live[item.Name] {
-				detail, err := s.Runner.Run(ctx, "ipset", "list", item.Name)
+				detail, err := s.Runner.Run(ctx, "ipset", listArgs(item)...)
 				if err != nil {
 					return rollback(err)
 				}
@@ -397,7 +489,7 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 					continue
 				}
 			} else {
-				if _, err := s.Runner.Run(ctx, "ipset", "create", item.Name, "hash:net", "family", "inet", "maxelem", "65536"); err != nil {
+				if _, err := s.Runner.Run(ctx, "ipset", append([]string{"create", item.Name}, staticOptions(item)...)...); err != nil {
 					return rollback(err)
 				}
 				mutated[item.Name] = true
@@ -409,7 +501,7 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 			continue
 		}
 		if live[item.Name] {
-			detail, err := s.Runner.Run(ctx, "ipset", "list", item.Name)
+			detail, err := s.Runner.Run(ctx, "ipset", listArgs(item)...)
 			if err != nil {
 				return rollback(err)
 			}
@@ -478,7 +570,10 @@ func (s *CleanupSubsystem) Apply(ctx context.Context, cfg *config.Config) error 
 	if err != nil {
 		return err
 	}
-	desired := desiredSets(cfg)
+	desired, err := desiredSets(cfg)
+	if err != nil {
+		return err
+	}
 	if len(owned) == 0 && len(desired) == 0 {
 		return nil
 	}
@@ -552,12 +647,15 @@ func (s *CleanupSubsystem) Apply(ctx context.Context, cfg *config.Config) error 
 func (s *CleanupSubsystem) Health(context.Context, *config.Config) error { return nil }
 
 func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
-	desired := desiredSets(cfg)
+	desired, err := desiredSets(cfg)
+	if err != nil {
+		return err
+	}
 	owned, err := s.readOwned()
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(owned, desired) {
+	if !reflect.DeepEqual(owned, ownership(desired)) {
 		return fmt.Errorf("ownership доменных ipset расходится с конфигурацией")
 	}
 	if len(desired) == 0 {
@@ -572,7 +670,7 @@ func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 		if !live[item.Name] {
 			return fmt.Errorf("ipset %s отсутствует", item.Name)
 		}
-		detail, err := s.Runner.Run(ctx, "ipset", "list", item.Name)
+		detail, err := s.Runner.Run(ctx, "ipset", listArgs(item)...)
 		if err != nil || !setHealthy(detail, item) {
 			return fmt.Errorf("ipset %s имеет неверный type/family/timeout: %v", item.Name, err)
 		}
