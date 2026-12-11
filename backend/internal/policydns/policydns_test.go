@@ -305,21 +305,18 @@ func TestServeOverSockets(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
+	listening := make(chan struct{})
 	go func() {
-		done <- NewServer(Config{Listen: listen, Upstreams: []string{resolver}, Timeout: 300}, ix, adder).Serve(ctx, nil)
+		done <- NewServer(Config{Listen: listen, Upstreams: []string{resolver}, Timeout: 300}, ix, adder).Serve(ctx, func() { close(listening) })
 	}()
-	var reply []byte
-	for i := 0; i < 50 && reply == nil; i++ {
-		conn, err := net.Dial("udp", listen)
-		if err == nil {
-			_ = conn.SetDeadline(time.Now().Add(200 * time.Millisecond))
-			_, _ = conn.Write(query(t, "youtube.com.", 11))
-			buf := make([]byte, 512)
-			if n, err := conn.Read(buf); err == nil {
-				reply = buf[:n]
-			}
-			conn.Close()
-		}
+	select {
+	case <-listening:
+	case err := <-done:
+		t.Fatalf("Serve before listening: %v", err)
+	}
+	reply, err := exchange(query(t, "youtube.com.", 11), listen, false)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if got := answerIPv4(reply); len(got) != 1 {
 		t.Fatalf("no answer through the socket: %v", reply)
