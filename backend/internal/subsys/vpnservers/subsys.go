@@ -693,7 +693,7 @@ func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 			if err := healthyFile(confPath, conf, 0o600); err != nil {
 				return err
 			}
-			if err := healthyFile(unitPath, []byte(renderXrayUnit(server, confPath, len(xrayGeoKinds(cfg, server)) > 0)), 0o644); err != nil {
+			if err := healthyFile(unitPath, []byte(renderXrayUnit(server, confPath, xrayGeoKinds(cfg, server))), 0o644); err != nil {
 				return err
 			}
 			continue

@@ -365,10 +365,26 @@ func xrayGeoKinds(cfg *config.Config, server config.VPNServer) []geodata.Kind {
 	return kinds
 }
 
-func renderXrayUnit(server config.VPNServer, conf string, geo bool) string {
+// xrayGeoVersion identifies the .dat files a server reads. Xray loads them
+// once at start: written into the unit, a refreshed file changes the unit
+// and so restarts the server with the new lists.
+func xrayGeoVersion(kinds []geodata.Kind) string {
+	var parts []string
+	for _, kind := range kinds {
+		version := string(kind) + ":-"
+		if info, err := os.Stat(geodata.Path(kind)); err == nil {
+			version = fmt.Sprintf("%s:%d:%d", kind, info.Size(), info.ModTime().UnixNano())
+		}
+		parts = append(parts, version)
+	}
+	return strings.Join(parts, ",")
+}
+
+func renderXrayUnit(server config.VPNServer, conf string, geo []geodata.Kind) string {
 	environment := ""
-	if geo {
-		environment = "Environment=XRAY_LOCATION_ASSET=" + geodata.Dir + "\n"
+	if len(geo) > 0 {
+		environment = "Environment=XRAY_LOCATION_ASSET=" + geodata.Dir + "\n" +
+			"Environment=NETOS_GEODATA=" + xrayGeoVersion(geo) + "\n"
 	}
 	return `[Unit]
 Description=netOS: Xray server ` + server.Name + `
@@ -471,7 +487,7 @@ func (s *Subsystem) applyXray(ctx context.Context, cfg *config.Config, server co
 	if _, err := s.Runner.Run(ctx, test[0], test[1:]...); err != nil {
 		return false, fmt.Errorf("проверка конфигурации Xray: %w", err)
 	}
-	unit := []byte(renderXrayUnit(server, confPath, len(geo) > 0))
+	unit := []byte(renderXrayUnit(server, confPath, geo))
 	changed := system.FileChanged(confPath, conf) || system.FileChanged(unitPath, unit)
 	restart := string(certBefore) != string(certAfter) || system.FileChanged(confPath, conf) || system.UnitRuntimeChanged(unitPath, unit)
 	if err := os.Rename(candidate, confPath); err != nil {

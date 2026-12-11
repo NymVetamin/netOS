@@ -4,11 +4,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/netos-router/netos/internal/config"
+	"github.com/netos-router/netos/internal/geodata"
+	"github.com/netos-router/netos/internal/geodata/geodatatest"
 	"github.com/netos-router/netos/internal/subsys/channels"
 )
 
@@ -386,11 +390,20 @@ func TestRenderXrayGeoListsAsSeparateRules(t *testing.T) {
 	if kinds := xrayGeoKinds(cfg, server); len(kinds) != 2 {
 		t.Fatalf("geo kinds = %v", kinds)
 	}
-	unit := renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", true)
-	if !strings.Contains(unit, "Environment=XRAY_LOCATION_ASSET=/var/lib/netos/geodata\n") {
+	geodatatest.Install(t, map[string][]string{"youtube": {"youtube.com"}}, map[string][]string{"ru": {"5.8.0.0/16"}})
+	unit := renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", xrayGeoKinds(cfg, server))
+	if !strings.Contains(unit, "Environment=XRAY_LOCATION_ASSET="+geodata.Dir+"\n") {
 		t.Fatalf("unit without asset location:\n%s", unit)
 	}
-	if strings.Contains(renderXrayUnit(server, "/x.json", false), "XRAY_LOCATION_ASSET") {
+	if strings.Contains(renderXrayUnit(server, "/x.json", nil), "XRAY_LOCATION_ASSET") {
 		t.Fatal("unit without geo lists changed")
+	}
+	// Xray reads the lists only at start: a refreshed file must restart it.
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(geodata.Path(geodata.Site), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", xrayGeoKinds(cfg, server)) == unit {
+		t.Fatal("refreshed geosite.dat leaves the unit unchanged")
 	}
 }
