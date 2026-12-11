@@ -91,6 +91,10 @@ func (r *recordingAdder) Add(set string, ip netip.Addr, timeout uint32) error {
 // fakeResolver answers every A query with 192.0.2.10 behind a CNAME, over UDP
 // and TCP on one port.
 func fakeResolver(t testing.TB) string {
+	return testResolver(t, func() dnsmessage.RCode { return dnsmessage.RCodeSuccess })
+}
+
+func testResolver(t testing.TB, responseCode func() dnsmessage.RCode) string {
 	t.Helper()
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -106,9 +110,14 @@ func fakeResolver(t testing.TB) string {
 		var p dnsmessage.Parser
 		h, _ := p.Start(query)
 		q, _ := p.Question()
-		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, RecursionAvailable: true})
+		code := responseCode()
+		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, RecursionAvailable: true, RCode: code})
 		_ = b.StartQuestions()
 		_ = b.Question(q)
+		if code != dnsmessage.RCodeSuccess {
+			msg, _ := b.Finish()
+			return msg
+		}
 		_ = b.StartAnswers()
 		target := dnsmessage.MustNewName("edge.cdn.test.")
 		_ = b.CNAMEResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 60}, dnsmessage.CNAMEResource{CNAME: target})
@@ -176,6 +185,34 @@ func TestServerFillsSetsBeforeReplyingOverUDPAndTCP(t *testing.T) {
 	s.Handle(query(t, "example.org.", 8), false)
 	if len(adder.added) != 0 {
 		t.Fatalf("unrelated name filled a set: %v", adder.added)
+	}
+}
+
+func TestResolverFailoverRespectsNegativeAnswersAndSplit(t *testing.T) {
+	healthy := fakeResolver(t)
+	failed := testResolver(t, func() dnsmessage.RCode { return dnsmessage.RCodeServerFailure })
+	missing := testResolver(t, func() dnsmessage.RCode { return dnsmessage.RCodeNameError })
+	for _, tc := range []struct {
+		upstreams []string
+		want      dnsmessage.RCode
+	}{
+		{[]string{failed, healthy}, dnsmessage.RCodeSuccess},
+		{[]string{failed, missing, healthy}, dnsmessage.RCodeNameError},
+		{[]string{failed}, dnsmessage.RCodeServerFailure},
+	} {
+		cfg := Config{Upstreams: []string{healthy}, Split: []Split{{Domain: "test", Upstreams: tc.upstreams}}}
+		ix, _, err := Build(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := NewServer(cfg, ix, &recordingAdder{})
+		for _, tcp := range []bool{false, true} {
+			var parser dnsmessage.Parser
+			h, err := parser.Start(server.Handle(query(t, "split.test.", 123), tcp))
+			if err != nil || h.ID != 123 || h.RCode != tc.want {
+				t.Fatalf("tcp=%v got %+v (%v), want %v", tcp, h, err, tc.want)
+			}
+		}
 	}
 }
 

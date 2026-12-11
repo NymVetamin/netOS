@@ -238,13 +238,16 @@ func (s *Server) Handle(query []byte, tcp bool) []byte {
 
 func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
 	var last error = errors.New("нет резолверов")
-	for _, upstream := range upstreams {
+	for i, upstream := range upstreams {
 		reply, err := exchange(query, upstream, tcp)
 		if err == nil {
 			var header dnsmessage.Header
 			var parser dnsmessage.Parser
 			if header, err = parser.Start(reply); err == nil && header.ID != id {
 				err = errors.New("ответ на чужой запрос")
+			}
+			if err == nil && header.RCode == dnsmessage.RCodeServerFailure && i+1 < len(upstreams) {
+				continue
 			}
 		}
 		if err == nil {
