@@ -120,38 +120,40 @@ WantedBy=multi-user.target
 
 // applyPolicyDNS runs before dnsmasq picks up a config forwarding to the
 // handler. dnsmasq keeps its previous servers after the handler in
-// strict order, so DNS keeps working while the handler restarts.
-func (d *Dnsmasq) applyPolicyDNS(ctx context.Context, cfg *config.Config) error {
+// strict order, so DNS keeps working while the handler restarts. It reports
+// whether the handler's config changed: dnsmasq's cache must not keep
+// answering names the new policies cover without the handler seeing them.
+func (d *Dnsmasq) applyPolicyDNS(ctx context.Context, cfg *config.Config) (bool, error) {
 	if !hasKernelDomainPolicies(cfg) {
 		if err := removeManagedUnit(ctx, d.Systemd, policyDNSUnit); err != nil {
-			return err
+			return false, err
 		}
-		return removeGenerated(policyDNSConfPath)
+		return false, removeGenerated(policyDNSConfPath)
 	}
 	content, err := renderPolicyDNS(cfg)
 	if err != nil {
-		return err
+		return false, err
 	}
 	changed, err := writeManagedFile(policyDNSConfPath, content, 0o644)
 	if err != nil {
-		return err
+		return false, err
 	}
 	unitChanged, err := writeManagedFile(filepath.Join(systemdUnitDir, policyDNSUnit), []byte(policyDNSUnitContent()), 0o644)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if unitChanged {
 		if err := d.Systemd.DaemonReload(ctx); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if !changed && !unitChanged && d.Systemd.IsActive(ctx, policyDNSUnit) {
-		return nil
+		return false, nil
 	}
 	if err := d.Systemd.Enable(ctx, policyDNSUnit); err != nil {
-		return err
+		return false, err
 	}
-	return d.Systemd.Restart(ctx, policyDNSUnit)
+	return changed, d.Systemd.Restart(ctx, policyDNSUnit)
 }
 
 func (d *Dnsmasq) policyDNSHealth(ctx context.Context, cfg *config.Config) error {

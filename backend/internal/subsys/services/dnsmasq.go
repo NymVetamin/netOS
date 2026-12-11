@@ -501,7 +501,8 @@ func (d *Dnsmasq) Apply(ctx context.Context, cfg *config.Config) error {
 }
 
 func (d *Dnsmasq) ApplyPrepared(ctx context.Context, cfg *config.Config, forceRestart bool) error {
-	if err := d.applyPolicyDNS(ctx, cfg); err != nil {
+	policiesChanged, err := d.applyPolicyDNS(ctx, cfg)
+	if err != nil {
 		return err
 	}
 	if !d.Needed(cfg) {
@@ -547,6 +548,11 @@ func (d *Dnsmasq) ApplyPrepared(ctx context.Context, cfg *config.Config, forceRe
 	}
 
 	if !forceRestart && !changed && d.Systemd.IsActive(ctx, dnsmasqUnit) {
+		if policiesChanged {
+			// SIGHUP clears dnsmasq's cache, so names a policy now covers
+			// are asked through the handler again.
+			return d.Systemd.Reload(ctx, dnsmasqUnit)
+		}
 		return nil
 	}
 	return d.Systemd.Restart(ctx, dnsmasqUnit)

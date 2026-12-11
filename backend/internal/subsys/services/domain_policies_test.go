@@ -262,3 +262,34 @@ func TestPolicyDNSConfigFollowsResolver(t *testing.T) {
 		t.Fatal("geoip-only policy starts the handler")
 	}
 }
+
+func TestChangedPolicyDomainsClearDnsmasqCache(t *testing.T) {
+	useProviderPaths(t)
+	r := newProviderRunner()
+	d := NewDnsmasq(r)
+	cfg := dnsDomainPolicyConfig("dnsmasq")
+	if err := d.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	before := NewDnsmasq(nil).Render(cfg)
+	r.commands = nil
+	cfg.Policies[0].Domains = []string{"other.example"}
+	if NewDnsmasq(nil).Render(cfg) != before {
+		t.Fatal("test premise: dnsmasq config must not depend on policy domains")
+	}
+	if err := d.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	// A cached answer for other.example would otherwise bypass the handler
+	// for up to five minutes.
+	if !hasCommand(r.commands, "systemctl reload "+dnsmasqUnit) {
+		t.Fatalf("dnsmasq cache kept after policy change: %v", r.commands)
+	}
+	r.commands = nil
+	if err := d.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if hasCommand(r.commands, "systemctl reload "+dnsmasqUnit) || hasCommand(r.commands, "systemctl restart") {
+		t.Fatalf("unchanged apply touched services: %v", r.commands)
+	}
+}
