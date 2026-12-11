@@ -124,6 +124,26 @@ func TestGeoSitePolicyChecksCategoriesAndFlushesOnChange(t *testing.T) {
 	}
 }
 
+func TestGeoSetReplacedByListOfSameLength(t *testing.T) {
+	geodatatest.Install(t, nil, map[string][]string{"aa": {"192.0.2.0/24"}, "bb": {"198.51.100.0/24"}})
+	ctx := context.Background()
+	r := newPolicyRunner()
+	s := New(r, t.TempDir())
+	if err := s.Apply(ctx, geoPolicyConfig("geoip:aa")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := geoPolicyConfig("geoip:bb")
+	if err := s.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.sets[GeoSetName("geo")].entries; !reflect.DeepEqual(got, []string{"198.51.100.0/24"}) {
+		t.Fatalf("old geoip list kept: %v", got)
+	}
+	if err := s.Health(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStaticOptionsGrowForLargeGeoIP(t *testing.T) {
 	item := ownedSet{Entries: make([]string, 131_615)}
 	if got := strings.Join(staticOptions(item), " "); got != "hash:net family inet maxelem 262144" {

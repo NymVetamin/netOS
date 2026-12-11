@@ -501,7 +501,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 				if err != nil {
 					return rollback(err)
 				}
-				if setHealthy(detail, item) {
+				// A geo set is checked by entry count only: a new list of the
+				// same length is told apart by the recorded definition.
+				if setHealthy(detail, item) && (!item.Geo || ownedByName[item.Name].Definition == item.Definition) {
 					continue
 				}
 			} else {
