@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,9 +17,11 @@ import (
 )
 
 var (
-	policyDNSConfPath = "/var/lib/netos/generated/policy-dns.json"
-	policyDNSUnit     = "netos-policy-dns.service"
-	policyDNSAddress  = fmt.Sprintf("127.0.0.1#%d", config.PolicyDNSHandlerPort)
+	policyDNSConfPath   = "/var/lib/netos/generated/policy-dns.json"
+	policyDNSUnit       = "netos-policy-dns.service"
+	policyDNSAddress    = fmt.Sprintf("127.0.0.1#%d", config.PolicyDNSHandlerPort)
+	policyDNSExecutable = "/usr/local/bin/netosd"
+	policyDNSProc       = "/proc"
 )
 
 // renderPolicyDNS describes the handler dnsmasq forwards to when kernel
@@ -146,6 +149,34 @@ func loadedPolicyDNS() string {
 	return strings.TrimSpace(string(data))
 }
 
+// A replaced netosd can leave its independent DNS worker running from the
+// unlinked executable. A matching config hash alone cannot detect that.
+func (d *Dnsmasq) policyDNSCurrentProcess(ctx context.Context) (bool, error) {
+	raw, err := d.Runner.Run(ctx, "systemctl", "show", "--property=MainPID", "--value", policyDNSUnit)
+	if err != nil {
+		return false, err
+	}
+	pid, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32)
+	if err != nil {
+		return false, fmt.Errorf("MainPID %s: %w", policyDNSUnit, err)
+	}
+	if pid == 0 {
+		return false, nil
+	}
+	current, err := os.Stat(policyDNSExecutable)
+	if err != nil {
+		return false, err
+	}
+	running, err := os.Stat(filepath.Join(policyDNSProc, strconv.FormatUint(pid, 10), "exe"))
+	if os.IsNotExist(err) {
+		return false, nil // exited between show and stat
+	}
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(current, running), nil
+}
+
 // applyPolicyDNS runs before dnsmasq points at the handler and returns once
 // the handler serves the new config. A changed config is reloaded in place
 // (SIGHUP): restarting would leave dnsmasq, which has no other server,
@@ -171,8 +202,15 @@ func (d *Dnsmasq) applyPolicyDNS(ctx context.Context, cfg *config.Config) (bool,
 		}
 	}
 	hash := policydns.ConfigHash(content)
+	current := false
+	if !unitChanged {
+		current, err = d.policyDNSCurrentProcess(ctx)
+		if err != nil {
+			return false, err
+		}
+	}
 	switch {
-	case unitChanged || !d.Systemd.IsActive(ctx, policyDNSUnit):
+	case !current:
 		if err := d.Systemd.Enable(ctx, policyDNSUnit); err != nil {
 			return false, err
 		}
@@ -205,6 +243,13 @@ func (d *Dnsmasq) policyDNSHealth(ctx context.Context, cfg *config.Config) error
 	}
 	if !d.Systemd.IsActive(ctx, policyDNSUnit) {
 		return fmt.Errorf("DNS-обработчик доменных политик не запущен")
+	}
+	current, err := d.policyDNSCurrentProcess(ctx)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return fmt.Errorf("DNS-обработчик доменных политик не запущен из установленного netosd")
 	}
 	content, err := renderPolicyDNS(cfg)
 	if err != nil {

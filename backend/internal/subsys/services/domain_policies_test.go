@@ -294,6 +294,33 @@ func TestChangedPolicyDomainsClearDnsmasqCache(t *testing.T) {
 	}
 }
 
+func TestPolicyHandlerRestartsAfterBinaryReplacement(t *testing.T) {
+	useProviderPaths(t)
+	r := newProviderRunner()
+	d := NewDnsmasq(r)
+	cfg := dnsDomainPolicyConfig("dnsmasq")
+	ctx := context.Background()
+	if err := d.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	old := policyDNSExecutable
+	defer func() { policyDNSExecutable = old }()
+	policyDNSExecutable = filepath.Join(t.TempDir(), "netosd")
+	if err := os.WriteFile(policyDNSExecutable, []byte("updated"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Health(ctx, cfg); err == nil {
+		t.Fatal("old executable considered healthy")
+	}
+	r.commands = nil
+	if err := d.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !hasCommand(r.commands, "systemctl restart "+policyDNSUnit) {
+		t.Fatalf("old executable kept running: %v", r.commands)
+	}
+}
+
 func TestPolicyHandlerReloadsInPlaceAndStopsAfterDnsmasq(t *testing.T) {
 	useProviderPaths(t)
 	r := newProviderRunner()

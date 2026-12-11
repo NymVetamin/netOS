@@ -47,6 +47,12 @@ func (r *providerRunner) Run(_ context.Context, name string, args ...string) (st
 	}
 	switch args[0] {
 	case "show":
+		if len(args) == 4 && args[1] == "--property=MainPID" {
+			if r.active[unit] {
+				return "17", nil
+			}
+			return "0", nil
+		}
 		if len(args) == 4 && args[2] == "--property=LoadState,ActiveState,UnitFileState" {
 			active := "inactive"
 			if r.active[unit] {

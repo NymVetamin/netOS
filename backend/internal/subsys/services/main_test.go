@@ -22,6 +22,14 @@ func TestMain(m *testing.M) {
 	dhcpArmorDir, dhcpArmorProfiles = filepath.Join(root, "apparmor.d"), filepath.Join(root, "apparmor-profiles")
 	dnsmasqConfPath, dnsmasqLeasePath = filepath.Join(root, "dnsmasq.conf"), filepath.Join(root, "dnsmasq.leases")
 	policyDNSConfPath = filepath.Join(root, "policy-dns.json")
+	policyDNSProc = filepath.Join(root, "proc")
+	policyDNSExecutable = filepath.Join(policyDNSProc, "17", "exe")
+	if err := os.MkdirAll(filepath.Dir(policyDNSExecutable), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(policyDNSExecutable, nil, 0o755); err != nil {
+		panic(err)
+	}
 	// The handler reports the config it loaded; tests have no handler.
 	policydns.StatusPath = filepath.Join(root, "policy-dns.loaded")
 	waitPolicyDNS = func(_ context.Context, hash string) error {
