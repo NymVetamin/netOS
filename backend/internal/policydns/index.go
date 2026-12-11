@@ -10,6 +10,7 @@ package policydns
 import (
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -58,7 +59,7 @@ type Index struct {
 }
 
 type matcher struct {
-	keyword string
+	keyword string // for an expression: a literal every match contains
 	re      *regexp.Regexp
 	list    int
 }
@@ -76,7 +77,12 @@ func Build(cfg Config) (*Index, []string, error) {
 		return nil, nil, err
 	}
 	var warnings []string
-	compiled := map[string]*regexp.Regexp{}
+	// Keywords and expressions are matched by scanning, so a rule shared by
+	// several policies is kept once, and an expression runs only when the
+	// name contains its required literal: geolocation-!cn alone has 151
+	// expressions, each ~1.5 µs, which every query would otherwise pay.
+	keywords, patterns := map[string]int{}, map[string]int{}
+	invalid := map[string]bool{}
 	for setIndex, p := range cfg.Policies {
 		ix.sets = append(ix.sets, p.Set)
 		for _, domain := range p.Domains {
@@ -90,22 +96,27 @@ func Build(cfg Config) (*Index, []string, error) {
 				case geodata.Suffix:
 					ix.add(ix.suffix, rule.Value, setIndex)
 				case geodata.Keyword:
-					ix.keywords = append(ix.keywords, matcher{keyword: rule.Value, list: ix.intern([]int{setIndex})})
+					ix.add(keywords, rule.Value, setIndex)
 				case geodata.Regexp:
-					re, ok := compiled[rule.Value]
-					if !ok {
-						re, err = regexp.Compile(rule.Value)
-						if err != nil {
+					if _, seen := patterns[rule.Value]; !seen && !invalid[rule.Value] {
+						if _, err := regexp.Compile(rule.Value); err != nil {
 							warnings = append(warnings, fmt.Sprintf("geosite:%s: выражение %q пропущено: %v", site, rule.Value, err))
+							invalid[rule.Value] = true
+							continue
 						}
-						compiled[rule.Value] = re
 					}
-					if re != nil {
-						ix.regexps = append(ix.regexps, matcher{re: re, list: ix.intern([]int{setIndex})})
+					if !invalid[rule.Value] {
+						ix.add(patterns, rule.Value, setIndex)
 					}
 				}
 			}
 		}
+	}
+	for keyword, list := range keywords {
+		ix.keywords = append(ix.keywords, matcher{keyword: keyword, list: list})
+	}
+	for pattern, list := range patterns {
+		ix.regexps = append(ix.regexps, matcher{re: regexp.MustCompile(pattern), keyword: requiredLiteral(pattern), list: list})
 	}
 	for _, rule := range cfg.Split {
 		ix.split[normalize(rule.Domain)] = rule.Upstreams
@@ -114,6 +125,35 @@ func Build(cfg Config) (*Index, []string, error) {
 }
 
 func normalize(name string) string { return strings.Trim(strings.ToLower(name), ".") }
+
+// requiredLiteral returns the longest literal at the top level of an
+// expression's concatenation: every match contains it. Names are lowercase,
+// so a case-folded literal is lowered. Empty when there is none.
+func requiredLiteral(expr string) string {
+	re, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil {
+		return ""
+	}
+	re = re.Simplify()
+	parts := []*syntax.Regexp{re}
+	if re.Op == syntax.OpConcat {
+		parts = re.Sub
+	}
+	best := ""
+	for _, part := range parts {
+		if part.Op != syntax.OpLiteral {
+			continue
+		}
+		literal := string(part.Rune)
+		if part.Flags&syntax.FoldCase != 0 {
+			literal = strings.ToLower(literal)
+		}
+		if len(literal) > len(best) {
+			best = literal
+		}
+	}
+	return best
+}
 
 // add records that name belongs to set. Lists are interned: a category's
 // thousands of names share one slice.
@@ -168,7 +208,7 @@ func (ix *Index) Sets(name string) []string {
 		}
 	}
 	for _, m := range ix.regexps {
-		if m.re.MatchString(name) {
+		if strings.Contains(name, m.keyword) && m.re.MatchString(name) {
 			collect(m.list)
 		}
 	}

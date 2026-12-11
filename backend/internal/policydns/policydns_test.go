@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -324,5 +325,43 @@ func TestRunReloadsInPlaceAndReportsLoadedConfig(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRegexpPrefilterKeepsMatches(t *testing.T) {
+	patterns := []string{
+		`^r+[0-9]+(---|\.)sn-(2x3|ni5|j5o)\w{5}\.googlevideo\.com$`,
+		`(^|\.)13mei[5-7]\.buzz$`,
+		`(^|\.)91porn\.(best|com|cool)$`,
+		`(^|\.)apiproxy-device-prod-nlb-.+\.amazonaws\.com$`,
+		`(?i)(^|\.)TRACKER[0-9]+\.example$`,
+		`^(a|b)[0-9]$`, // no top-level literal: always tested
+		`Upper\.case$`, // cannot match a lowercase name either way
+	}
+	var rules []string
+	for _, p := range patterns {
+		rules = append(rules, "regexp:"+p)
+	}
+	geodatatest.Install(t, map[string][]string{"mix": rules}, nil)
+	ix, warnings, err := Build(Config{Policies: []Policy{{Set: "s", Sites: []string{"mix"}}}})
+	if err != nil || len(warnings) != 0 {
+		t.Fatal(err, warnings)
+	}
+	names := []string{
+		"r7---sn-2x3abcde.googlevideo.com", "rr12.sn-ni5qwert.googlevideo.com", "r7---sn-zzzabcde.googlevideo.com",
+		"13mei6.buzz", "x.13mei7.buzz", "13mei8.buzz", "91porn.cool", "a.91porn.best", "91porn.org",
+		"apiproxy-device-prod-nlb-abc.us-east-1.amazonaws.com", "tracker42.example", "x.tracker7.example",
+		"a7", "c7", "upper.case", "unrelated.example.net",
+	}
+	for _, name := range names {
+		brute := false
+		for _, p := range patterns {
+			if regexp.MustCompile(p).MatchString(name) {
+				brute = true
+			}
+		}
+		if got := len(ix.Sets(name)) > 0; got != brute {
+			t.Errorf("%s: prefiltered=%v, full scan=%v", name, got, brute)
+		}
 	}
 }
