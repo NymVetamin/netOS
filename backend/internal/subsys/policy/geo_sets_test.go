@@ -144,6 +144,28 @@ func TestGeoSetReplacedByListOfSameLength(t *testing.T) {
 	}
 }
 
+func TestUnchangedApplySavesNoSet(t *testing.T) {
+	geodatatest.Install(t, nil, map[string][]string{"ru": {"5.8.0.0/16", "31.13.0.0/16"}})
+	ctx := context.Background()
+	r := newPolicyRunner()
+	s := New(r, t.TempDir())
+	cfg := geoPolicyConfig("geoip:ru", "example.com")
+	cfg.Firewall.IPSets = []config.FirewallIPSet{{ID: "deny", Name: "Deny", Entries: []string{"192.0.2.1"}}}
+	if err := s.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	r.commands = nil
+	if err := s.Apply(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range r.commands {
+		// geoip:us alone would be a dump of 130 thousand lines.
+		if strings.HasPrefix(command, "ipset save") {
+			t.Fatalf("unchanged apply dumped a set: %v", r.commands)
+		}
+	}
+}
+
 func TestStaticOptionsGrowForLargeGeoIP(t *testing.T) {
 	item := ownedSet{Entries: make([]string, 131_615)}
 	if got := strings.Join(staticOptions(item), " "); got != "hash:net family inet maxelem 262144" {

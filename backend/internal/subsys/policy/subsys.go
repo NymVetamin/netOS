@@ -429,11 +429,12 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
+	// Sets are saved for rollback just before they change: a large geoip set
+	// is hundreds of thousands of lines, and most applies change no set.
 	saved := map[string]string{}
-	for _, item := range desired {
-		name := item.Name
-		if !live[name] || !ownedNames[name] {
-			continue
+	save := func(name string) error {
+		if _, done := saved[name]; done || !live[name] || !ownedNames[name] {
+			return nil
 		}
 		data, err := s.Runner.Run(ctx, "ipset", "save", name)
 		if err != nil {
@@ -443,6 +444,7 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 			data += "\n"
 		}
 		saved[name] = data
+		return nil
 	}
 	mutated := map[string]bool{}
 	flushed := map[string]bool{}
@@ -512,6 +514,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 				}
 				mutated[item.Name] = true
 			}
+			if err := save(item.Name); err != nil {
+				return rollback(err)
+			}
 			if err := s.replaceStaticMembers(ctx, item); err != nil {
 				return rollback(err)
 			}
@@ -527,6 +532,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 				if ownedByName[item.Name].Definition != item.Definition {
 					// Firewall still references this set. Only the learned addresses
 					// belong to the previous domain definition, not its kernel identity.
+					if err := save(item.Name); err != nil {
+						return rollback(err)
+					}
 					mutated[item.Name] = true
 					flushed[item.Name] = true
 					if _, err := s.Runner.Run(ctx, "ipset", "flush", item.Name); err != nil {
@@ -534,6 +542,9 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 					}
 				}
 				continue
+			}
+			if err := save(item.Name); err != nil {
+				return rollback(err)
 			}
 			if _, err := s.Runner.Run(ctx, "ipset", "destroy", item.Name); err != nil {
 				return rollback(err)
