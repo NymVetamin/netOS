@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,11 @@ type Adder interface {
 	Add(set string, ip netip.Addr, timeout uint32) error
 }
 
+type PolicySets interface {
+	Adder
+	Flush(set string) error
+}
+
 type state struct {
 	cfg   Config
 	index *Index
@@ -47,8 +53,11 @@ type state struct {
 
 type Server struct {
 	state atomic.Pointer[state]
-	add   Adder
-	slots chan struct{}
+	// Serializes the final set writes with clearing and publishing new rules.
+	// Waiting for an upstream never holds this lock.
+	cutover sync.RWMutex
+	add     Adder
+	slots   chan struct{}
 
 	logMu   sync.Mutex
 	lastLog time.Time
@@ -75,6 +84,10 @@ func load(path string) (*state, string, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, "", fmt.Errorf("%s: %w", path, err)
 	}
+	for _, policy := range cfg.Policies {
+		slices.Sort(policy.Domains)
+		slices.Sort(policy.Sites)
+	}
 	index, warnings, err := Build(cfg)
 	if err != nil {
 		return nil, "", err
@@ -89,7 +102,7 @@ func load(path string) (*state, string, error) {
 // the sockets stay open, so dnsmasq never finds the handler missing. A config
 // that fails to load leaves the previous one serving, and its hash is not
 // reported.
-func Run(ctx context.Context, path string, add Adder, reload <-chan os.Signal) error {
+func Run(ctx context.Context, path string, add PolicySets, reload <-chan os.Signal) error {
 	initial, hash, err := load(path)
 	if err != nil {
 		return err
@@ -111,10 +124,39 @@ func Run(ctx context.Context, path string, add Adder, reload <-chan os.Signal) e
 				log.Printf("адрес прослушивания меняется только перезапуском")
 				continue
 			}
-			s.state.Store(next)
+			if err := s.replace(next, add); err != nil {
+				log.Printf("конфигурация не применена: %v", err)
+				continue
+			}
 			writeStatus(hash)
 		}
 	}
+}
+
+func (s *Server) replace(next *state, sets PolicySets) error {
+	prev := s.state.Load()
+	bySet := make(map[string]Policy, len(prev.cfg.Policies))
+	for _, p := range prev.cfg.Policies {
+		bySet[p.Set] = p
+	}
+	s.cutover.Lock()
+	defer s.cutover.Unlock()
+	for _, p := range next.cfg.Policies {
+		old, reused := bySet[p.Set]
+		if !reused {
+			continue
+		}
+		if slices.Equal(old.Domains, p.Domains) && slices.Equal(old.Sites, p.Sites) && (len(p.Sites) == 0 || prev.cfg.Data == next.cfg.Data) {
+			continue
+		}
+		// Apply prepared this set earlier; replies served by the old index
+		// between that flush and this reload may have filled it again.
+		if err := sets.Flush(p.Set); err != nil {
+			return fmt.Errorf("очистка %s: %w", p.Set, err)
+		}
+	}
+	s.state.Store(next)
+	return nil
 }
 
 func writeStatus(hash string) {
@@ -214,9 +256,23 @@ func (s *Server) Handle(query []byte, tcp bool) []byte {
 	if err != nil {
 		return nil
 	}
-	st := s.state.Load()
 	name := question.Name.String()
-	reply, err := s.forward(query, header.ID, st.index.Upstreams(name, st.cfg.Upstreams), tcp)
+	for attempt := 0; attempt < 2; attempt++ {
+		st := s.state.Load()
+		reply, err := s.forward(query, header.ID, st.index.Upstreams(name, st.cfg.Upstreams), tcp)
+		s.cutover.RLock()
+		if st == s.state.Load() {
+			reply = s.complete(st, name, header, question, reply, err)
+			s.cutover.RUnlock()
+			return reply
+		}
+		s.cutover.RUnlock()
+		// Split DNS may also have changed: ask the current upstream anew.
+	}
+	return serverFailure(header, question)
+}
+
+func (s *Server) complete(st *state, name string, header dnsmessage.Header, question dnsmessage.Question, reply []byte, err error) []byte {
 	if err != nil {
 		s.logf("%s: %v", name, err)
 		return serverFailure(header, question)

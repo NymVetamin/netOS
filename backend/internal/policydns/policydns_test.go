@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -79,6 +80,13 @@ func TestIndexSplitPicksLongestRule(t *testing.T) {
 type recordingAdder struct {
 	mu    sync.Mutex
 	added []string
+}
+
+func (r *recordingAdder) Flush(set string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.added = slices.DeleteFunc(r.added, func(entry string) bool { return strings.HasPrefix(entry, set+" ") })
+	return nil
 }
 
 func (r *recordingAdder) Add(set string, ip netip.Addr, timeout uint32) error {
@@ -213,6 +221,61 @@ func TestResolverFailoverRespectsNegativeAnswersAndSplit(t *testing.T) {
 				t.Fatalf("tcp=%v got %+v (%v), want %v", tcp, h, err, tc.want)
 			}
 		}
+	}
+}
+
+func TestReloadDropsLateAnswerAndRetriesThroughNewSplit(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	slow := testResolver(t, func() dnsmessage.RCode {
+		close(started)
+		<-release
+		return dnsmessage.RCodeSuccess
+	})
+	old := Config{Upstreams: []string{slow}, Policies: []Policy{{Set: "p", Domains: []string{"old.test"}}}}
+	index, _, err := Build(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sets := &recordingAdder{added: []string{"p 192.0.2.1", "other 192.0.2.2"}}
+	s := NewServer(old, index, sets)
+	q := query(t, "old.test.", 42)
+	result := make(chan []byte, 1)
+	go func() { result <- s.Handle(q, false) }()
+	<-started
+	newResolver := testResolver(t, func() dnsmessage.RCode { return dnsmessage.RCodeNameError })
+	next := Config{Split: []Split{{Domain: "old.test", Upstreams: []string{newResolver}}}, Policies: []Policy{{Set: "p", Domains: []string{"new.test"}}}}
+	nextIndex, _, err := Build(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.replace(&state{cfg: next, index: nextIndex}, sets)
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parser dnsmessage.Parser
+	h, err := parser.Start(<-result)
+	if err != nil || h.RCode != dnsmessage.RCodeNameError || !slices.Equal(sets.added, []string{"other 192.0.2.2"}) {
+		t.Fatalf("reply=%+v err=%v sets=%v", h, err, sets.added)
+	}
+}
+
+type unavailableFlush struct{ recordingAdder }
+
+func (*unavailableFlush) Flush(string) error { return errors.New("set unavailable") }
+
+func TestReloadKeepsServingOldIndexOnFlushFailure(t *testing.T) {
+	old := Config{Data: "v1", Policies: []Policy{{Set: "p", Sites: []string{"video"}}}}
+	next := old
+	next.Data = "v2"
+	sets := &unavailableFlush{}
+	s := NewServer(old, nil, sets)
+	previous := s.state.Load()
+	if err := s.replace(&state{cfg: next}, sets); err == nil || s.state.Load() != previous {
+		t.Fatal("accepted new geodata without clearing the reused set")
+	}
+	if err := s.replace(&state{cfg: old}, sets); err != nil {
+		t.Fatalf("unchanged geodata required a flush: %v", err)
 	}
 }
 
