@@ -96,6 +96,16 @@ func (r *recordingAdder) Add(set string, ip netip.Addr, timeout uint32) error {
 	return nil
 }
 
+// take returns and clears the record; tests that serve over sockets need the
+// lock, since the race detector does not see ordering through the network.
+func (r *recordingAdder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	added := r.added
+	r.added = nil
+	return added
+}
+
 // fakeResolver answers every A query with 192.0.2.10 behind a CNAME, over UDP
 // and TCP on one port.
 func fakeResolver(t testing.TB) string {
@@ -401,10 +411,10 @@ func TestRunReloadsInPlaceAndReportsLoadedConfig(t *testing.T) {
 	second := write("example.org")
 	reload <- syscall.SIGHUP
 	waitStatus(ConfigHash(second))
-	adder.added = nil
+	adder.take()
 	ask("example.org.")
-	if !reflect.DeepEqual(adder.added, []string{"s 192.0.2.10"}) {
-		t.Fatalf("reloaded policy not applied: %v", adder.added)
+	if got := adder.take(); !reflect.DeepEqual(got, []string{"s 192.0.2.10"}) {
+		t.Fatalf("reloaded policy not applied: %v", got)
 	}
 
 	// A broken config keeps the previous one serving and is not reported.
@@ -414,10 +424,10 @@ func TestRunReloadsInPlaceAndReportsLoadedConfig(t *testing.T) {
 	reload <- syscall.SIGHUP
 	time.Sleep(100 * time.Millisecond)
 	waitStatus(ConfigHash(second))
-	adder.added = nil
+	adder.take()
 	ask("example.org.")
-	if len(adder.added) != 1 {
-		t.Fatalf("previous config dropped after a failed reload: %v", adder.added)
+	if got := adder.take(); len(got) != 1 {
+		t.Fatalf("previous config dropped after a failed reload: %v", got)
 	}
 	cancel()
 	if err := <-done; err != nil {
