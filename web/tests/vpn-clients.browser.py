@@ -156,7 +156,7 @@ async def scenario(browser, mode):
         await page.goto("https://netos-ui.test/#channels")
         row=page.locator('[data-channel-id="wg-exit-srv"]')
         await expect(row).to_be_visible()
-        await expect(row.get_by_text("Выход через клиента WG-сервера",exact=False)).to_be_visible()
+        await expect(row.get_by_text("Канал через клиента WireGuard на интерфейсе wg-srv1. Ключи и подключение настраиваются в разделе «VPN-доступ».",exact=True)).to_be_visible()
         await expect(row.get_by_label("Приватный ключ WireGuard",exact=True)).to_have_count(0)
         await expect(row.get_by_label("NAT канала Телефон",exact=True)).to_be_checked()
         await expect(row.get_by_role("button",name="Удалить",exact=True)).to_have_count(0)
