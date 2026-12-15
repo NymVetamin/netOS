@@ -659,6 +659,11 @@ func (m *Manager) install(ctx context.Context, version string, force bool, backu
 		}
 	}
 
+	packages := system.Packages{OwnershipDir: m.sys(system.PackageOwnershipDir), R: componentRestoreRunner{m}}
+	if err := packages.RecoverPackageCapture(ctx); err != nil {
+		return fmt.Errorf("учёт пакетов перед установкой: %w", err)
+	}
+
 	var env []string
 	env = append(env, "NETOS_VERSION="+resolvedVersion)
 	if fromSource {

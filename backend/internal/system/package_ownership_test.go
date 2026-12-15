@@ -84,6 +84,7 @@ func TestPendingPackageTransactionBlocksAnotherInstall(t *testing.T) {
 	booted := time.Now().Add(-time.Hour)
 	for name, marker := range map[string]string{
 		"empty marker after boot": "",
+		"damaged old marker":      "boot-old invalid\n",
 		"live process":            fmt.Sprintf("boot-a %d\n", 4242),
 		"this process":            fmt.Sprintf("boot-a %d\n", os.Getpid()),
 	} {
@@ -101,6 +102,56 @@ func TestPendingPackageTransactionBlocksAnotherInstall(t *testing.T) {
 				t.Fatalf("live marker changed: %q", data)
 			}
 		})
+	}
+}
+
+func TestRecoverPackageCaptureRetriesWithoutStartingAPT(t *testing.T) {
+	fakeProc(t, "boot-current", time.Now().Add(-time.Hour))
+	dir := t.TempDir()
+	for file, data := range map[string]string{
+		"initial.txt": "original-reinstalled\n", "owned.txt": "previous\n",
+		"pending": "boot-old 77\n", "pending-before.txt": "base:amd64\nforeign\n",
+		"before.txt": "base:amd64\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &ownershipRunner{after: true}
+	p := Packages{R: r, OwnershipDir: dir}
+	lock, err := os.OpenFile(filepath.Join(dir, "capture.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := TryLockFile(lock); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	err = p.RecoverPackageCapture(ctx)
+	lock.Close()
+	if err == nil {
+		t.Fatal("parallel recovery was not blocked")
+	}
+	r.inventoryFails = true
+	if err := p.RecoverPackageCapture(ctx); err == nil || !strings.Contains(err.Error(), "dpkg-query failed") {
+		t.Fatalf("inventory failure ignored: %v", err)
+	}
+	r.inventoryFails = false
+	if err := p.RecoverPackageCapture(ctx); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := os.ReadFile(filepath.Join(dir, "owned.txt"))
+	if err != nil || string(owned) != "libnew:amd64\nprevious\nunbound\n" {
+		t.Fatalf("wrong package ownership: %q, %v", owned, err)
+	}
+	for _, file := range []string{"pending", "pending-before.txt", "before.txt"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+			t.Fatalf("retained %s", file)
+		}
+	}
+	r.inventoryFails = true
+	if err := p.RecoverPackageCapture(ctx); err != nil {
+		t.Fatalf("unnecessary inventory on retry: %v", err)
 	}
 }
 

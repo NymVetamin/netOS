@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/netos-router/netos/internal/system"
 )
 
 func (m *Manager) lockMaintenance() (func(), error) {
@@ -15,7 +17,7 @@ func (m *Manager) lockMaintenance() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := tryMaintenanceLock(file); err != nil {
+	if err := system.TryLockFile(file); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("операция обслуживания уже выполняется или блокировка недоступна: %w", err)
 	}

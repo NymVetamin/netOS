@@ -61,19 +61,58 @@ func WritePackageNames(path string, names map[string]bool) error {
 	return WriteFileAtomic(path, []byte(strings.Join(list, "\n")+"\n"), 0600)
 }
 
-// A missing marker identifies an old installation, for which ownership cannot
-// safely be inferred from the current package catalog alone.
+// RecoverPackageCapture завершает только прерванный учёт. Собственный
+// снимок перед установкой сделает install.sh.
+func (p *Packages) RecoverPackageCapture(ctx context.Context) error {
+	if p.OwnershipDir == "" {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(p.OwnershipDir, "pending")); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err := p.preparePackageCapture(ctx, true)
+	return err
+}
+
 func (p *Packages) beginPackageCapture(ctx context.Context) (func() error, error) {
+	return p.preparePackageCapture(ctx, false)
+}
+
+func (p *Packages) preparePackageCapture(ctx context.Context, recoverOnly bool) (func() error, error) {
 	dir := p.OwnershipDir
 	if dir == "" {
 		return func() error { return nil }, nil
 	}
 	initial, err := ReadPackageNames(filepath.Join(dir, "initial.txt"))
-	if os.IsNotExist(err) {
+	// Without the initial snapshot a legacy installation cannot claim packages.
+	if os.IsNotExist(err) && !recoverOnly {
 		return func() error { return nil }, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	// CLI и демон могут одновременно обнаружить один брошенный маркер.
+	// Сериализуем чтение owned и смену маркера, но не саму работу APT.
+	lock, err := os.OpenFile(filepath.Join(dir, "capture.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if err := TryLockFile(lock); err != nil {
+		return nil, fmt.Errorf("учёт пакетов уже выполняется или блокировка недоступна: %w", err)
+	}
+	pending := filepath.Join(dir, "pending")
+	stale, installer, err := pendingStale(pending)
+	if os.IsNotExist(err) {
+		if recoverOnly {
+			return nil, nil
+		}
+	} else if err != nil {
+		return nil, err
+	} else if !stale {
+		return nil, fmt.Errorf("учёт предыдущей установки пакетов не завершён: %s", pending)
 	}
 	owned, err := ReadPackageNames(filepath.Join(dir, "owned.txt"))
 	if os.IsNotExist(err) {
@@ -85,23 +124,16 @@ func (p *Packages) beginPackageCapture(ctx context.Context) (func() error, error
 	if err != nil {
 		return nil, err
 	}
-	pending := filepath.Join(dir, "pending")
-	pendingBefore := filepath.Join(dir, "pending-before.txt")
-	f, err := os.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if os.IsExist(err) {
-		// Операция, оборванная потерей питания или гибелью netosd, иначе
-		// запрещала бы любую установку пакетов навсегда.
-		stale, installer, staleErr := pendingStale(pending)
-		if staleErr != nil {
-			return nil, staleErr
-		}
-		if stale {
-			if err := finishStaleCapture(dir, installer, before, initial, owned); err != nil {
-				return nil, fmt.Errorf("завершение учёта прерванной установки пакетов: %w", err)
-			}
-			f, err = os.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if stale {
+		if err := finishStaleCapture(dir, installer, before, initial, owned); err != nil {
+			return nil, fmt.Errorf("завершение учёта прерванной установки пакетов: %w", err)
 		}
 	}
+	if recoverOnly {
+		return nil, nil
+	}
+	pendingBefore := filepath.Join(dir, "pending-before.txt")
+	f, err := os.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("учёт предыдущей установки пакетов не завершён: %w", err)
 	}
@@ -161,16 +193,16 @@ func pendingStale(path string) (stale, installer bool, err error) {
 		return false, false, err
 	}
 	if fields := strings.Fields(string(data)); len(fields) == 2 {
+		pid, err := strconv.Atoi(fields[1])
+		if err != nil || pid <= 0 {
+			return false, false, nil
+		}
 		boot := bootID()
 		if boot == "" {
 			return false, false, nil
 		}
 		if fields[0] != boot {
 			return true, false, nil
-		}
-		pid, err := strconv.Atoi(fields[1])
-		if err != nil || pid <= 0 {
-			return false, false, nil
 		}
 		if pid == os.Getpid() {
 			return false, false, nil // идёт в этом же процессе
