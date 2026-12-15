@@ -1058,10 +1058,15 @@ func (b *builder) reducedPathMSS(cfg *config.Config) {
 	for _, zone := range cfg.Firewall.Zones {
 		clampZone[zone.Name] = zone.MSSClamp
 	}
-	var links []string
+	clamp := func(iface string, mss int) {
+		const rule = " %s -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss %d:65535 -j TCPMSS --set-mss %d"
+		args := []any{iface, mss + 1, mss}
+		b.line("-A FORWARD -o"+rule, args...)
+		b.line("-A FORWARD -i"+rule, args...)
+	}
 	for _, wan := range cfg.WANs {
 		if wan.Enabled && (wan.Proto == "pppoe" || wan.Proto == "l2tp") && clampZone["wan"] {
-			links = append(links, wanInterface(cfg, wan))
+			clamp(wanInterface(cfg, wan), safeMSS)
 		}
 	}
 	for _, ch := range cfg.Channels {
@@ -1070,7 +1075,22 @@ func (b *builder) reducedPathMSS(cfg *config.Config) {
 			zone = "vpn"
 		}
 		if ch.Enabled && clampZone[zone] && (ch.Type == "wireguard" || ch.Type == "openconnect" || ch.Type == "xray" || ch.Type == "l2tp" || ch.Type == "ikev2") {
-			links = append(links, channelInterface(ch))
+			mss := safeMSS
+			if ch.Type == "l2tp" {
+				// PPP sets both MTU and MRU. A returning SYN-ACK exits via
+				// the LAN, so its egress PMTU alone misses the PPP limit.
+				var mtu int
+				switch v := ch.Config["mtu"].(type) {
+				case float64: // JSON
+					mtu = int(v)
+				case int:
+					mtu = v
+				}
+				if mtu >= 576 {
+					mss = min(mss, mtu-40) // IPv4 and TCP headers
+				}
+			}
+			clamp(channelInterface(ch), mss)
 		}
 	}
 	// IKEv2 road-warrior traffic enters through an XFRM server interface.
@@ -1078,13 +1098,7 @@ func (b *builder) reducedPathMSS(cfg *config.Config) {
 	// path, so PMTU-only clamping can leave TLS responses blackholed.
 	for _, server := range cfg.VPNServers {
 		if server.Enabled && server.Type == "ikev2" && clampZone["vpn"] {
-			links = append(links, serverInterface(server))
-		}
-	}
-	for _, iface := range links {
-		for _, direction := range []string{"-o", "-i"} {
-			b.line("-A FORWARD %s %s -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss %d:65535 -j TCPMSS --set-mss %d",
-				direction, iface, safeMSS+1, safeMSS)
+			clamp(serverInterface(server), safeMSS)
 		}
 	}
 }
