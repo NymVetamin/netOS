@@ -874,6 +874,12 @@ func renderPassive(iface config.Interface, suppressIPv6 bool, dns ...string) str
 	return b.String()
 }
 
+// ResetUplinkProfile удерживает физический аплинк до заводского Apply,
+// не перенося DNS и адреса из сбрасываемой конфигурации.
+func ResetUplinkProfile(device string) []byte {
+	return []byte(renderPassive(config.Interface{Name: device, Enabled: true}, true))
+}
+
 // passiveFiles собирает описания для режима прямого управления.
 func passiveFiles(cfg *config.Config) map[string]string {
 	dns := staticWANDNS(cfg)

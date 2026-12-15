@@ -798,12 +798,21 @@ func (m *Manager) reset(ctx context.Context, yes, withBackup, noBackup bool) err
 			return fmt.Errorf("удаление %s: %w", path, err)
 		}
 	}
+	// Без профиля даже до первого Apply networkd успевает выбрать
+	// дистрибутивный DHCP и снять адрес текущего SSH-соединения.
+	uplinkProfile := m.sys("/etc/systemd/network/05-netos-" + uplink.device + ".network")
 	for _, pattern := range []string{
 		m.sys("/etc/systemd/network/05-netos-*"),
 		m.sys("/etc/systemd/system/netos-*.service.d"),
 	} {
 		matches, _ := filepath.Glob(pattern)
 		for _, path := range matches {
+			if uplink.device != "" && path == uplinkProfile {
+				if _, err := system.WriteFileAtomicIfChanged(path, netconf.ResetUplinkProfile(uplink.device), 0o644); err != nil {
+					return m.recoverReset(fmt.Errorf("сохранение профиля аплинка при сбросе: %w", err))
+				}
+				continue
+			}
 			if err := os.RemoveAll(path); err != nil {
 				_ = m.run(ctx, "systemctl", "start", "netosd")
 				return fmt.Errorf("удаление %s: %w", path, err)

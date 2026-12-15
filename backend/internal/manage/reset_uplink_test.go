@@ -34,6 +34,16 @@ func TestResetRetainsPhysicalUplinkForFactoryDetection(t *testing.T) {
 		return "", nil
 	}
 	addressPresent, defaultPresent, routeProtected := true, true, false
+	profile := m.sys("/etc/systemd/network/05-netos-eth0.network")
+	other := m.sys("/etc/systemd/network/05-netos-eth1.network")
+	if err := os.MkdirAll(filepath.Dir(profile), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{profile, other} {
+		if err := os.WriteFile(path, []byte("[Network]\nDHCP=yes\nDNS=192.0.2.53\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	deleted := map[string]bool{}
 	started := false
 	m.Run = func(_ context.Context, c command) error {
@@ -47,6 +57,21 @@ func TestResetRetainsPhysicalUplinkForFactoryDetection(t *testing.T) {
 			addressPresent = false
 		case "systemctl enable --now netosd":
 			started = true
+			data, err := os.ReadFile(profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range []string{"Name=eth0", "DHCP=no", "KeepConfiguration=yes", "ActivationPolicy=up"} {
+				if !strings.Contains(string(data), "\n"+line+"\n") {
+					t.Errorf("missing %s before factory startup", line)
+				}
+			}
+			if strings.Contains(string(data), "DNS=") || strings.Contains(string(data), "DHCP=yes") {
+				t.Error("old uplink settings survived reset")
+			}
+			if _, err := os.Stat(other); !os.IsNotExist(err) {
+				t.Error("old secondary profile survived reset")
+			}
 			if !addressPresent || !defaultPresent {
 				t.Error("factory detection lost the management uplink")
 			}
@@ -61,6 +86,43 @@ func TestResetRetainsPhysicalUplinkForFactoryDetection(t *testing.T) {
 	}
 	if !started || !deleted["ip -4 addr del 198.18.0.2/24 dev eth1"] || !deleted["ip -4 addr del 192.0.2.11/24 dev eth0"] {
 		t.Fatalf("incomplete reset: started=%v deleted=%v", started, deleted)
+	}
+}
+
+func TestResetProfileFailureKeepsState(t *testing.T) {
+	m, _ := testManager()
+	sandbox(t, m)
+	for _, path := range []string{m.StateDir, m.sys("/sys/class/net/eth0/device"), m.sys("/etc/systemd/network/05-netos-eth0.network")} {
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := filepath.Join(m.StateDir, "previous")
+	if err := os.WriteFile(state, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.Output = func(_ context.Context, name string, args ...string) (string, error) {
+		switch name + " " + strings.Join(args, " ") {
+		case "ip -4 route show default":
+			return "default via 192.0.2.1 dev eth0", nil
+		case "ip -o -4 addr show dev eth0":
+			return "2: eth0 inet 192.0.2.10/24", nil
+		}
+		return "", nil
+	}
+	restarted := false
+	m.Run = func(_ context.Context, c command) error {
+		if c.name == "systemctl" && strings.Join(c.args, " ") == "start netosd" {
+			restarted = true
+		}
+		return nil
+	}
+	err := m.Execute(context.Background(), []string{"reset", "-y", "--no-backup"})
+	if err == nil || !strings.Contains(err.Error(), "профиля аплинка") || !restarted {
+		t.Fatalf("expected profile failure and recovery, got %v, restart=%v", err, restarted)
+	}
+	if data, err := os.ReadFile(state); err != nil || string(data) != "keep" {
+		t.Fatal("previous state lost")
 	}
 }
 
