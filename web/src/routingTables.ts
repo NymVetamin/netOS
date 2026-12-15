@@ -63,7 +63,7 @@ export function automaticTables(names: string[], tables: {name: string; number: 
   }
   return visible.map(name => {
     const channel = byName.get(name);
-    if (channel) return { name, number: String(1000 + channel.index), owner: `Интернет-канал: ${channel.name} (${channel.type})` };
+    if (channel) return { name, number: String(1000 + channel.index), owner: `Канал: ${channel.name} (${channel.type})` };
     return { name, number: /^\d+$/.test(name) ? name : "—", owner: "Таблица ОС" };
   });
 }

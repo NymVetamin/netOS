@@ -84,7 +84,7 @@ export function Icon({ name, className }: { name: IconName; className?: string }
 export const CARD_ICONS: Record<string, IconName> = {
   "Пользователи панели": "users",
   "Добавить устройство по MAC": "monitor-smartphone",
-  "Каналы выхода": "arrow-right-left",
+  "Каналы": "arrow-right-left",
   "Политики": "signpost",
   "Сетевые сегменты": "network",
   "Аплинки и VPN-каналы": "globe",

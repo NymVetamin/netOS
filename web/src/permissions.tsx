@@ -5,7 +5,7 @@ import type { Session } from "./api";
 export const PermissionContext = createContext<Session | null>(null);
 export const PANEL_SECTIONS: Record<string, string> = {
   dashboard: "Сводка", map: "Карта сети", clients: "Клиенты", network: "Сеть",
-  routing: "Маршрутизация", channels: "Интернет-каналы", "vpn-servers": "VPN-доступ",
+  routing: "Маршрутизация", channels: "Каналы и политики", "vpn-servers": "VPN-доступ",
   wifi: "Wi-Fi", traffic: "Скорость и QoS", firewall: "Защита сети", services: "Сетевые службы",
   components: "Компоненты", storage: "Диски и файлы", system: "Система", history: "История", diagnostics: "Диагностика",
 };

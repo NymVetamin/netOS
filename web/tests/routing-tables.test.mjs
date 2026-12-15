@@ -46,7 +46,7 @@ test("channel labels and configured tables do not create draft tables", () => {
   const names = ["netos-ch1", "1001", "office", "101", "main", "4000", "constructor"];
   const rows = automaticTables(names, config.routing.tables, config.channels);
   assert.deepEqual(Array.from(rows, row => row.name), ["netos-ch1", "1001", "4000", "constructor"]);
-  assert.equal(rows[0].owner,"Интернет-канал: VPN (xray)");
+  assert.equal(rows[0].owner,"Канал: VPN (xray)");
   assert.equal(rows[1].number,"1001");
   assert.equal(rows[2].owner,"Таблица ОС");
   assert.equal(rows[3].number,"—");
@@ -62,10 +62,10 @@ test("automatic table owners follow configuration changes and first matching cha
   ];
   const rows = automaticTables(names, [{name: "netos-ch4", number: 1002}], channels);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].owner, "Интернет-канал: First (xray)");
+  assert.equal(rows[0].owner, "Канал: First (xray)");
   const changed = automaticTables(names, [], channels.slice(2));
   assert.equal(changed.length, 3);
-  assert.equal(changed[1].owner, "Интернет-канал: Second (wireguard)");
+  assert.equal(changed[1].owner, "Канал: Second (wireguard)");
   assert.equal(changed[2].owner, "Таблица ОС");
   assert.equal(automaticTables([], [], channels).length, 0);
 });

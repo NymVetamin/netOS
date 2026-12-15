@@ -57,7 +57,7 @@ const NAV: { group: string; items: { id: PageID; label: string; icon: IconName }
     items: [
       { id: "network", label: "Сеть", icon: "network" },
       { id: "routing", label: "Маршрутизация", icon: "route" },
-      { id: "channels", label: "Интернет-каналы", icon: "globe" },
+      { id: "channels", label: "Каналы и политики", icon: "arrow-right-left" },
       { id: "vpn-servers", label: "VPN-доступ", icon: "shield-check" },
       { id: "wifi", label: "Wi-Fi", icon: "wifi" },
       { id: "traffic", label: "Скорость и QoS", icon: "gauge" },

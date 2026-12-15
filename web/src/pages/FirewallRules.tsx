@@ -7,9 +7,9 @@ import { Badge, Switch, Row } from "../ui";
 
 function origin(comment: string, sources: Record<string,string>): [string,string] | null {
  if (comment.startsWith("NAT аплинка")) return ["Аплинк → NAT", "network"];
- if (comment.startsWith("NAT канала")) return ["Интернет-канал → NAT", "channels"];
- if (comment.startsWith("транзит из канала")) return ["Интернет-канал → Выход для другого роутера", "channels"];
- if (comment.startsWith("выход через клиента")) return ["VPN → Клиент как интернет-канал", "vpn-servers"];
+ if (comment.startsWith("NAT канала")) return ["Каналы и политики → NAT", "channels"];
+ if (comment.startsWith("транзит из канала")) return ["Каналы и политики → Транзит из туннеля", "channels"];
+ if (comment.startsWith("выход через клиента")) return ["VPN-доступ → Использовать как канал", "vpn-servers"];
  if (comment.startsWith("ACME")) return ["Система → Сертификат панели", "system"];
  if (/samba|SMB|обнаружение Windows/i.test(comment)) return ["Диски и файлы → Файловый сервер", "storage"];
  if (/DNS/i.test(comment)) return ["Сетевые службы → DNS", "services?tab=dns"];
@@ -120,7 +120,7 @@ export function AutomaticRuleRow({rule,config}:{rule:any;config:any}) {
 export function AutomaticNATRow({rule,config,destination,owner}:{rule:any;config:any;destination:boolean;owner?:NATOwner}) {
  const {value,target}=describe(rule.line,config);
  const title=rule.comment || actions[target] || "Трансляция адресов";
- const source=owner === "network" ? ["Аплинк → NAT","network"] : owner === "channels" ? ["Интернет-канал → NAT","channels"] : origin(rule.comment,{});
+ const source=owner === "network" ? ["Аплинк → NAT","network"] : owner === "channels" ? ["Каналы и политики → NAT","channels"] : origin(rule.comment,{});
  return <Row className="automatic-rule automatic-nat" title={rule.line} cells={[
   <><strong>{title}</strong><div><small className="faint">{source?.[1] ? <SectionLink section={source[1]}>{source[0]}</SectionLink> : source?.[0] || "Сформировано netOS из настроек сети"}</small></div></>,
   <span className="mono">{interfaceDisplay(config,value(destination ? "-i" : "-o")) || "любой"}</span>,

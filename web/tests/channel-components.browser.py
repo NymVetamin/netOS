@@ -58,7 +58,7 @@ async def scenario(browser, mode):
     await page.add_init_script(OPEN_ROWS)
     await page.route("**/*", route_request)
     await page.goto("http://netos-ui.test/#channels")
-    await expect(page.get_by_role("heading", name="Интернет-каналы", exact=True)).to_be_visible()
+    await expect(page.get_by_role("heading", name="Каналы и политики", exact=True)).to_be_visible()
     toggle = page.get_by_role("checkbox", name="Использовать", exact=True).first
     await expect(page.locator('input[value="Poland"]')).to_be_visible()
     add = page.locator("details.addmenu > summary")

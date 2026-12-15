@@ -48,7 +48,7 @@ async def scenario(browser, mode):
         await expect(page.get_by_text("Действующие таблицы недоступны",exact=True)).to_be_visible()
     else:
         tables = page.get_by_role("table",name="Автоматические таблицы маршрутизации")
-        await expect(tables.get_by_text("Интернет-канал: Xray test (xray)",exact=True)).to_be_visible()
+        await expect(tables.get_by_text("Канал: Xray test (xray)",exact=True)).to_be_visible()
         await expect(tables.get_by_text("3001",exact=True).first).to_be_visible()
         await tables.get_by_role("row").filter(has_text="netos-ch1").get_by_role("button").click()
         await expect(page.get_by_role("combobox",name="Показать таблицу маршрутизации")).to_have_value("netos-ch1")

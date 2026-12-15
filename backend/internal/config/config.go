@@ -53,7 +53,7 @@ type Config struct {
 	DHCP           DHCP           `json:"dhcp" plan:"DHCP" sensitivity:"public"`
 	DNS            DNS            `json:"dns" plan:"DNS" sensitivity:"public"`
 	Clients        []Client       `json:"clients" plan:"Клиенты" sensitivity:"public"`
-	Channels       []Channel      `json:"channels" plan:"Интернет-каналы" sensitivity:"public"`
+	Channels       []Channel      `json:"channels" plan:"Каналы" sensitivity:"public"`
 	Policies       []Policy       `json:"policies" plan:"Политики" sensitivity:"public"`
 	VPNServers     []VPNServer    `json:"vpn_servers" plan:"VPN-серверы" sensitivity:"public"`
 	WiFi           []WiFiRadio    `json:"wifi" plan:"Wi-Fi" sensitivity:"public"`

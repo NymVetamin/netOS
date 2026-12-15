@@ -17,6 +17,9 @@ async def main():
    await route.fulfill(json={"private_key":"" if body else KEY,"public_key":PUB})
   await page.route("**/api/wireguard/keypair",keys)
   await page.goto("http://netos.test/#channels")
+  await expect(page.get_by_role("button", name="Каналы и политики", exact=True)).to_have_attribute("aria-current", "page")
+  for title in ("Каналы и политики", "Каналы", "Политики"):
+   await expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
   await page.get_by_text("WG test",exact=True).click()
   public=page.get_by_label("Ваш публичный ключ WireGuard",exact=True)
   private=page.get_by_label("Приватный ключ WireGuard",exact=True)
@@ -25,9 +28,9 @@ async def main():
   # An outgoing channel always carries 0.0.0.0/0 (import and validator), so the form does not show it.
   await expect(page.get_by_label("AllowedIPs WireGuard",exact=True)).to_have_count(0)
   # Channels are in the Internet zone; transit from the far router is opt-in.
-  inbound=page.get_by_label("Принимать транзит из канала",exact=True)
+  inbound=page.get_by_label("Разрешить транзит через активные аплинки",exact=True)
   await expect(inbound).not_to_be_checked()
-  await page.get_by_text("Принимать транзит из канала",exact=True).click()
+  await page.get_by_text("Разрешить транзит через активные аплинки",exact=True).click()
   await expect(inbound).to_be_checked()
   await page.get_by_role("button",name="Сгенерировать новые ключи",exact=True).click()
   await expect(private).to_have_value(KEY)

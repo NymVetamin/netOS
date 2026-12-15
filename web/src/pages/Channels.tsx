@@ -231,9 +231,9 @@ export function ChannelsPage({ config, patch }: Props) {
   return (
     <>
       {disabling && replacements && <div id="channel-disable-choice"><Notice tone="warn" title={`Канал «${disabling.name || disabling.id}» используется`}>
-        <p>Перед отключением выберите новый выход для связанных настроек:</p>
+        <p>Выберите, какой канал использовать вместо отключаемого.</p>
         <ul>{dependencies.map((ref, i) => <li key={i}>{ref.label}</li>)}</ul>
-        <div className="form-grid"><Field label="Новый канал выхода"><select aria-label="Новый канал вместо отключаемого" value={replacement} onChange={e => setReplacement(e.target.value)}>
+        <div className="form-grid"><Field label="Новый канал"><select aria-label="Новый канал вместо отключаемого" value={replacement} onChange={e => setReplacement(e.target.value)}>
           <option value="">— выберите —</option>
           {channels.filter((c: any) => replacements.has(c.id)).map((c: any) => <option key={c.id} value={c.id}>{c.name || c.id}</option>)}
         </select></Field></div>
@@ -253,14 +253,14 @@ export function ChannelsPage({ config, patch }: Props) {
         <p className="hint">Изменения вступят в силу после применения. Можно также отменить действие и изменить назначения по отдельности.</p>
       </Notice></div>}
       <div className="page-head">
-        <h1><Icon name="globe" />Интернет-каналы</h1>
-        <p>Как клиенты выходят в интернет: напрямую или через VPN, и кто каким каналом</p>
+        <h1><Icon name="arrow-right-left" />Каналы и политики</h1>
+        <p>Политики определяют, через какой канал направлять трафик в зависимости от источника, назначения и протокола.</p>
       </div>
 
       <Card
         tight
-        title="Каналы выхода"
-        subtitle="Прямой выход всегда доступен; VPN-каналы защищены настраиваемым kill-switch"
+        title="Каналы"
+        subtitle="Для каждого VPN-канала можно выбрать, что делать при потере связи"
         actions={!componentError && <div style={{ visibility: awaitingComponents || installed === null ? "hidden" : undefined }}>
           <AddMenu label="Добавить" items={installed === null ? [] : addItems} />
         </div>}
@@ -275,7 +275,7 @@ export function ChannelsPage({ config, patch }: Props) {
         <Rows cols={["Канал", "Тип", "Интерфейс", "Проверка", "Состояние"]}>
         {channels.map((channel: any) => <Fragment key={channel.id}>
           {channel.type === "direct" ? (
-            <Row key={channel.id} icon="arrow-right-left" cells={[<strong>{channel.name}</strong>, <span className="dim">через провайдера</span>, "—", "—", <Badge tone="ok">активен</Badge>]} />
+            <Row key={channel.id} icon="arrow-right-left" cells={[<strong>{channel.name}</strong>, <span className="dim">прямой</span>, "—", "—", <Badge tone="ok">активен</Badge>]} />
           ) : channel.type === "wireguard" ? (
             <WireGuardEditor
               key={channel.id}
@@ -671,9 +671,9 @@ function WireGuardEditor({
         </Field>
         </>}
         {!channel.wireguard_peer && cfg.amneziawg && <AmneziaWGFields value={cfg.amneziawg} onChange={(next) => setConfig("amneziawg", next)} />}
-        {channel.wireguard_peer && <p className="hint">Выход через клиента WG-сервера, интерфейс wg-srv{channel.wireguard_peer.server_index}. Ключи и подключение настраиваются в VPN-серверах.</p>}
-        {!channel.wireguard_peer && <Field label="Выход для другого роутера" hint="Разрешает транзит из туннеля через включённые аплинки провайдеров. Для доступа в локальные сети или другие VPN добавьте отдельное правило пересылки зоны «Интернет».">
-          <Switch checked={!!channel.accept_inbound} label="Принимать транзит из канала" onChange={(on) => update((draft) => { draft.accept_inbound = on; })} />
+        {channel.wireguard_peer && <p className="hint">Канал через клиента WireGuard на интерфейсе wg-srv{channel.wireguard_peer.server_index}. Ключи и подключение настраиваются в разделе «VPN-доступ».</p>}
+        {!channel.wireguard_peer && <Field label="Транзит из туннеля" hint="Для доступа в локальные сети или другие VPN добавьте отдельное правило пересылки зоны «Интернет».">
+          <Switch checked={!!channel.accept_inbound} label="Разрешить транзит через активные аплинки" onChange={(on) => update((draft) => { draft.accept_inbound = on; })} />
         </Field>}
         <Field label="При отказе">
           <select value={channel.fail_mode || "block"} onChange={(e) => update((draft) => (draft.fail_mode = e.target.value))}>
@@ -748,13 +748,13 @@ function Policies({ config, patch, policies }: Props & { policies: any[] }) {
   }
 
   return (
-    <Card tight title="Политики" subtitle="Меньшее число — более высокий приоритет"
+    <Card tight title="Политики" subtitle="Чем меньше число, тем выше приоритет политики"
       actions={<button className="btn sm" onClick={() => patch((draft) => {
         const priority = Math.max(0, ...(draft.policies || []).map((item: any) => item.priority || 0)) + 100;
         draft.policies = draft.policies || [];
         draft.policies.push({ id: openOnCreate(newID("policy")), name: `Политика ${draft.policies.length + 1}`, enabled: false, priority, channel: "direct", src_ip: "", src_mac: "", network: "", vpn_server: "", vpn_peer: "", protocol: "any", dst_port: "", dst_ip: "", domains: [], comment: "" });
       })}>Добавить</button>}>
-      {policies.length === 0 ? <Empty>Явных политик нет.</Empty> : (
+      {policies.length === 0 ? <Empty>Политик пока нет. Для доступа всех клиентов к удалённой сети добавьте политику, укажите сеть назначения и канал. Поле «Источник» оставьте пустым.</Empty> : (
         <Rows cols={["Политика", "Источник", "Назначение", "Канал", "Приоритет"]}>
           {policies.map((policy: any) => (
               <Row

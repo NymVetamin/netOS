@@ -4,7 +4,7 @@ map	Карта сети
 clients	Клиенты
 network	Сеть
 routing	Маршрутизация
-channels	Интернет-каналы
+channels	Каналы и политики
 vpn-servers	VPN-доступ
 wifi	Wi-Fi
 traffic	Скорость и QoS

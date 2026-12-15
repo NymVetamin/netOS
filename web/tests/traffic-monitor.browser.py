@@ -240,7 +240,7 @@ async def main():
   await expect(page.get_by_text('Не удалось обновить скорость интернета',exact=True)).to_have_count(0)
   assert sum(path=='/api/statistics/realtime/history' and q.get('minutes')==['30'] for path,q in calls)==before_retry+1
   await page.goto('http://netos-ui.test/#channels')
-  await expect(page.get_by_role('heading',name='Интернет-каналы',exact=True)).to_be_visible()
+  await expect(page.get_by_role('heading',name='Каналы и политики',exact=True)).to_be_visible()
   return_start=len(calls)
   await page.goto('http://netos-ui.test/#dashboard')
   await expect(page.get_by_text('Трафик клиентов',exact=True)).to_be_visible()

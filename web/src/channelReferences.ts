@@ -2,7 +2,7 @@ function visitChannelReferences(config: any, add: (owner: any, key: string, labe
   for (const c of config.clients || []) add(c, "channel", `Клиент: ${c.name || c.mac || c.id}`);
   for (const n of config.networks || []) add(n, "default_channel", `Сегмент: ${n.name || n.id}`);
   for (const p of config.policies || []) add(p, "channel", `Правило маршрутизации: ${p.name || p.id}`);
-  for (const c of config.channels || []) add(c, "fallback", `Запасной выход канала: ${c.name || c.id}`);
+  for (const c of config.channels || []) add(c, "fallback", `Запасной канал для «${c.name || c.id}»`);
   for (const u of config.dns?.upstreams || []) add(u, "channel", `DNS: ${u.name || u.address || u.id}`);
   for (const r of config.dns?.split_rules || []) add(r, "channel", `Правило DNS: ${r.name || r.id}`);
   for (const s of config.vpn_servers || []) {
