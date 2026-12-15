@@ -726,6 +726,8 @@ func TestRemoveExternalFileAndReportFilesystemError(t *testing.T) {
 // применение не удаляло: без сети это обрывало весь откат (QA 2.22). Компонент,
 // удалённый откатываемым применением, откат возвращает.
 func TestRollbackSkipsComponentKeptByFailingApply(t *testing.T) {
+	// Runner не перехватывает запись policy-rc.d и удаление файлов репозитория.
+	awgEnv(t)
 	originalCatalog := config.Catalog
 	config.Catalog = []config.ComponentInfo{
 		{ID: "diagnostics", Title: "Diagnostics", Packages: []string{"tcpdump"}},
