@@ -176,6 +176,7 @@ func (s *Server) replace(next *state, sets PolicySets) error {
 	s.pickMu.Lock()
 	s.best = ""
 	s.gen++
+	s.racing = nil // its waiters retry with next; new queries start their own race
 	s.pickMu.Unlock()
 	return nil
 }
@@ -346,7 +347,7 @@ func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) 
 	if preferred == "" {
 		var err error
 		if claimed {
-			defer func() { s.endRace(err == nil) }()
+			defer func() { s.endRace(run, err == nil) }()
 		}
 		var reply []byte
 		reply, err = s.race(query, id, upstreams, tcp)
@@ -397,12 +398,14 @@ func (s *Server) known(upstreams []string) string {
 	return ""
 }
 
-func (s *Server) endRace(answered bool) {
+func (s *Server) endRace(run *raceRun, answered bool) {
 	s.pickMu.Lock()
 	defer s.pickMu.Unlock()
-	s.racing.answered = answered
-	close(s.racing.done)
-	s.racing = nil
+	run.answered = answered
+	close(run.done)
+	if s.racing == run {
+		s.racing = nil
+	}
 }
 
 type answer struct {

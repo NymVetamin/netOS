@@ -410,6 +410,28 @@ func TestRaceFromBeforeReloadDoesNotPickUpstream(t *testing.T) {
 	}
 }
 
+func TestQueryAfterReloadDoesNotWaitForOldRace(t *testing.T) {
+	dead, deadN := countingSilentResolver(t)
+	old := Config{Upstreams: []string{dead, silentResolver(t)}}
+	ix, _, _ := Build(old)
+	s := NewServer(old, ix, &recordingAdder{})
+	go s.Handle(query(t, "a.example.org.", 1), false)
+	for deadline := time.Now().Add(upstreamTimeout / 2); deadN.Load() == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("old race did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	first, _ := countingResolver(t, 0)
+	second, _ := countingResolver(t, 0)
+	if err := s.replace(&state{cfg: Config{Upstreams: []string{first, second}}, index: ix}, &recordingAdder{}); err != nil {
+		t.Fatal(err)
+	}
+	if took := handleOK(t, s, 2); took >= upstreamTimeout/2 {
+		t.Fatalf("query after the reload waited %v for the old race", took)
+	}
+}
+
 func TestAllUpstreamsDeadFailWithinOneTimeout(t *testing.T) {
 	first, firstN := countingSilentResolver(t)
 	second, secondN := countingSilentResolver(t)
