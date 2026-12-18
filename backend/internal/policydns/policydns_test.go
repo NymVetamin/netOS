@@ -410,6 +410,42 @@ func TestRaceFromBeforeReloadDoesNotPickUpstream(t *testing.T) {
 	}
 }
 
+func TestFallbackFromBeforeReloadDoesNotPickUpstream(t *testing.T) {
+	var calls atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	preferred := testResolver(t, func() dnsmessage.RCode {
+		switch calls.Add(1) {
+		case 1:
+			return dnsmessage.RCodeSuccess // wins the first race
+		case 2:
+			close(started)
+			<-release
+		}
+		return dnsmessage.RCodeRefused
+	})
+	backup, _ := countingResolver(t, 20*time.Millisecond)
+	fast, _ := countingResolver(t, 0)
+	old := Config{Upstreams: []string{preferred, backup}}
+	ix, _, _ := Build(old)
+	s := NewServer(old, ix, &recordingAdder{})
+	handleOK(t, s, 0)
+	done := make(chan struct{})
+	go func() { defer close(done); s.Handle(query(t, "a.example.org.", 1), false) }()
+	<-started
+	next := Config{Upstreams: []string{preferred, backup, fast}}
+	if err := s.replace(&state{cfg: next, index: ix}, &recordingAdder{}); err != nil {
+		t.Fatal(err)
+	}
+	close(release) // REFUSED now: the fallback over the old list runs after the reload
+	<-done
+	s.pickMu.Lock()
+	best := s.best
+	s.pickMu.Unlock()
+	if best != fast {
+		t.Fatalf("picked %q, not the faster new upstream %q: the old list's fallback set it", best, fast)
+	}
+}
+
 func TestQueryAfterReloadDoesNotWaitForOldRace(t *testing.T) {
 	dead, deadN := countingSilentResolver(t)
 	old := Config{Upstreams: []string{dead, silentResolver(t)}}

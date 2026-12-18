@@ -67,7 +67,6 @@ type Server struct {
 	best   string
 	uses   int
 	raced  time.Time
-	gen    uint64 // bumped by replace: a race begun earlier must not set best
 	racing *raceRun
 }
 
@@ -175,7 +174,6 @@ func (s *Server) replace(next *state, sets PolicySets) error {
 	// a winner chosen against the old list.
 	s.pickMu.Lock()
 	s.best = ""
-	s.gen++
 	s.racing = nil // its waiters retry with next; new queries start their own race
 	s.pickMu.Unlock()
 	return nil
@@ -281,7 +279,7 @@ func (s *Server) Handle(query []byte, tcp bool) []byte {
 	name := question.Name.String()
 	for attempt := 0; attempt < 2; attempt++ {
 		st := s.state.Load()
-		reply, err := s.forward(query, header.ID, st.index.Upstreams(name, st.cfg.Upstreams), tcp)
+		reply, err := s.forward(st, query, header.ID, st.index.Upstreams(name, st.cfg.Upstreams), tcp)
 		s.cutover.RLock()
 		if st == s.state.Load() {
 			reply = s.complete(st, name, header, question, reply, err)
@@ -326,7 +324,7 @@ const (
 // answered first last time; a race asks all of them at once. Trying them in
 // list order made every query wait for a dead first upstream (3 s each) and
 // pinned a slow one even when the next answered three times faster.
-func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
+func (s *Server) forward(st *state, query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
 	switch len(upstreams) {
 	case 0:
 		return nil, errors.New("нет резолверов")
@@ -350,7 +348,7 @@ func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) 
 			defer func() { s.endRace(run, err == nil) }()
 		}
 		var reply []byte
-		reply, err = s.race(query, id, upstreams, tcp)
+		reply, err = s.race(st, query, id, upstreams, tcp)
 		return reply, err
 	}
 	reply, failed, err := ask(context.Background(), query, id, preferred, tcp)
@@ -358,7 +356,7 @@ func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) 
 		return reply, nil
 	}
 	rest := slices.DeleteFunc(slices.Clone(upstreams), func(u string) bool { return u == preferred })
-	other, raceErr := s.race(query, id, rest, tcp)
+	other, raceErr := s.race(st, query, id, rest, tcp)
 	if raceErr != nil && failed {
 		return reply, nil // its refusal beats no answer at all
 	}
@@ -417,11 +415,9 @@ type answer struct {
 
 // race asks every upstream at once and returns the first real answer; the
 // rest are cancelled. A refusal wins only when nothing else answers. An error
-// means no upstream replied at all.
-func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
-	s.pickMu.Lock()
-	gen := s.gen
-	s.pickMu.Unlock()
+// means no upstream replied at all. The winner is kept only while st, the
+// configuration the query began with, is still current.
+func (s *Server) race(st *state, query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	answers := make(chan answer, len(upstreams))
@@ -442,7 +438,7 @@ func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]
 			refusal = a.reply
 		default:
 			s.pickMu.Lock()
-			if s.gen == gen {
+			if s.state.Load() == st { // replace resets best after storing the next state
 				s.best, s.uses, s.raced = a.upstream, 0, time.Now()
 			}
 			s.pickMu.Unlock()
