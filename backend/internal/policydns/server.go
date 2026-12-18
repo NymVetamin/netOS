@@ -62,11 +62,12 @@ type Server struct {
 	logMu   sync.Mutex
 	lastLog time.Time
 
-	// Upstream that answered first in the last race; see forward.
+	// Upstream that answered first in the last race; see forward and pick.
 	pickMu sync.Mutex
 	best   string
 	uses   int
 	raced  time.Time
+	racing chan struct{} // closed when the race in flight ends
 }
 
 func NewServer(cfg Config, index *Index, add Adder) *Server {
@@ -162,6 +163,11 @@ func (s *Server) replace(next *state, sets PolicySets) error {
 		}
 	}
 	s.state.Store(next)
+	// Upstreams may have changed: let the next query race instead of keeping
+	// a winner chosen against the old list.
+	s.pickMu.Lock()
+	s.best = ""
+	s.pickMu.Unlock()
 	return nil
 }
 
@@ -315,36 +321,70 @@ func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) 
 	case 0:
 		return nil, errors.New("нет резолверов")
 	case 1:
-		reply, _, err := ask(query, id, upstreams[0], tcp)
+		reply, _, err := ask(context.Background(), query, id, upstreams[0], tcp)
 		return reply, err
 	}
-	preferred := s.preferred(upstreams)
+	preferred, wait, claimed := s.pick(upstreams)
+	if wait != nil {
+		<-wait
+		preferred = s.known(upstreams)
+	}
 	if preferred == "" {
+		if claimed {
+			defer s.endRace()
+		}
 		return s.race(query, id, upstreams, tcp)
 	}
-	reply, failed, err := ask(query, id, preferred, tcp)
+	reply, failed, err := ask(context.Background(), query, id, preferred, tcp)
 	if err == nil && !failed {
 		return reply, nil
 	}
 	rest := slices.DeleteFunc(slices.Clone(upstreams), func(u string) bool { return u == preferred })
 	other, raceErr := s.race(query, id, rest, tcp)
 	if raceErr != nil && failed {
-		return reply, nil // its SERVFAIL beats no answer at all
+		return reply, nil // its refusal beats no answer at all
 	}
 	return other, raceErr
 }
 
-// preferred returns the upstream to ask alone, or "" when a race is due.
+// pick returns the upstream to ask alone. "" with claimed set means this
+// query runs the race that is due; only one does at a time, so a burst of
+// queries neither multiplies upstream traffic nor leaves goroutines waiting
+// on a silent upstream. Until a winner is known the others wait for that race.
 // Generated split rules have one upstream each, so only the root list gets
 // here and one remembered winner is enough.
-func (s *Server) preferred(upstreams []string) string {
+func (s *Server) pick(upstreams []string) (preferred string, wait <-chan struct{}, claimed bool) {
 	s.pickMu.Lock()
 	defer s.pickMu.Unlock()
 	s.uses++
-	if s.best == "" || s.uses > raceEvery || time.Since(s.raced) > raceInterval || !slices.Contains(upstreams, s.best) {
-		return ""
+	known := s.best != "" && slices.Contains(upstreams, s.best)
+	switch {
+	case s.racing == nil && (!known || s.uses > raceEvery || time.Since(s.raced) > raceInterval):
+		s.racing = make(chan struct{})
+		return "", nil, true
+	case known:
+		return s.best, nil, false
+	default:
+		return "", s.racing, false
 	}
-	return s.best
+}
+
+// known is the remembered upstream if it serves this list; "" makes the
+// caller race on its own after a race that found no answer.
+func (s *Server) known(upstreams []string) string {
+	s.pickMu.Lock()
+	defer s.pickMu.Unlock()
+	if slices.Contains(upstreams, s.best) {
+		return s.best
+	}
+	return ""
+}
+
+func (s *Server) endRace() {
+	s.pickMu.Lock()
+	defer s.pickMu.Unlock()
+	close(s.racing)
+	s.racing = nil
 }
 
 type answer struct {
@@ -354,17 +394,19 @@ type answer struct {
 	err      error
 }
 
-// race asks every upstream at once and returns the first real answer. SERVFAIL
-// wins only when nothing else answers, as before. Late answers are dropped.
+// race asks every upstream at once and returns the first real answer; the
+// rest are cancelled. A refusal wins only when nothing else answers.
 func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	answers := make(chan answer, len(upstreams))
 	for _, upstream := range upstreams {
 		go func() {
-			reply, failed, err := ask(query, id, upstream, tcp)
+			reply, failed, err := ask(ctx, query, id, upstream, tcp)
 			answers <- answer{upstream, reply, failed, err}
 		}()
 	}
-	var servfail []byte
+	var refusal []byte
 	last := errors.New("нет резолверов")
 	for range upstreams {
 		a := <-answers
@@ -372,7 +414,7 @@ func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]
 		case a.err != nil:
 			last = a.err
 		case a.failed:
-			servfail = a.reply
+			refusal = a.reply
 		default:
 			s.pickMu.Lock()
 			s.best, s.uses, s.raced = a.upstream, 0, time.Now()
@@ -380,15 +422,16 @@ func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]
 			return a.reply, nil
 		}
 	}
-	if servfail != nil {
-		return servfail, nil
+	if refusal != nil {
+		return refusal, nil
 	}
 	return nil, last
 }
 
-// ask sends one query; failed marks a SERVFAIL reply.
-func ask(query []byte, id uint16, upstream string, tcp bool) ([]byte, bool, error) {
-	reply, err := exchange(query, upstream, tcp)
+// ask sends one query. failed marks SERVFAIL or REFUSED: that upstream did not
+// resolve the name, another may, as dnsmasq treats them.
+func ask(ctx context.Context, query []byte, id uint16, upstream string, tcp bool) ([]byte, bool, error) {
+	reply, err := exchange(ctx, query, upstream, tcp)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", upstream, err)
 	}
@@ -400,20 +443,23 @@ func ask(query []byte, id uint16, upstream string, tcp bool) ([]byte, bool, erro
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", upstream, err)
 	}
-	return reply, header.RCode == dnsmessage.RCodeServerFailure, nil
+	return reply, header.RCode == dnsmessage.RCodeServerFailure || header.RCode == dnsmessage.RCodeRefused, nil
 }
 
-func exchange(query []byte, upstream string, tcp bool) ([]byte, error) {
+func exchange(ctx context.Context, query []byte, upstream string, tcp bool) ([]byte, error) {
 	network := "udp"
 	if tcp {
 		network = "tcp"
 	}
-	conn, err := net.DialTimeout(network, upstream, upstreamTimeout)
+	conn, err := (&net.Dialer{Timeout: upstreamTimeout}).DialContext(ctx, network, upstream)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(upstreamTimeout))
+	// A lost race ends the wait at once instead of at the timeout.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
 	if tcp {
 		if err := writeTCP(conn, query); err != nil {
 			return nil, err

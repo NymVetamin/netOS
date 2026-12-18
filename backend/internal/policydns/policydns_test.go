@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -240,13 +241,72 @@ func TestResolverFailoverRespectsNegativeAnswersAndSplit(t *testing.T) {
 
 // silentResolver takes UDP queries and never answers, like an unreachable host.
 func silentResolver(t testing.TB) string {
+	addr, _ := countingSilentResolver(t)
+	return addr
+}
+
+func countingSilentResolver(t testing.TB) (string, *atomic.Int32) {
 	t.Helper()
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return conn.LocalAddr().String()
+	var n atomic.Int32
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			if _, _, err := conn.ReadFrom(buf); err != nil {
+				return
+			}
+			n.Add(1)
+		}
+	}()
+	return conn.LocalAddr().String(), &n
+}
+
+func TestRefusedDoesNotBeatAnAnswer(t *testing.T) {
+	slow, _ := countingResolver(t, 30*time.Millisecond)
+	refused := testResolver(t, func() dnsmessage.RCode { return dnsmessage.RCodeRefused })
+	ix, _, _ := Build(Config{})
+	s := NewServer(Config{Upstreams: []string{slow, refused}}, ix, &recordingAdder{})
+	for i := range 10 {
+		handleOK(t, s, i)
+	}
+}
+
+func TestConcurrentQueriesShareOneRace(t *testing.T) {
+	silent, silentN := countingSilentResolver(t)
+	healthy, _ := countingResolver(t, 0)
+	ix, _, _ := Build(Config{})
+	s := NewServer(Config{Upstreams: []string{silent, healthy}}, ix, &recordingAdder{})
+	base := runtime.NumGoroutine()
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var parser dnsmessage.Parser
+			if h, err := parser.Start(s.Handle(query(t, fmt.Sprintf("c%d.example.org.", i), uint16(i)), false)); err != nil || h.RCode != dnsmessage.RCodeSuccess {
+				t.Errorf("query %d: %+v %v", i, h, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if took := time.Since(start); took >= upstreamTimeout/2 {
+		t.Fatalf("32 queries took %v: they waited for the silent upstream", took)
+	}
+	if got := silentN.Load(); got > 1 {
+		t.Fatalf("silent upstream got %d queries, want one race", got)
+	}
+	// Losers are cancelled when the race is won, not left to time out.
+	for deadline := time.Now().Add(upstreamTimeout / 3); runtime.NumGoroutine() > base && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := runtime.NumGoroutine(); got > base {
+		t.Fatalf("%d goroutines still wait after the answers, want %d", got, base)
+	}
 }
 
 // countingResolver answers after delay and counts the queries it got.
@@ -289,16 +349,34 @@ func TestFasterUpstreamWinsAndIsRecheckedPeriodically(t *testing.T) {
 	for i := range raceEvery + 2 {
 		handleOK(t, s, i)
 	}
-	// Asked in the first race and once more when the next race came due; the
-	// slow resolver may still be sleeping over the first query.
-	for deadline := time.Now().Add(time.Second); slowN.Load() < 2 && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := slowN.Load(); got != 2 {
-		t.Fatalf("slow first upstream asked %d times, want 2", got)
+	// The slow one is asked only in the two races (a lost race may be
+	// cancelled before its query leaves); the second race reset the count.
+	time.Sleep(100 * time.Millisecond)
+	if got := slowN.Load(); got > 2 {
+		t.Fatalf("slow first upstream asked %d times, want only in races", got)
 	}
 	if got := fastN.Load(); got != raceEvery+2 {
 		t.Fatalf("fast upstream asked %d times, want %d", got, raceEvery+2)
+	}
+	s.pickMu.Lock()
+	uses := s.uses
+	s.pickMu.Unlock()
+	if uses != 0 {
+		t.Fatalf("no race after %d queries: uses=%d", raceEvery+1, uses)
+	}
+}
+
+func TestReloadForgetsPreferredUpstream(t *testing.T) {
+	healthy, _ := countingResolver(t, 0)
+	cfg := Config{Upstreams: []string{silentResolver(t), healthy}}
+	ix, _, _ := Build(cfg)
+	s := NewServer(cfg, ix, &recordingAdder{})
+	handleOK(t, s, 0)
+	if err := s.replace(&state{cfg: cfg, index: ix}, &recordingAdder{}); err != nil {
+		t.Fatal(err)
+	}
+	if preferred, _, claimed := s.pick(cfg.Upstreams); preferred != "" || !claimed {
+		t.Fatalf("kept %q across a reload", preferred)
 	}
 }
 
@@ -314,6 +392,11 @@ func TestPreferredUpstreamFailureSwitchesToAnother(t *testing.T) {
 	ix, _, _ := Build(Config{})
 	s := NewServer(Config{Upstreams: []string{first, second}}, ix, &recordingAdder{})
 	handleOK(t, s, 0) // first answers faster and becomes preferred
+	// The race query to second arrives asynchronously, or not at all when the
+	// lost race was cancelled before sending; let it settle before counting.
+	for deadline := time.Now().Add(100 * time.Millisecond); secondN.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	before := secondN.Load()
 	handleOK(t, s, 1)
 	if secondN.Load() != before {
@@ -419,7 +502,7 @@ func TestServeOverSockets(t *testing.T) {
 	case err := <-done:
 		t.Fatalf("Serve before listening: %v", err)
 	}
-	reply, err := exchange(query(t, "youtube.com.", 11), listen, false)
+	reply, err := exchange(context.Background(), query(t, "youtube.com.", 11), listen, false)
 	if err != nil {
 		t.Fatal(err)
 	}
