@@ -332,7 +332,7 @@ func (s *Server) forward(st *state, query []byte, id uint16, upstreams []string,
 		reply, _, err := ask(context.Background(), query, id, upstreams[0], tcp)
 		return reply, err
 	}
-	preferred, run, claimed := s.pick(upstreams)
+	preferred, run, claimed := s.pick(st, upstreams)
 	if run != nil && !claimed {
 		<-run.done
 		if !run.answered {
@@ -369,9 +369,14 @@ func (s *Server) forward(st *state, query []byte, id uint16, upstreams []string,
 // on a silent upstream. Until a winner is known the others wait for that race
 // (run without claimed). Generated split rules have one upstream each, so only
 // the root list gets here and one remembered winner is enough.
-func (s *Server) pick(upstreams []string) (preferred string, run *raceRun, claimed bool) {
+func (s *Server) pick(st *state, upstreams []string) (preferred string, run *raceRun, claimed bool) {
 	s.pickMu.Lock()
 	defer s.pickMu.Unlock()
+	if s.state.Load() != st {
+		// Reloaded since the query read st: race alone, it will be retried;
+		// a registered race over the old list would hold the new queries.
+		return "", nil, false
+	}
 	s.uses++
 	known := s.best != "" && slices.Contains(upstreams, s.best)
 	switch {

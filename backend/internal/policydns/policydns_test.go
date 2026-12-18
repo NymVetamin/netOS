@@ -375,7 +375,7 @@ func TestReloadForgetsPreferredUpstream(t *testing.T) {
 	if err := s.replace(&state{cfg: cfg, index: ix}, &recordingAdder{}); err != nil {
 		t.Fatal(err)
 	}
-	if preferred, _, claimed := s.pick(cfg.Upstreams); preferred != "" || !claimed {
+	if preferred, _, claimed := s.pick(s.state.Load(), cfg.Upstreams); preferred != "" || !claimed {
 		t.Fatalf("kept %q across a reload", preferred)
 	}
 }
@@ -443,6 +443,30 @@ func TestFallbackFromBeforeReloadDoesNotPickUpstream(t *testing.T) {
 	s.pickMu.Unlock()
 	if best != fast {
 		t.Fatalf("picked %q, not the faster new upstream %q: the old list's fallback set it", best, fast)
+	}
+}
+
+// A query that read the state just before a reload reaches pick after it.
+func TestQueryRacingReloadDoesNotRegisterOldRace(t *testing.T) {
+	dead, deadN := countingSilentResolver(t)
+	old := Config{Upstreams: []string{dead, silentResolver(t)}}
+	ix, _, _ := Build(old)
+	s := NewServer(old, ix, &recordingAdder{})
+	stale := s.state.Load()
+	first, _ := countingResolver(t, 0)
+	second, _ := countingResolver(t, 0)
+	if err := s.replace(&state{cfg: Config{Upstreams: []string{first, second}}, index: ix}, &recordingAdder{}); err != nil {
+		t.Fatal(err)
+	}
+	go s.forward(stale, query(t, "a.example.org.", 1), 1, old.Upstreams, false)
+	for deadline := time.Now().Add(upstreamTimeout / 2); deadN.Load() == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("stale race did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if took := handleOK(t, s, 2); took >= upstreamTimeout/2 {
+		t.Fatalf("query waited %v for a race over the replaced upstreams", took)
 	}
 }
 
