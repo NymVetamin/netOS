@@ -380,6 +380,62 @@ func TestReloadForgetsPreferredUpstream(t *testing.T) {
 	}
 }
 
+func TestRaceFromBeforeReloadDoesNotPickUpstream(t *testing.T) {
+	var once sync.Once
+	started, release := make(chan struct{}), make(chan struct{})
+	kept := testResolver(t, func() dnsmessage.RCode {
+		once.Do(func() { close(started) })
+		<-release
+		time.Sleep(30 * time.Millisecond) // slower than fast from now on
+		return dnsmessage.RCodeSuccess
+	})
+	fast, _ := countingResolver(t, 0)
+	old := Config{Upstreams: []string{kept, silentResolver(t)}}
+	ix, _, _ := Build(old)
+	s := NewServer(old, ix, &recordingAdder{})
+	done := make(chan struct{})
+	go func() { defer close(done); s.Handle(query(t, "a.example.org.", 1), false) }()
+	<-started
+	next := Config{Upstreams: []string{kept, fast}}
+	if err := s.replace(&state{cfg: next, index: ix}, &recordingAdder{}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	<-done // the late answer is dropped and the query retried with next
+	s.pickMu.Lock()
+	best := s.best
+	s.pickMu.Unlock()
+	if best != fast {
+		t.Fatalf("picked %q, not the faster new upstream: a race begun before the reload set it", best)
+	}
+}
+
+func TestAllUpstreamsDeadFailWithinOneTimeout(t *testing.T) {
+	first, firstN := countingSilentResolver(t)
+	second, secondN := countingSilentResolver(t)
+	ix, _, _ := Build(Config{})
+	s := NewServer(Config{Upstreams: []string{first, second}}, ix, &recordingAdder{})
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var parser dnsmessage.Parser
+			if h, err := parser.Start(s.Handle(query(t, fmt.Sprintf("d%d.example.org.", i), uint16(i)), false)); err != nil || h.RCode != dnsmessage.RCodeServerFailure {
+				t.Errorf("query %d: %+v %v", i, h, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if took := time.Since(start); took >= upstreamTimeout*3/2 {
+		t.Fatalf("32 queries took %v with every upstream dead, want one timeout", took)
+	}
+	if got := firstN.Load() + secondN.Load(); got > 2 {
+		t.Fatalf("dead upstreams got %d queries, want one race", got)
+	}
+}
+
 func TestPreferredUpstreamFailureSwitchesToAnother(t *testing.T) {
 	var down atomic.Bool
 	first := testResolver(t, func() dnsmessage.RCode {

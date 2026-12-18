@@ -67,7 +67,15 @@ type Server struct {
 	best   string
 	uses   int
 	raced  time.Time
-	racing chan struct{} // closed when the race in flight ends
+	gen    uint64 // bumped by replace: a race begun earlier must not set best
+	racing *raceRun
+}
+
+// raceRun is the race in flight; done closes when it ends. answered is false
+// when no upstream replied at all.
+type raceRun struct {
+	done     chan struct{}
+	answered bool
 }
 
 func NewServer(cfg Config, index *Index, add Adder) *Server {
@@ -167,6 +175,7 @@ func (s *Server) replace(next *state, sets PolicySets) error {
 	// a winner chosen against the old list.
 	s.pickMu.Lock()
 	s.best = ""
+	s.gen++
 	s.pickMu.Unlock()
 	return nil
 }
@@ -324,16 +333,24 @@ func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) 
 		reply, _, err := ask(context.Background(), query, id, upstreams[0], tcp)
 		return reply, err
 	}
-	preferred, wait, claimed := s.pick(upstreams)
-	if wait != nil {
-		<-wait
+	preferred, run, claimed := s.pick(upstreams)
+	if run != nil && !claimed {
+		<-run.done
+		if !run.answered {
+			// Every upstream just timed out: asking them again would double
+			// the wait and the traffic of a full outage.
+			return nil, errors.New("резолверы не ответили")
+		}
 		preferred = s.known(upstreams)
 	}
 	if preferred == "" {
+		var err error
 		if claimed {
-			defer s.endRace()
+			defer func() { s.endRace(err == nil) }()
 		}
-		return s.race(query, id, upstreams, tcp)
+		var reply []byte
+		reply, err = s.race(query, id, upstreams, tcp)
+		return reply, err
 	}
 	reply, failed, err := ask(context.Background(), query, id, preferred, tcp)
 	if err == nil && !failed {
@@ -350,18 +367,18 @@ func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) 
 // pick returns the upstream to ask alone. "" with claimed set means this
 // query runs the race that is due; only one does at a time, so a burst of
 // queries neither multiplies upstream traffic nor leaves goroutines waiting
-// on a silent upstream. Until a winner is known the others wait for that race.
-// Generated split rules have one upstream each, so only the root list gets
-// here and one remembered winner is enough.
-func (s *Server) pick(upstreams []string) (preferred string, wait <-chan struct{}, claimed bool) {
+// on a silent upstream. Until a winner is known the others wait for that race
+// (run without claimed). Generated split rules have one upstream each, so only
+// the root list gets here and one remembered winner is enough.
+func (s *Server) pick(upstreams []string) (preferred string, run *raceRun, claimed bool) {
 	s.pickMu.Lock()
 	defer s.pickMu.Unlock()
 	s.uses++
 	known := s.best != "" && slices.Contains(upstreams, s.best)
 	switch {
 	case s.racing == nil && (!known || s.uses > raceEvery || time.Since(s.raced) > raceInterval):
-		s.racing = make(chan struct{})
-		return "", nil, true
+		s.racing = &raceRun{done: make(chan struct{})}
+		return "", s.racing, true
 	case known:
 		return s.best, nil, false
 	default:
@@ -370,7 +387,7 @@ func (s *Server) pick(upstreams []string) (preferred string, wait <-chan struct{
 }
 
 // known is the remembered upstream if it serves this list; "" makes the
-// caller race on its own after a race that found no answer.
+// caller race on its own: upstreams replied but none won, or a reload came.
 func (s *Server) known(upstreams []string) string {
 	s.pickMu.Lock()
 	defer s.pickMu.Unlock()
@@ -380,10 +397,11 @@ func (s *Server) known(upstreams []string) string {
 	return ""
 }
 
-func (s *Server) endRace() {
+func (s *Server) endRace(answered bool) {
 	s.pickMu.Lock()
 	defer s.pickMu.Unlock()
-	close(s.racing)
+	s.racing.answered = answered
+	close(s.racing.done)
 	s.racing = nil
 }
 
@@ -395,8 +413,12 @@ type answer struct {
 }
 
 // race asks every upstream at once and returns the first real answer; the
-// rest are cancelled. A refusal wins only when nothing else answers.
+// rest are cancelled. A refusal wins only when nothing else answers. An error
+// means no upstream replied at all.
 func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
+	s.pickMu.Lock()
+	gen := s.gen
+	s.pickMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	answers := make(chan answer, len(upstreams))
@@ -417,7 +439,9 @@ func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]
 			refusal = a.reply
 		default:
 			s.pickMu.Lock()
-			s.best, s.uses, s.raced = a.upstream, 0, time.Now()
+			if s.gen == gen {
+				s.best, s.uses, s.raced = a.upstream, 0, time.Now()
+			}
 			s.pickMu.Unlock()
 			return a.reply, nil
 		}
