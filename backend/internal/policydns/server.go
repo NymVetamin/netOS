@@ -61,6 +61,12 @@ type Server struct {
 
 	logMu   sync.Mutex
 	lastLog time.Time
+
+	// Upstream that answered first in the last race; see forward.
+	pickMu sync.Mutex
+	best   string
+	uses   int
+	raced  time.Time
 }
 
 func NewServer(cfg Config, index *Index, add Adder) *Server {
@@ -292,26 +298,109 @@ func (s *Server) complete(st *state, name string, header dnsmessage.Header, ques
 	return reply
 }
 
+// Same cadence as dnsmasq without strict-order (FORWARD_TEST, FORWARD_TIME):
+// every 50 queries or 20 seconds all upstreams are asked again, so a faster
+// or recovered one is noticed.
+const (
+	raceEvery    = 50
+	raceInterval = 20 * time.Second
+)
+
+// forward picks upstreams the way dnsmasq does: the query goes to the one that
+// answered first last time; a race asks all of them at once. Trying them in
+// list order made every query wait for a dead first upstream (3 s each) and
+// pinned a slow one even when the next answered three times faster.
 func (s *Server) forward(query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
-	var last error = errors.New("нет резолверов")
-	for i, upstream := range upstreams {
-		reply, err := exchange(query, upstream, tcp)
-		if err == nil {
-			var header dnsmessage.Header
-			var parser dnsmessage.Parser
-			if header, err = parser.Start(reply); err == nil && header.ID != id {
-				err = errors.New("ответ на чужой запрос")
-			}
-			if err == nil && header.RCode == dnsmessage.RCodeServerFailure && i+1 < len(upstreams) {
-				continue
-			}
+	switch len(upstreams) {
+	case 0:
+		return nil, errors.New("нет резолверов")
+	case 1:
+		reply, _, err := ask(query, id, upstreams[0], tcp)
+		return reply, err
+	}
+	preferred := s.preferred(upstreams)
+	if preferred == "" {
+		return s.race(query, id, upstreams, tcp)
+	}
+	reply, failed, err := ask(query, id, preferred, tcp)
+	if err == nil && !failed {
+		return reply, nil
+	}
+	rest := slices.DeleteFunc(slices.Clone(upstreams), func(u string) bool { return u == preferred })
+	other, raceErr := s.race(query, id, rest, tcp)
+	if raceErr != nil && failed {
+		return reply, nil // its SERVFAIL beats no answer at all
+	}
+	return other, raceErr
+}
+
+// preferred returns the upstream to ask alone, or "" when a race is due.
+// Generated split rules have one upstream each, so only the root list gets
+// here and one remembered winner is enough.
+func (s *Server) preferred(upstreams []string) string {
+	s.pickMu.Lock()
+	defer s.pickMu.Unlock()
+	s.uses++
+	if s.best == "" || s.uses > raceEvery || time.Since(s.raced) > raceInterval || !slices.Contains(upstreams, s.best) {
+		return ""
+	}
+	return s.best
+}
+
+type answer struct {
+	upstream string
+	reply    []byte
+	failed   bool
+	err      error
+}
+
+// race asks every upstream at once and returns the first real answer. SERVFAIL
+// wins only when nothing else answers, as before. Late answers are dropped.
+func (s *Server) race(query []byte, id uint16, upstreams []string, tcp bool) ([]byte, error) {
+	answers := make(chan answer, len(upstreams))
+	for _, upstream := range upstreams {
+		go func() {
+			reply, failed, err := ask(query, id, upstream, tcp)
+			answers <- answer{upstream, reply, failed, err}
+		}()
+	}
+	var servfail []byte
+	last := errors.New("нет резолверов")
+	for range upstreams {
+		a := <-answers
+		switch {
+		case a.err != nil:
+			last = a.err
+		case a.failed:
+			servfail = a.reply
+		default:
+			s.pickMu.Lock()
+			s.best, s.uses, s.raced = a.upstream, 0, time.Now()
+			s.pickMu.Unlock()
+			return a.reply, nil
 		}
-		if err == nil {
-			return reply, nil
-		}
-		last = fmt.Errorf("%s: %w", upstream, err)
+	}
+	if servfail != nil {
+		return servfail, nil
 	}
 	return nil, last
+}
+
+// ask sends one query; failed marks a SERVFAIL reply.
+func ask(query []byte, id uint16, upstream string, tcp bool) ([]byte, bool, error) {
+	reply, err := exchange(query, upstream, tcp)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", upstream, err)
+	}
+	var parser dnsmessage.Parser
+	header, err := parser.Start(reply)
+	if err == nil && header.ID != id {
+		err = errors.New("ответ на чужой запрос")
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", upstream, err)
+	}
+	return reply, header.RCode == dnsmessage.RCodeServerFailure, nil
 }
 
 func exchange(query []byte, upstream string, tcp bool) ([]byte, error) {

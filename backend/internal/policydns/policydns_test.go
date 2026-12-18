@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -215,8 +217,10 @@ func TestResolverFailoverRespectsNegativeAnswersAndSplit(t *testing.T) {
 		want      dnsmessage.RCode
 	}{
 		{[]string{failed, healthy}, dnsmessage.RCodeSuccess},
-		{[]string{failed, missing, healthy}, dnsmessage.RCodeNameError},
+		// Upstreams race: SERVFAIL loses to any answer, none answers first.
+		{[]string{failed, missing}, dnsmessage.RCodeNameError},
 		{[]string{failed}, dnsmessage.RCodeServerFailure},
+		{[]string{failed, failed}, dnsmessage.RCodeServerFailure},
 	} {
 		cfg := Config{Upstreams: []string{healthy}, Split: []Split{{Domain: "test", Upstreams: tc.upstreams}}}
 		ix, _, err := Build(cfg)
@@ -231,6 +235,97 @@ func TestResolverFailoverRespectsNegativeAnswersAndSplit(t *testing.T) {
 				t.Fatalf("tcp=%v got %+v (%v), want %v", tcp, h, err, tc.want)
 			}
 		}
+	}
+}
+
+// silentResolver takes UDP queries and never answers, like an unreachable host.
+func silentResolver(t testing.TB) string {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn.LocalAddr().String()
+}
+
+// countingResolver answers after delay and counts the queries it got.
+func countingResolver(t testing.TB, delay time.Duration) (string, *atomic.Int32) {
+	var n atomic.Int32
+	return testResolver(t, func() dnsmessage.RCode {
+		n.Add(1)
+		time.Sleep(delay)
+		return dnsmessage.RCodeSuccess
+	}), &n
+}
+
+func handleOK(t *testing.T, s *Server, i int) time.Duration {
+	t.Helper()
+	start := time.Now()
+	var parser dnsmessage.Parser
+	h, err := parser.Start(s.Handle(query(t, fmt.Sprintf("q%d.example.org.", i), uint16(i)), false))
+	if err != nil || h.RCode != dnsmessage.RCodeSuccess {
+		t.Fatalf("query %d: %+v %v", i, h, err)
+	}
+	return time.Since(start)
+}
+
+func TestDeadFirstUpstreamDoesNotDelayQueries(t *testing.T) {
+	healthy, _ := countingResolver(t, 0)
+	ix, _, _ := Build(Config{})
+	s := NewServer(Config{Upstreams: []string{silentResolver(t), healthy}}, ix, &recordingAdder{})
+	for i := range 5 {
+		if took := handleOK(t, s, i); took >= upstreamTimeout/2 {
+			t.Fatalf("query %d waited %v for the dead first upstream", i, took)
+		}
+	}
+}
+
+func TestFasterUpstreamWinsAndIsRecheckedPeriodically(t *testing.T) {
+	slow, slowN := countingResolver(t, 50*time.Millisecond)
+	fast, fastN := countingResolver(t, 0)
+	ix, _, _ := Build(Config{})
+	s := NewServer(Config{Upstreams: []string{slow, fast}}, ix, &recordingAdder{})
+	for i := range raceEvery + 2 {
+		handleOK(t, s, i)
+	}
+	// Asked in the first race and once more when the next race came due; the
+	// slow resolver may still be sleeping over the first query.
+	for deadline := time.Now().Add(time.Second); slowN.Load() < 2 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := slowN.Load(); got != 2 {
+		t.Fatalf("slow first upstream asked %d times, want 2", got)
+	}
+	if got := fastN.Load(); got != raceEvery+2 {
+		t.Fatalf("fast upstream asked %d times, want %d", got, raceEvery+2)
+	}
+}
+
+func TestPreferredUpstreamFailureSwitchesToAnother(t *testing.T) {
+	var down atomic.Bool
+	first := testResolver(t, func() dnsmessage.RCode {
+		if down.Load() {
+			return dnsmessage.RCodeServerFailure
+		}
+		return dnsmessage.RCodeSuccess
+	})
+	second, secondN := countingResolver(t, 20*time.Millisecond)
+	ix, _, _ := Build(Config{})
+	s := NewServer(Config{Upstreams: []string{first, second}}, ix, &recordingAdder{})
+	handleOK(t, s, 0) // first answers faster and becomes preferred
+	before := secondN.Load()
+	handleOK(t, s, 1)
+	if secondN.Load() != before {
+		t.Fatal("second upstream asked while the preferred one answered")
+	}
+	down.Store(true)
+	handleOK(t, s, 2) // SERVFAIL from the preferred one: the other answers
+	down.Store(false)
+	before = secondN.Load()
+	handleOK(t, s, 3)
+	if secondN.Load() != before+1 {
+		t.Fatal("did not keep the upstream that answered after the failure")
 	}
 }
 
