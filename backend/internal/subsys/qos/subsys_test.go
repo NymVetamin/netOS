@@ -62,7 +62,7 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 			}
 			return "qdisc cake 8002: root bandwidth 47.5Mbit diffserv4 nat wash", nil
 		case dev == "lan0":
-			return "qdisc htb 1: root default 1\nqdisc ingress ffff: parent ffff:fff1", nil
+			return "qdisc htb 1: root refcnt 2 r2q 10 default 0x1 direct_packets_stat 0\nqdisc fq_codel 8002: parent 1:10 limit 10240p\nqdisc ingress ffff: parent ffff:fff1", nil
 		default:
 			return "qdisc cake 8001: root bandwidth 9.5Mbit diffserv4 nat\nqdisc ingress ffff: parent ffff:fff1", nil
 		}
@@ -71,7 +71,7 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 		return "filter pref 49152 u32 mirred egress redirect dev ifb-netos-3", nil
 	}
 	if command == "tc class show dev lan0" {
-		return "class htb 1:1 root rate 10gbit ceil 10gbit\nclass htb 1:10 parent 1:1 rate 5Mbit ceil 5Mbit", nil
+		return "class htb 1:1 root rate 10gbit ceil 10gbit\nclass htb 1:10 parent 1:1 leaf 8002: rate 5Mbit ceil 5Mbit", nil
 	}
 	if command == "tc filter show dev lan0 parent 1:" {
 		return "filter protocol all pref 100 flower dst_mac aa:bb:cc:dd:ee:ff classid 1:10", nil
@@ -178,6 +178,7 @@ func TestClientLimitsCreateMACFiltersAndCleanup(t *testing.T) {
 	joined := strings.Join(runner.commands, "\n")
 	for _, want := range []string{
 		"tc qdisc replace dev lan0 root handle 1: htb default 1",
+		"classid 1:10 htb rate 5000kbit ceil 5000kbit burst 32k\ntc qdisc replace dev lan0 parent 1:10 fq_codel",
 		"flower dst_mac aa:bb:cc:dd:ee:ff classid 1:10",
 		"flower src_mac aa:bb:cc:dd:ee:ff action police rate 1000kbit",
 	} {

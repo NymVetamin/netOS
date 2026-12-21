@@ -195,6 +195,8 @@ func TestHealthChecksEveryClientRateMACAndOwnership(t *testing.T) {
 		command string
 		output  string
 	}{
+		{"pre-fq_codel topology", "tc qdisc show dev lan0", "qdisc htb 1: root refcnt 2 r2q 10 default 0x1\nqdisc ingress ffff: parent ffff:fff1"},
+		{"fq_codel on another class", "tc qdisc show dev lan0", "qdisc htb 1: root refcnt 2 default 0x1\nqdisc fq_codel 8001: parent 1:11\nqdisc ingress ffff: parent ffff:fff1"},
 		{"download rate", "tc class show dev lan0", "class htb 1:10 parent 1:1 rate 4999kbit ceil 4999kbit"},
 		{"download ceil", "tc class show dev lan0", "class htb 1:1 root rate 10gbit ceil 10gbit\nclass htb 1:10 parent 1:1 rate 5000kbit ceil 9000kbit"},
 		{"rate confused with ceil", "tc class show dev lan0", "class htb 1:1 root rate 10gbit ceil 10gbit\nclass htb 1:10 parent 1:1 rate 4000kbit ceil 5000kbit"},
@@ -389,6 +391,7 @@ func TestEveryClientCommandFailureIsReturned(t *testing.T) {
 		"tc qdisc replace dev lan0 root handle 1: htb default 1",
 		"tc class replace dev lan0 parent 1: classid 1:1 htb rate 10gbit ceil 10gbit",
 		"tc class replace dev lan0 parent 1:1 classid 1:10 htb rate 5000kbit ceil 5000kbit burst 32k",
+		"tc qdisc replace dev lan0 parent 1:10 fq_codel",
 		"tc filter replace dev lan0 parent 1: protocol all pref 100 flower dst_mac aa:bb:cc:dd:ee:ff classid 1:10",
 		"tc qdisc del dev lan0 ingress",
 		"tc qdisc replace dev lan0 handle ffff: ingress",

@@ -11,6 +11,7 @@ import (
 
 type clientClass struct {
 	Class, Handle, Parent     string
+	Leaf                      string
 	Root                      bool
 	Prio                      int
 	Rate, Ceil, Burst, Cburst uint64
@@ -57,9 +58,16 @@ func (s *Subsystem) clientRateUpdates(ctx context.Context, item clientInterface)
 	if !s.readClientJSON(ctx, &qdiscs, "qdisc", "show", "dev", item.Name) {
 		return nil, false
 	}
+	leaves := map[string]bool{}
+	for i := range item.Download {
+		leaves[clientClassID(i)] = false
+	}
 	root, ingress := false, false
 	for _, q := range qdiscs {
+		seen, leaf := leaves[q.Parent]
 		switch {
+		case leaf && !seen && q.Kind == "fq_codel" && !q.Root:
+			leaves[q.Parent] = true
 		case len(item.Download) == 0 && q.Kind == "noqueue" && q.Handle == "0:" && q.Root && q.Parent == "" && len(q.Options) == 0 && !root:
 			root = true
 		case len(item.Download) > 0 && q.Kind == "htb" && q.Handle == "1:" && q.Root && !root:
@@ -88,12 +96,27 @@ func (s *Subsystem) clientRateUpdates(ctx context.Context, item clientInterface)
 	if !root || ingress != (len(item.Upload) > 0) {
 		return nil, false
 	}
+	for _, seen := range leaves {
+		if !seen {
+			return nil, false
+		}
+	}
+	var listed []clientClass
+	if !s.readClientJSON(ctx, &listed, "class", "show", "dev", item.Name) {
+		return nil, false
+	}
+	// fq_codel lists its active flows as classes of the leaf qdisc.
 	var classes []clientClass
+	for _, c := range listed {
+		if c.Class != "fq_codel" {
+			classes = append(classes, c)
+		}
+	}
 	wantClasses := 0
 	if len(item.Download) > 0 {
 		wantClasses = len(item.Download) + 1
 	}
-	if !s.readClientJSON(ctx, &classes, "class", "show", "dev", item.Name) || len(classes) != wantClasses {
+	if len(classes) != wantClasses {
 		return nil, false
 	}
 	byID := map[string]clientClass{}
@@ -112,7 +135,7 @@ func (s *Subsystem) clientRateUpdates(ctx context.Context, item clientInterface)
 	}
 	var updates [][]string
 	for i, client := range item.Download {
-		id := fmt.Sprintf("1:%d", i+10)
+		id := clientClassID(i)
 		current, exists := byID[id]
 		if !exists || current.Parent != "1:1" || current.Root {
 			return nil, false

@@ -140,10 +140,8 @@ func (s *Subsystem) applyClientInterface(ctx context.Context, item clientInterfa
 			return err
 		}
 		for index, client := range item.Download {
-			minor := index + 10
-			classID := fmt.Sprintf("1:%d", minor)
-			rate := fmt.Sprintf("%dkbit", client.DownKbit)
-			if _, err := s.Runner.Run(ctx, "tc", "class", "replace", "dev", item.Name, "parent", "1:1", "classid", classID, "htb", "rate", rate, "ceil", rate, "burst", "32k"); err != nil {
+			classID := clientClassID(index)
+			if err := s.addClientLeaf(ctx, item.Name, classID, fmt.Sprintf("%dkbit", client.DownKbit)); err != nil {
 				return err
 			}
 			if _, err := s.Runner.Run(ctx, "tc", "filter", "replace", "dev", item.Name, "parent", "1:", "protocol", "all", "pref", fmt.Sprint(100+index), "flower", "dst_mac", client.MAC, "classid", classID); err != nil {
@@ -166,6 +164,20 @@ func (s *Subsystem) applyClientInterface(ctx context.Context, item clientInterfa
 		}
 	}
 	return nil
+}
+
+func clientClassID(index int) string { return fmt.Sprintf("1:%d", index+10) }
+
+// addClientLeaf creates a limited client's HTB class with fq_codel: HTB's
+// default leaf queue is a 1000-packet FIFO, about a second at 10 Mbit/s.
+// Unlimited traffic stays in HTB's direct queue (the inner default class 1:1):
+// shaping it through a leaf measured ~20% slower at 10 Gbit/s.
+func (s *Subsystem) addClientLeaf(ctx context.Context, name, classID, rate string) error {
+	if _, err := s.Runner.Run(ctx, "tc", "class", "replace", "dev", name, "parent", "1:1", "classid", classID, "htb", "rate", rate, "ceil", rate, "burst", "32k"); err != nil {
+		return err
+	}
+	_, err := s.Runner.Run(ctx, "tc", "qdisc", "replace", "dev", name, "parent", classID, "fq_codel")
+	return err
 }
 
 func (s *Subsystem) healthClients(ctx context.Context, cfg *config.Config) error {
@@ -205,6 +217,12 @@ func (s *Subsystem) healthClients(ctx context.Context, cfg *config.Config) error
 			return fmt.Errorf("на %s осталось лишнее ограничение отдачи", item.Name)
 		}
 		if len(item.Download) > 0 {
+			qdiscBlocks := parseTrafficBlocks(out, "qdisc ")
+			for index := range item.Download {
+				if classID := clientClassID(index); !qdiscBlocks.hasTokens("qdisc", "fq_codel", "parent="+classID) {
+					return fmt.Errorf("в классе %s на %s нет очереди fq_codel", classID, item.Name)
+				}
+			}
 			classes, err := s.Runner.Run(ctx, "tc", "class", "show", "dev", item.Name)
 			if err != nil {
 				return err
@@ -218,7 +236,7 @@ func (s *Subsystem) healthClients(ctx context.Context, cfg *config.Config) error
 			expectedClasses := []string{"1:1"}
 			expectedMACs := make([]string, 0, len(item.Download))
 			for index, client := range item.Download {
-				classID := fmt.Sprintf("1:%d", index+10)
+				classID := clientClassID(index)
 				expectedClasses = append(expectedClasses, classID)
 				expectedMACs = append(expectedMACs, strings.ToLower(client.MAC))
 				if !classBlocks.hasTokens("class", "htb", classID, fmt.Sprintf("rate=%dkbit", client.DownKbit), fmt.Sprintf("ceil=%dkbit", client.DownKbit)) ||
