@@ -14,6 +14,7 @@ import (
 	"github.com/netos-router/netos/internal/config"
 	"github.com/netos-router/netos/internal/subsys/channels"
 	"github.com/netos-router/netos/internal/subsys/firewall"
+	"github.com/netos-router/netos/internal/subsys/multiwan"
 	"github.com/netos-router/netos/internal/system"
 )
 
@@ -119,7 +120,7 @@ func TestIntegrationChannelKeepsOwnNetworks(t *testing.T) {
 	cs.RTTablesPath = filepath.Join(root, "tables")
 	fw := firewall.New(runner, filepath.Join(root, "firewall"))
 
-	for _, mode := range []string{"direct", "client", "segment", "policy"} {
+	for _, mode := range []string{"direct", "client", "segment", "policy", "balance"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg.Clients[0].Channel, cfg.Networks[0].DefaultChannel, cfg.Policies = "", "", nil
 			switch mode {
@@ -127,6 +128,18 @@ func TestIntegrationChannelKeepsOwnNetworks(t *testing.T) {
 				cfg.Clients[0].Channel = "vpn"
 			case "segment":
 				cfg.Networks[0].DefaultChannel = "vpn"
+			case "balance":
+				// Both uplinks lead to the same provider: only the choice between
+				// an uplink table and the router's own routes matters here.
+				cfg.WANs[0].Index, cfg.WANs[0].Weight = 1, 1
+				cfg.Interfaces = append(cfg.Interfaces, config.Interface{ID: "spare", Name: "dutspare", Type: "physical", Enabled: true})
+				cfg.WANs = append(cfg.WANs, config.WAN{ID: "spare", Index: 2, Interface: "spare", Enabled: true, Weight: 1})
+				cfg.MultiWAN.Enabled, cfg.MultiWAN.Mode = true, "balance"
+				for i, wan := range cfg.WANs {
+					table := fmt.Sprint(3001 + i)
+					run("ip", "route", "add", "default", "via", "192.0.2.2", "table", table)
+					run("ip", "rule", "add", "fwmark", fmt.Sprintf("0x%x", multiwan.Mark(wan)), "priority", table, "lookup", table)
+				}
 			case "policy":
 				cfg.Policies = []config.Policy{{ID: "p", Enabled: true, Channel: "vpn", SrcIP: "192.0.3.2"}}
 			}
@@ -167,7 +180,7 @@ func TestIntegrationChannelKeepsOwnNetworks(t *testing.T) {
 			}
 			before := tunnelled()
 			remote("lan", "ping", "-n", "-c", "2", "-i", "0.2", "-W", "2", "198.51.100.2")
-			if used := tunnelled() != before; used != (mode != "direct") {
+			if used := tunnelled() != before; used != (mode != "direct" && mode != "balance") {
 				t.Errorf("internet through the tunnel: %v", used)
 			}
 		})

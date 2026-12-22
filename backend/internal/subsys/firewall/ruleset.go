@@ -1197,10 +1197,8 @@ func (b *builder) multiWANPolicies(cfg *config.Config) {
 		}
 	}
 	b.line("-A NETOS-MULTIWAN -m addrtype --dst-type LOCAL -j RETURN")
-	for _, network := range cfg.Networks {
-		if network.Enabled {
-			b.line("-A NETOS-MULTIWAN -d %s -j RETURN", subnetOf(network.RouterAddress))
-		}
+	for _, subnet := range ownNetworks(cfg) {
+		b.line("-A NETOS-MULTIWAN -d %s -j RETURN", subnet)
 	}
 	remaining := total
 	for i, wan := range wans {
