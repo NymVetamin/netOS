@@ -183,7 +183,7 @@ func (c *Config) warnTunnelUse(r *ValidationResult, path string, t Tunnel, remot
 			continue
 		}
 		destination, err := netip.ParsePrefix(route.Destination)
-		if route.Destination == "default" || err == nil && destination.Contains(remote) {
+		if route.Destination == "default" || route.Destination == remote.String() || err == nil && destination.Contains(remote) {
 			r.warnf(fmt.Sprintf("routing.static[%d].destination", i), "маршрут отправляет в туннель %q и адрес его другой стороны %s: без отдельного маршрута до неё туннель замкнётся сам на себя", t.Name, t.Remote)
 		}
 	}

@@ -81,8 +81,9 @@ func TestTunnelUseWarnings(t *testing.T) {
 		}
 	}
 	c.Channels = nil
-	c.Routing.Static = []StaticRoute{{Enabled: true, Destination: "default", Gateway: "10.255.0.2"}, {Enabled: true, Destination: "10.50.0.0/16", Interface: "tnl1"}}
-	if _, got := tunnelProblems(c); strings.Join(got, " ") != "routing.static[0].destination" {
+	c.Routing.Static = []StaticRoute{{Enabled: true, Destination: "default", Gateway: "10.255.0.2"}, {Enabled: true, Destination: "10.50.0.0/16", Interface: "tnl1"},
+		{Enabled: true, Destination: "203.0.113.5", Interface: "tnl1"}, {Enabled: true, Destination: "203.0.113.5/32", Interface: "tnl1", Metric: 5}, {Enabled: true, Destination: "203.0.113.6", Interface: "tnl1"}}
+	if _, got := tunnelProblems(c); strings.Join(got, " ") != "routing.static[0].destination routing.static[2].destination routing.static[3].destination" {
 		t.Errorf("tunnel routed into itself: %q", got)
 	}
 }
