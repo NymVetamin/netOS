@@ -36,7 +36,7 @@ export function tunnelUplinks(config: any, live: any[]): (tunnel: any) => any {
   const connected = live.flatMap((wan) => {
     const net = wan.link_up && parseCIDR(wan.address);
     return net ? [{ net, metric: 0, wan }] : [];
-  });
+  }).sort((a, b) => b.net.bits - a.net.bits); // шлюз ищется в самой узкой подсети
   const routes: { net: any; metric: any; wan: any }[] = [
     ...connected,
     ...live.filter((w) => w.up && metrics.has(w.id)).map((wan) => ({ net: { net: 0, bits: 0 }, metric: metrics.get(wan.id), wan })),

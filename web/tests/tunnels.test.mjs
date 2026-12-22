@@ -78,6 +78,14 @@ test("the other side is given the address of the uplink the tunnel uses", () => 
   assert.equal(pick({}, [{ ...viaA, metric: 20 }, { ...viaA, gateway: "192.0.2.1", metric: 10 }]), "b", "then metric");
   assert.equal(pick({}, [{ destination: "default", interface: "eth0", metric: 60 }]), "b");
   assert.equal(pick({}, [{ destination: "default", interface: "eth0", metric: 40 }]), "a");
+  const overlapping = [
+    { ...live[0], address: "198.51.100.10/24" },
+    { ...live[1], address: "198.51.100.130/25" },
+  ];
+  for (const links of [overlapping, [...overlapping].reverse()]) {
+    assert.equal(pick({}, [{ ...viaA, gateway: "198.51.100.129" }], links), "b", "the gateway is in the narrower network");
+    assert.equal(pick({}, [viaA], links), "a");
+  }
   assert.equal(pick({}, [{ destination: "203.0.113.5", interface: "br0" }]), undefined, "not an uplink");
   assert.equal(pick({}, [{ destination: "203.0.113.5", type: "blackhole", interface: "eth0" }]), undefined);
 });
