@@ -27,6 +27,7 @@ import (
 	"github.com/netos-router/netos/internal/subsys/services"
 	"github.com/netos-router/netos/internal/subsys/socks"
 	"github.com/netos-router/netos/internal/subsys/sysctl"
+	"github.com/netos-router/netos/internal/subsys/tunnels"
 	"github.com/netos-router/netos/internal/subsys/vpnservers"
 	"github.com/netos-router/netos/internal/subsys/wifi"
 )
@@ -288,6 +289,10 @@ var artifacts = []Artifact{
 			}
 			return monitor.Render(c, false), nil
 		},
+	},
+	{
+		ID: "ip-tunnels", Title: "Туннели GRE и IPIP",
+		Active: nonEmpty(tunnels.Render), Render: orEmpty(tunnels.Render, "# Нет включённых туннелей.\n"),
 	},
 	{
 		ID: "wireguard", Title: "Конфигурация WireGuard",

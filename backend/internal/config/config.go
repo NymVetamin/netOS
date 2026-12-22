@@ -46,6 +46,7 @@ type Config struct {
 	Components     []Component    `json:"components" plan:"Компоненты" sensitivity:"public"`
 	Interfaces     []Interface    `json:"interfaces" plan:"Интерфейсы" sensitivity:"public"`
 	Networks       []Network      `json:"networks" plan:"Локальные сети" sensitivity:"public"`
+	Tunnels        []Tunnel       `json:"tunnels,omitempty" plan:"Туннели" sensitivity:"public"`
 	WANs           []WAN          `json:"wans" plan:"Аплинки" sensitivity:"public"`
 	MultiWAN       MultiWAN       `json:"multiwan" plan:"Несколько аплинков" sensitivity:"public"`
 	Routing        Routing        `json:"routing" plan:"Маршрутизация" sensitivity:"public"`

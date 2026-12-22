@@ -14,7 +14,7 @@ import (
 var rootSections = map[string][]string{
 	"traffic_monitor": {"system", "dashboard"},
 	"system":          {"system"}, "ipv6": {"system"}, "interfaces": {"network"}, "networks": {"network"},
-	"wans": {"network"}, "multiwan": {"network"}, "routing": {"routing"}, "firewall": {"firewall"},
+	"wans": {"network"}, "tunnels": {"network"}, "multiwan": {"network"}, "routing": {"routing"}, "firewall": {"firewall"},
 	"dhcp": {"services"}, "dns": {"services"}, "socks": {"services"}, "iptv": {"services"}, "clients": {"clients"},
 	"channels": {"channels"}, "policies": {"channels"}, "vpn_servers": {"vpn-servers"},
 	"wifi": {"wifi"}, "qos": {"traffic"}, "ddns": {"services"}, "samba": {"storage"}, "components": {"components"},
@@ -86,6 +86,7 @@ func projectConfig(r *http.Request, cfg *config.Config) (*config.Config, error) 
 	// Cross-section selectors get only labels and topology, not service settings.
 	if anySection(r, false, "dashboard", "map", "clients", "network", "routing", "channels", "vpn-servers", "wifi", "traffic", "firewall", "services", "storage") {
 		if !may(r, "network", false) {
+			visible["tunnels"] = selectList(full["tunnels"], "id", "name", "index", "enabled", "zone")
 			visible["wans"] = selectList(full["wans"], "id", "name", "interface", "enabled", "proto", "index")
 		}
 		if !may(r, "services", false) {

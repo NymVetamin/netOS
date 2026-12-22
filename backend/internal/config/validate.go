@@ -72,6 +72,7 @@ func (c *Config) Validate() *ValidationResult {
 	c.validateInterfaces(r)
 	c.validateNetworks(r)
 	c.validateWANs(r)
+	c.validateTunnels(r)
 	c.validateRouting(r)
 	c.validateFirewall(r)
 	c.validateDHCP(r)
@@ -124,6 +125,10 @@ func (c *Config) validateHumanText(r *ValidationResult) {
 		name(fmt.Sprintf("wans[%d].name", i), value.Name)
 		name(fmt.Sprintf("wans[%d].service", i), value.Service)
 		name(fmt.Sprintf("wans[%d].ac", i), value.AC)
+	}
+	for i, value := range c.Tunnels {
+		name(fmt.Sprintf("tunnels[%d].name", i), value.Name)
+		comment(fmt.Sprintf("tunnels[%d].comment", i), value.Comment)
 	}
 	for i, value := range c.Routing.Static {
 		name(fmt.Sprintf("routing.static[%d].name", i), value.Name)
@@ -199,6 +204,9 @@ func (c *Config) validateObjectIDs(r *ValidationResult) {
 	}
 	for i, v := range c.WANs {
 		check(fmt.Sprintf("wans[%d].id", i), v.ID)
+	}
+	for i, v := range c.Tunnels {
+		check(fmt.Sprintf("tunnels[%d].id", i), v.ID)
 	}
 	for i, v := range c.Routing.Static {
 		check(fmt.Sprintf("routing.static[%d].id", i), v.ID)
@@ -1626,6 +1634,9 @@ func (c *Config) validateFirewall(r *ValidationResult) {
 			ifaceNames["ppp-"+w.ID] = true
 		}
 	}
+	for _, t := range c.Tunnels {
+		ifaceNames[TunnelInterface(t)] = true
+	}
 
 	for i, n := range c.Firewall.NAT {
 		path := fmt.Sprintf("firewall.nat[%d]", i)
@@ -1762,6 +1773,11 @@ func (c *Config) ruleGrantsManagement(r FirewallRule, sets map[string]bool) bool
 
 // zoneHasInterfaces сообщает, есть ли в зоне хоть один действующий интерфейс.
 func (c *Config) zoneHasInterfaces(zone string) bool {
+	for _, t := range c.Tunnels {
+		if t.Enabled && t.Zone == zone {
+			return true
+		}
+	}
 	for _, n := range c.Networks {
 		if n.Enabled && n.Zone == zone {
 			return true

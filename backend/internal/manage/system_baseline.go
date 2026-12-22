@@ -525,6 +525,7 @@ func (m *Manager) ownedVirtualInterfaceNames() (map[string]bool, error) {
 		filepath.Join(m.StateDir, "generated", "owned-channels.json"),
 		filepath.Join(m.StateDir, "generated", "owned-vpn-servers.json"),
 		filepath.Join(m.StateDir, "generated", "owned-qos.json"),
+		filepath.Join(m.StateDir, "generated", "owned-tunnels.json"),
 	} {
 		data, err := os.ReadFile(path)
 		if os.IsNotExist(err) {

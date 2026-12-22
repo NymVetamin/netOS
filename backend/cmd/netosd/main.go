@@ -45,6 +45,7 @@ import (
 	"github.com/netos-router/netos/internal/subsys/services"
 	"github.com/netos-router/netos/internal/subsys/socks"
 	"github.com/netos-router/netos/internal/subsys/sysctl"
+	"github.com/netos-router/netos/internal/subsys/tunnels"
 	"github.com/netos-router/netos/internal/subsys/vpnservers"
 	"github.com/netos-router/netos/internal/subsys/wifi"
 	"github.com/netos-router/netos/internal/system"
@@ -672,6 +673,7 @@ func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger a
 		multiWAN,
 		qos.New(runner, stateDir),
 		networkConfig,
+		tunnels.New(runner, stateDir),
 		routing.New(runner),
 		channelMonitor,
 		vpnSubsystem,

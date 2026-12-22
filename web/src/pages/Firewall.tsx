@@ -1,4 +1,5 @@
 import { interfaceDisplay } from "../interfaceDisplay";
+import { tunnelInterface } from "../tunnels";
 import { managedNATOwners } from "../channelNAT";
 import { AutomaticRuleRow, AutomaticNATRow, includeAutomatic, RuleGroup } from "./FirewallRules";
 import { Ref, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -798,6 +799,9 @@ function natInterfaceOptions(config: any): { key: string; name: string; hint?: s
       hint: `сессия аплинка «${wan.name || wan.id}»`,
     });
   }
+  for (const tunnel of config.tunnels || []) {
+    options.push({ key: `tunnel:${tunnel.id}`, name: tunnelInterface(tunnel), hint: `туннель «${tunnel.name || tunnel.id}»` });
+  }
   return options;
 }
 
@@ -1146,6 +1150,9 @@ function interfacesByZone(config: any): Map<string, string[]> {
       channel.type === "l2tp" ? "ppp-ch" :
       channel.type === "ikev2" ? "xfrm-ch" : "tun-ch";
     add("wan", `${prefix}${channel.index}`);
+  }
+  for (const tunnel of config.tunnels || []) {
+    if (tunnel.enabled) add(tunnel.zone, tunnelInterface(tunnel));
   }
   for (const server of config.vpn_servers || []) {
     if (!server.enabled) continue;

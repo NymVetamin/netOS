@@ -317,7 +317,10 @@ func (c *Collector) InterfaceStats() ([]InterfaceStat, error) {
 	var out []InterfaceStat
 	for _, e := range entries {
 		name := e.Name()
-		if name == "lo" {
+		switch name {
+		// Кроме lo скрываем заготовки, которые ядро добавляет само вместе с
+		// модулями GRE и IPIP: настроить или удалить их нельзя.
+		case "lo", "gre0", "gretap0", "erspan0", "tunl0":
 			continue
 		}
 		base := filepath.Join(root, name)

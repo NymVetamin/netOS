@@ -26,6 +26,9 @@ func splitRoutes(cfg *config.Config, includeBase bool) (base, tunnels []config.S
 						owners[name] = ch.Enabled
 					}
 				}
+				for _, t := range cfg.Tunnels {
+					owners[config.TunnelInterface(t)] = t.Enabled
+				}
 				// A WG peer used as an exit shares the server's interface. Only the
 				// server switch controls the lifetime of that device.
 				for _, s := range cfg.VPNServers {

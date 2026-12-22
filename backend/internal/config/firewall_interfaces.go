@@ -29,6 +29,11 @@ func (c *Config) firewallInterfaceInZone(name, zone string, interfaceName func(s
 			return true
 		}
 	}
+	for _, t := range c.Tunnels {
+		if t.Zone == zone && TunnelInterface(t) == name {
+			return true
+		}
+	}
 	if zone == "wan" {
 		for _, w := range c.WANs {
 			iface := interfaceName(w.Interface)

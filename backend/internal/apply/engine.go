@@ -91,6 +91,8 @@ var Order = []string{
 	"wan",
 	"multiwan",
 	"qos",
+	// Статический маршрут может вести через туннель, поэтому туннели раньше.
+	"ip-tunnels",
 	"routing",
 	"channels",
 	"vpn-servers",
@@ -119,7 +121,7 @@ var Order = []string{
 var startupConnectivityOrder = []string{
 	"iptv-prepare",
 	"socks-prepare",
-	"netconf", "interfaces", "ipv6", "networks", "wan", "multiwan", "routing", "firewall", "ipv6-discovery",
+	"netconf", "interfaces", "ipv6", "networks", "wan", "multiwan", "ip-tunnels", "routing", "firewall", "ipv6-discovery",
 }
 
 // connectivitySubsystems — подсистемы, изменение которых способно оборвать

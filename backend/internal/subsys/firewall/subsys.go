@@ -579,6 +579,8 @@ var coreSelectorAlias = map[string]string{
 	"-p": "-p", "--protocol": "-p",
 }
 
+var protocolNumbers = map[string]string{"igmp": "2", "ipencap": "4", "gre": "47"}
+
 func canonicalRuleTokens(line string) string {
 	tokens := splitRuleTokens(line)
 	if len(tokens) < 2 || tokens[0] != "-A" {
@@ -599,9 +601,9 @@ func canonicalRuleTokens(line string) string {
 		if isCore && i+1 < len(tokens) {
 			i++
 			value := tokens[i]
-			// iptables-nft saves IGMP by its IP protocol number.
-			if flag == "-p" && value == "igmp" {
-				value = "2"
+			// iptables versions save these by name or by protocol number.
+			if number := protocolNumbers[value]; flag == "-p" && number != "" {
+				value = number
 			}
 			if flag == "-s" || flag == "-d" {
 				value = canonicalAddress(value)

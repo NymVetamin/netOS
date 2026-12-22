@@ -150,6 +150,7 @@ Torch учитывает IPv4, IPv6 и ARP без отсечения колич�
 - Интерфейсы, бриджи, VLAN, bond
 - Несколько LAN-сегментов со своими подсетями и изоляцией
 - WAN: DHCP, статика, PPPoE и L2TP; Multi-WAN failover и взвешенная балансировка с активными пробами
+- Туннели GRE и IPIP до другой машины: firewall и MTU настраиваются сами, панель даёт готовые команды для другой стороны. Трафик не шифруется — внутри можно пустить WireGuard
 - DHCP-сервер на выбор: dnsmasq, isc-dhcp-server, kea
 - IPTV: IGMP proxy от выбранного Ethernet/VLAN-аплинка к выбранным локальным сетям
 - DNS-резолвер на выбор: dnsmasq, unbound или dnsproxy — с DoT/DoH/DoQ

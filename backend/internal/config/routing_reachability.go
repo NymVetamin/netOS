@@ -37,6 +37,11 @@ func (c *Config) staticGatewayConnected(route StaticRoute, gateway netip.Addr, i
 			return true
 		}
 	}
+	for _, t := range c.Tunnels {
+		if t.Enabled && contains(t.Address, TunnelInterface(t)) {
+			return true
+		}
+	}
 	for _, server := range c.VPNServers {
 		if server.Enabled && route.Interface == "" && contains(server.Subnet, "") {
 			return true

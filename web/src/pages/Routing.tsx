@@ -1,5 +1,6 @@
 import { interfaceLabel } from "../interfaceDisplay";
 import { channelNATInterface } from "../channelNAT";
+import { tunnelInterface } from "../tunnels";
 import { useEffect, useMemo, useState } from "react";
 import { api, RouteEntry } from "../api";
 import { automaticTables, canonicalTable, nextRouteTable, nextRulePriority, observedTables } from "../routingTables";
@@ -26,6 +27,9 @@ export function routeInterfaceOptions(config: any, labels?: ReadonlyMap<string, 
   for (const c of config.channels || []) {
     const name = channelNATInterface(c);
     add(name, `${name} — канал «${c.name || c.id}»`, c.wireguard_peer || c.enabled ? undefined : "Неактивен: канал выключен");
+  }
+  for (const t of config.tunnels || []) {
+    add(tunnelInterface(t), `${tunnelInterface(t)} — туннель «${t.name || t.id}»`, t.enabled ? undefined : "Неактивен: туннель выключен");
   }
   for (const s of config.vpn_servers || []) {
     if (s.type !== "wireguard" || !(s.index > 0)) continue;

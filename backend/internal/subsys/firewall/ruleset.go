@@ -122,6 +122,11 @@ func buildZoneMap(cfg *config.Config) zoneMap {
 			add("wan", config.ChannelInterface(ch))
 		}
 	}
+	for _, t := range cfg.Tunnels {
+		if t.Enabled {
+			add(t.Zone, config.TunnelInterface(t))
+		}
+	}
 	for _, s := range cfg.VPNServers {
 		if s.Enabled {
 			add("vpn", serverInterface(s))
@@ -420,6 +425,7 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 		}
 		if c.hook.flow == "in" && c.zone.Name == "wan" {
 			b.vpnServerAccept(cfg, c.chain)
+			b.tunnelAccept(cfg, c.chain)
 		}
 		if c.hook.flow == "forward" {
 			b.intersegmentDefault(cfg, c.chain, c.zone.Name)
@@ -531,6 +537,20 @@ func (b *builder) vpnServerAccept(cfg *config.Config, chain string) {
 				b.line("-A %s -p udp --dport 1701 -m comment --comment %q -j ACCEPT", chain, comment)
 			}
 		}
+	}
+}
+
+// tunnelAccept впускает внешние пакеты туннеля только от его другой стороны.
+func (b *builder) tunnelAccept(cfg *config.Config, chain string) {
+	for _, t := range cfg.Tunnels {
+		if !t.Enabled {
+			continue
+		}
+		protocol := 47 // GRE
+		if t.Type == "ipip" {
+			protocol = 4
+		}
+		b.line("-A %s -s %s/32 -p %d -m comment --comment %q -j ACCEPT", chain, t.Remote, protocol, truncate("туннель «"+t.Name+"»", 240))
 	}
 }
 
@@ -1036,13 +1056,24 @@ func (b *builder) mangle(cfg *config.Config, zones zoneMap) {
 	b.multiWANPolicies(cfg)
 	b.reducedPathMSS(cfg)
 
+	clamp := func(iface string) {
+		b.line("-A FORWARD -o %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %q -j TCPMSS --clamp-mss-to-pmtu",
+			iface, "подгонка размера пакетов")
+	}
+	clamped := map[string]bool{}
 	for _, z := range cfg.Firewall.Zones {
 		if !z.MSSClamp {
 			continue
 		}
+		clamped[z.Name] = true
 		for _, iface := range zones.members[z.Name] {
-			b.line("-A FORWARD -o %s -p tcp --tcp-flags SYN,RST SYN -m comment --comment %q -j TCPMSS --clamp-mss-to-pmtu",
-				iface, "подгонка размера пакетов")
+			clamp(iface)
+		}
+	}
+	// A tunnel is narrower than any segment, whatever zone it was put in.
+	for _, t := range cfg.Tunnels {
+		if t.Enabled && !clamped[t.Zone] {
+			clamp(config.TunnelInterface(t))
 		}
 	}
 
@@ -1401,13 +1432,18 @@ func (b *builder) channelPolicies(cfg *config.Config) {
 	}
 }
 
-// ownNetworks lists the segments, VPN server subnets and statically routed
-// private networks. A public static destination stays in the channel: once its
+// ownNetworks lists the segments, VPN server subnets, tunnels and statically
+// routed private networks. A public static destination stays in the channel: once its
 // route disappears, the traffic would leak past the kill-switch to the uplink.
 func ownNetworks(cfg *config.Config) []string {
 	seen := map[string]bool{}
 	for _, segment := range cfg.InternalSegments() {
 		seen[segment.Subnet] = true
+	}
+	for _, t := range cfg.Tunnels {
+		if prefix, err := netip.ParsePrefix(t.Address); t.Enabled && err == nil {
+			seen[prefix.Masked().String()] = true
+		}
 	}
 	for _, route := range cfg.Routing.Static {
 		if !route.Enabled || (route.Table != "" && route.Table != "main") || (route.Type != "" && route.Type != "unicast") {

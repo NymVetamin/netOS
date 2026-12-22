@@ -1,0 +1,65 @@
+// Имя интерфейса задаёт backend (config.TunnelInterface).
+export const tunnelInterface = (tunnel: any): string => `tnl${tunnel.index}`;
+
+// Новый туннель: свободный номер и своя маленькая сеть на два адреса.
+export function nextTunnel(tunnels: any[], id: string) {
+  const used = new Set(tunnels.map((tunnel) => tunnel.index));
+  let index = 1;
+  while (used.has(index)) index++;
+  return {
+    id, index, name: `Туннель ${index}`, enabled: false, type: "gre", remote: "", zone: "wan",
+    address: index <= 64 ? `10.255.255.${4 * (index - 1) + 1}/30` : "",
+  };
+}
+
+// Адрес другой стороны: второй из двух в /30 и /31, иначе соседний.
+export function peerAddress(address: string): string {
+  const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(address);
+  if (!match) return "";
+  const [a, b, c, d, bits] = match.slice(1).map(Number);
+  if (a > 255 || b > 255 || c > 255 || d > 255 || bits < 8 || bits > 31) return "";
+  const size = 2 ** (32 - bits);
+  const value = ((a * 256 + b) * 256 + c) * 256 + d;
+  const offset = value % size;
+  const peer = bits === 31 ? value - offset + (1 - offset) : offset + 1 < size - 1 ? value + 1 : value - 1;
+  return [24, 16, 8, 0].map((shift) => Math.floor(peer / 2 ** shift) % 256).join(".") + `/${bits}`;
+}
+
+// Адрес, по которому роутер видно из интернета. За NAT провайдера его не узнать.
+export function publicAddress(address: string): string {
+  const ip = (address || "").split("/")[0];
+  const [a, b] = ip.split(".").map(Number);
+  const isPrivate = a === 10 || a === 172 && b >= 16 && b < 32 || a === 192 && b === 168 || a === 100 && b >= 64 && b < 128;
+  return !ip || isPrivate ? "" : ip;
+}
+
+export const ROUTER_ADDRESS = "АДРЕС_ЭТОГО_РОУТЕРА";
+
+// Настройка другой стороны. Служба systemd, а не /etc/network/interfaces или
+// networkd: она одинаково работает при любом способе настройки сети.
+export function farSideConfig(tunnel: any, router: string, mtu: number): string {
+  const name = `${tunnel.type}-netos`;
+  const remote = router || ROUTER_ADDRESS;
+  const rule = `INPUT -s ${remote} -p ${tunnel.type === "ipip" ? 4 : 47} -j ACCEPT`;
+  return `cat > /etc/systemd/system/${name}.service <<'EOF'
+[Unit]
+Description=Tunnel to netOS
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=ip link add ${name} type ${tunnel.type} remote ${remote} ttl 255
+ExecStart=ip addr add ${peerAddress(tunnel.address)} dev ${name}
+ExecStart=ip link set ${name} mtu ${mtu} up
+ExecStart=-iptables -I ${rule}
+ExecStop=-iptables -D ${rule}
+ExecStop=ip link del ${name}
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now ${name}
+`;
+}

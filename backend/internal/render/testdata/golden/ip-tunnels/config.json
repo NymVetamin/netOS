@@ -1,0 +1,25 @@
+{
+  "interfaces": [
+    {"id": "wan0", "name": "eth0", "type": "physical", "enabled": true},
+    {"id": "wan1", "name": "eth2", "type": "physical", "enabled": true},
+    {"id": "lan0", "name": "eth1", "type": "physical", "enabled": true}
+  ],
+  "wans": [
+    {"id": "isp", "index": 1, "name": "Провайдер", "interface": "wan0", "enabled": true, "proto": "dhcp", "metric": 100, "weight": 1},
+    {"id": "spare", "index": 2, "name": "Резерв", "interface": "wan1", "enabled": true, "proto": "dhcp", "metric": 101, "weight": 1}
+  ],
+  "multiwan": {"enabled": true, "mode": "failover", "sticky_connections": true},
+  "networks": [
+    {"id": "home", "name": "Дом", "interface": "lan0", "router_address": "192.168.1.1/24", "enabled": true, "zone": "lan"}
+  ],
+  "tunnels": [
+    {"id": "office", "index": 1, "name": "Офис", "enabled": true, "type": "gre", "remote": "198.51.100.7", "address": "10.255.0.1/30", "zone": "lan", "wan": "spare"},
+    {"id": "vps", "index": 2, "name": "VPS", "enabled": true, "type": "ipip", "remote": "203.0.113.9", "address": "10.255.0.5/30", "zone": "wan", "mtu": 1400},
+    {"id": "old", "index": 3, "name": "Старый", "enabled": false, "type": "gre", "remote": "203.0.113.10", "address": "10.255.0.9/30", "zone": "wan"}
+  ],
+  "routing": {"static": [
+    {"id": "office-net", "name": "Сеть офиса", "enabled": true, "destination": "192.168.50.0/24", "interface": "tnl1"},
+    {"id": "old-net", "name": "Старая сеть", "enabled": true, "destination": "192.168.60.0/24", "interface": "tnl3"}
+  ], "tables": [], "rules": []},
+  "firewall": {"enabled": true, "nat": []}
+}

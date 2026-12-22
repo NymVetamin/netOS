@@ -12,6 +12,7 @@ networks	internal/subsys/netiface	TestNetworksApplyAddsAndThenRemovesOnlyOwnedAd
 wan	internal/subsys/netiface	TestApplyStaticPreservesUnownedAddresses	Применение статического аплинка сохраняет чужие адреса
 multiwan	internal/subsys/multiwan	TestApplyRestoresRouteAfterDaemonCrash	Маршрут восстанавливается после аварии демона
 qos	internal/subsys/qos	TestIntegrationRateUpdatePreservesOtherClientTraffic	Изменение лимита одного клиента сохраняет поток второго
+ip-tunnels	internal/subsys/tunnels	TestIntegrationTunnelLifecycle	Туннель GRE и IPIP создаётся, пропускает трафик, повторно применяется и удаляется на Linux
 routing	internal/subsys/routing	TestApplyRoutesDeletesUnconfiguredStaticRoutes	Убираются отсутствующие в конфигурации статические маршруты
 channels	internal/subsys/channels	TestMonitorAppliesBlockAndRestoresChannel	Монитор блокирует неисправный канал и восстанавливает его
 vpn-servers	internal/subsys/vpnservers	TestWireGuardPeerQueryFailureAndRetry	После ошибки опроса WireGuard допускается повтор

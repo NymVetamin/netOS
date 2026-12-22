@@ -1,6 +1,7 @@
 import { networkInterfaceView, nextVlan } from "../networkInterfaceView";
 import { segmentAddresses } from "../segmentAddresses";
 import { SectionLink } from "../permissions";
+import { TunnelSection } from "./Tunnels";
 import { useStatusPolling } from "../StatusPollingContext";
 import { interfaceLabel } from "../interfaceDisplay";
 import { linkSpeed, PortLinkSettings } from "./PortLinkSettings";
@@ -61,10 +62,11 @@ export function NetworkPage({
         <p>Аплинки, локальные сети и физические порты</p>
       </div>
 
-      <ProblemsFor problems={problems} prefixes={["wans", "multiwan", "networks", "interfaces"]} />
+      <ProblemsFor problems={problems} prefixes={["wans", "multiwan", "networks", "tunnels", "interfaces"]} />
 
       <UplinkSection config={config} patch={patch} interfaceView={interfaceView} />
       <SegmentSection config={config} patch={patch} interfaceView={interfaceView} />
+      <TunnelSection config={config} patch={patch} />
       <InterfaceSection config={config} patch={patch} interfaceView={interfaceView} />
     </>
   );

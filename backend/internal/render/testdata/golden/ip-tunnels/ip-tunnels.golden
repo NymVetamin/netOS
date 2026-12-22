@@ -1,0 +1,8 @@
+# --- Офис ---
+ip link add tnl1 type gre remote 198.51.100.7 ttl 255 fwmark 0x3002
+ip link set tnl1 up  # MTU: по аплинку
+ip addr add 10.255.0.1/30 dev tnl1
+# --- VPS ---
+ip link add tnl2 type ipip remote 203.0.113.9 ttl 255
+ip link set tnl2 up  # MTU: 1400
+ip addr add 10.255.0.5/30 dev tnl2
