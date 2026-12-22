@@ -82,8 +82,13 @@ export function tunnelActivity(arrivals: Arrivals | undefined, now: number): "ar
 
 // Настройка другой стороны. Служба systemd, а не /etc/network/interfaces или
 // networkd: она одинаково работает при любом способе настройки сети.
+// Команды выполняют и повторно, после смены настроек. Прежняя служба
+// останавливается первой: disable и daemon-reload перечитали бы файл, а ей нужны старые правила. Всё одной
+// строкой, чтобы ssh через сам туннель не оборвался на середине.
 export function farSideConfig(tunnel: any, router: string, mtu: number): string {
   const name = `${tunnel.type}-netos`;
+  const other = `${tunnel.type === "ipip" ? "gre" : "ipip"}-netos`;
+  const peer = peerAddress(tunnel.address);
   const remote = router || ROUTER_ADDRESS;
   const rule = `INPUT -s ${remote} -p ${tunnel.type === "ipip" ? 4 : 47} -j ACCEPT`;
   return `cat > /etc/systemd/system/${name}.service <<'EOF'
@@ -95,16 +100,15 @@ After=network.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=ip link add ${name} type ${tunnel.type} remote ${remote} ttl 255
-ExecStart=ip addr add ${peerAddress(tunnel.address)} dev ${name}
+ExecStart=ip addr add ${peer} dev ${name}
 ExecStart=ip link set ${name} mtu ${mtu} up
 ExecStart=-iptables -I ${rule}
-ExecStop=-iptables -D ${rule}
-ExecStop=ip link del ${name}
+ExecStopPost=-iptables -D ${rule}
+ExecStopPost=-ip link del ${name}
 
 [Install]
 WantedBy=multi-user.target
 EOF
-systemctl daemon-reload
-systemctl enable --now ${name}
+systemctl stop ${name} 2>/dev/null; grep -qs ' ${peer} ' /etc/systemd/system/${other}.service && systemctl disable --now ${other}; systemctl daemon-reload; systemctl enable --now ${name}
 `;
 }

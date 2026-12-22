@@ -41,6 +41,9 @@ test("far side configuration mirrors the tunnel", () => {
   const tunnel = { type: "gre", address: "10.255.255.1/30" };
   const text = farSideConfig(tunnel, "203.0.113.9", 1476);
   for (const part of ["ip addr add 10.255.255.2/30 dev gre-netos", "mtu 1476 up", "type gre remote 203.0.113.9 ttl 255", "-s 203.0.113.9 -p 47"]) assert.ok(text.includes(part), part);
+  // A running service must be replaced, and stopped by its old definition.
+  const last = text.trim().split("\n").at(-1);
+  assert.match(last, /^systemctl stop gre-netos .*; grep -qs ' 10\.255\.255\.2\/30 ' \S+\/ipip-netos\.service && systemctl disable --now ipip-netos; systemctl daemon-reload; systemctl enable --now gre-netos$/);
   assert.ok(farSideConfig({ ...tunnel, type: "ipip" }, "", 1480).includes(`type ipip remote ${ROUTER_ADDRESS}`));
 });
 
