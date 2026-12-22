@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -370,5 +372,38 @@ func TestDiagnosticsDNSLoggingFlag(t *testing.T) {
 	}
 	if _, err := mergeScopedConfig(r, cfg, shown); err == nil {
 		t.Fatal("read-only DNS flag changed")
+	}
+}
+
+// The merge walks the keys the browser sent, so a list that disappears from
+// JSON when empty can never be cleared by a limited account.
+func TestScopedNetworkClearsTunnelsAndSeesZones(t *testing.T) {
+	root := reflect.TypeOf(config.Config{})
+	for i := range root.NumField() {
+		if tag := root.Field(i).Tag.Get("json"); strings.Contains(tag, "omitempty") {
+			t.Errorf("section %s must not be omitted when empty", tag)
+		}
+	}
+	cfg := config.Default()
+	cfg.Tunnels = []config.Tunnel{{ID: "a", Index: 1, Name: "A", Type: "gre", Zone: "wan"}}
+	r := limitedRequest(map[string]string{"network": "manage"})
+	shown, err := scopedConfig(r, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shown.Firewall.Zones) != len(cfg.Firewall.Zones) || shown.Firewall.Zones[0].Name != cfg.Firewall.Zones[0].Name || shown.Firewall.Zones[0].Policy != "" {
+		t.Fatalf("zones for the selector: %+v", shown.Firewall.Zones)
+	}
+	shown.Tunnels = nil
+	merged, err := mergeScopedConfig(r, cfg, shown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(merged.Tunnels) != 0 || !reflect.DeepEqual(merged.Firewall, cfg.Firewall) {
+		t.Fatalf("tunnels %+v, firewall changed: %v", merged.Tunnels, !reflect.DeepEqual(merged.Firewall, cfg.Firewall))
+	}
+	shown.Firewall.Zones[0].Policy = "accept"
+	if _, err := mergeScopedConfig(r, cfg, shown); err == nil {
+		t.Fatal("network account changed a firewall zone")
 	}
 }

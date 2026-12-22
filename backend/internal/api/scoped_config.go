@@ -118,6 +118,10 @@ func projectConfig(r *http.Request, cfg *config.Config) (*config.Config, error) 
 		if err != nil {
 			return nil, err
 		}
+		// Segments and tunnels are assigned to a zone on the network page.
+		for _, zone := range cfg.Firewall.Zones {
+			out.Firewall.Zones = append(out.Firewall.Zones, config.Zone{Name: zone.Name, Title: zone.Title})
+		}
 		isWANMasquerade := wanMasqueradeMatcher(cfg)
 		for _, rule := range cfg.Firewall.NAT {
 			if isWANMasquerade(rule) {
