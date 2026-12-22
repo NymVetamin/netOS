@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net/netip"
 	"sort"
 )
@@ -66,6 +67,7 @@ func (c *Config) IsolationDestinations(server VPNServer) []string {
 // OwnNetworks lists the segments, VPN server subnets, tunnels and statically
 // routed private networks. A public static destination stays in the channel: once its
 // route disappears, the traffic would leak past the kill-switch to the uplink.
+// For the same reason a route through a disabled interface does not count.
 func (c *Config) OwnNetworks() []string {
 	seen := map[string]bool{}
 	for _, segment := range c.InternalSegments() {
@@ -76,7 +78,11 @@ func (c *Config) OwnNetworks() []string {
 			seen[prefix.Masked().String()] = true
 		}
 	}
+	owners := c.RouteOwners()
 	for _, route := range c.Routing.Static {
+		if active, owned := owners[route.Interface]; owned && !active {
+			continue
+		}
 		if !route.Enabled || (route.Table != "" && route.Table != "main") || (route.Type != "" && route.Type != "unicast") {
 			continue
 		}
@@ -100,6 +106,28 @@ func (c *Config) OwnNetworks() []string {
 	}
 	sort.Strings(subnets)
 	return subnets
+}
+
+// RouteOwners maps each interface netOS creates for a channel, tunnel or
+// WireGuard server to whether it is enabled. Static routes follow that state.
+func (c *Config) RouteOwners() map[string]bool {
+	owners := map[string]bool{}
+	for _, ch := range c.Channels {
+		if name := ChannelInterface(ch); name != "" {
+			owners[name] = ch.Enabled
+		}
+	}
+	for _, t := range c.Tunnels {
+		owners[TunnelInterface(t)] = t.Enabled
+	}
+	// A WG peer used as an exit shares the server's interface. Only the
+	// server switch controls the lifetime of that device.
+	for _, s := range c.VPNServers {
+		if s.Type == "wireguard" {
+			owners[fmt.Sprintf("wg-srv%d", s.Index)] = s.Enabled
+		}
+	}
+	return owners
 }
 
 var privateNetworks = []netip.Prefix{

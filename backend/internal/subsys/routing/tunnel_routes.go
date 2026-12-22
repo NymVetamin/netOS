@@ -20,22 +20,7 @@ func splitRoutes(cfg *config.Config, includeBase bool) (base, tunnels []config.S
 		}
 		if r.Interface != "" && (r.Type == "" || r.Type == "unicast") {
 			if owners == nil {
-				owners = make(map[string]bool)
-				for _, ch := range cfg.Channels {
-					if name := config.ChannelInterface(ch); name != "" {
-						owners[name] = ch.Enabled
-					}
-				}
-				for _, t := range cfg.Tunnels {
-					owners[config.TunnelInterface(t)] = t.Enabled
-				}
-				// A WG peer used as an exit shares the server's interface. Only the
-				// server switch controls the lifetime of that device.
-				for _, s := range cfg.VPNServers {
-					if s.Type == "wireguard" {
-						owners[fmt.Sprintf("wg-srv%d", s.Index)] = s.Enabled
-					}
-				}
+				owners = cfg.RouteOwners()
 			}
 			if active, owned := owners[r.Interface]; owned {
 				if active {

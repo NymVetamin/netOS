@@ -102,7 +102,9 @@ func TestIntegrationChannelKeepsOwnNetworks(t *testing.T) {
 		{ID: "lan", Name: "LAN", Interface: "lan", Enabled: true, Zone: "lan", RouterAddress: "192.0.3.1/24"},
 		{ID: "srv", Name: "Servers", Interface: "srv", Enabled: true, Zone: "lan", RouterAddress: "192.0.4.1/24"},
 	}
-	cfg.Routing.Static = []config.StaticRoute{{ID: "behind", Enabled: true, Destination: "10.50.0.0/24", Gateway: "192.0.4.2"}}
+	cfg.Routing.Static = []config.StaticRoute{{ID: "behind", Enabled: true, Destination: "10.50.0.0/24", Gateway: "192.0.4.2"},
+		{ID: "off", Enabled: true, Destination: "10.60.0.0/24", Interface: "tnl1"}}
+	cfg.Tunnels = []config.Tunnel{{ID: "off", Index: 1, Name: "Off", Type: "gre", Zone: "wan"}}
 	cfg.Clients = []config.Client{{ID: "pc", MAC: "02:00:00:00:00:02"}}
 	cfg.Channels = append(cfg.Channels, config.Channel{ID: "vpn", Index: 1, Name: "VPN", Type: "wireguard", Enabled: true, Config: map[string]any{
 		"address": "10.77.0.2/24", "private_key": routerPrivate, "peer_public_key": vpsPublic,
@@ -177,6 +179,15 @@ func TestIntegrationChannelKeepsOwnNetworks(t *testing.T) {
 					t.Error("explicit destination left the channel")
 				}
 				return
+			}
+			if mode == "client" || mode == "segment" {
+				// The route waits for its disabled tunnel, so the network must not
+				// leave the VPN for the uplink meanwhile.
+				before := tunnelled()
+				_ = exec.Command("ip", "netns", "exec", ns["lan"], "ping", "-n", "-c", "1", "-W", "1", "10.60.0.1").Run()
+				if tunnelled() == before {
+					t.Error("network behind a disabled tunnel left the channel")
+				}
 			}
 			before := tunnelled()
 			remote("lan", "ping", "-n", "-c", "2", "-i", "0.2", "-W", "2", "198.51.100.2")
