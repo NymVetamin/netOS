@@ -1,3 +1,5 @@
+import { parseCIDR, within } from "./access";
+
 // Имя интерфейса задаёт backend (config.TunnelInterface).
 export const tunnelInterface = (tunnel: any): string => `tnl${tunnel.index}`;
 
@@ -25,12 +27,36 @@ export function peerAddress(address: string): string {
   return [24, 16, 8, 0].map((shift) => Math.floor(peer / 2 ** shift) % 256).join(".") + `/${bits}`;
 }
 
-// Аплинк, через который уходят внешние пакеты туннеля: закреплённый, иначе
-// работающий с наименьшей метрикой — его выбирает и ядро.
-export function tunnelUplink(tunnel: any, wans: any[], live: any[]): any {
-  if (tunnel.wan) return live.find((w) => w.id === tunnel.wan);
-  const metric = new Map(wans.map((w) => [w.id, w.metric]));
-  return live.filter((w) => w.up && metric.has(w.id)).sort((a, b) => metric.get(a.id) - metric.get(b.id))[0];
+// Аплинк, через который уходят внешние пакеты туннеля: закреплённый, иначе по
+// основной таблице, как выбирает ядро: самый узкий маршрут до другой стороны,
+// при равных — с меньшей метрикой. undefined — маршрут ведёт не в аплинк.
+export function tunnelUplinks(config: any, live: any[]): (tunnel: any) => any {
+  const byInterface = new Map(live.map((w) => [w.interface, w]));
+  const metrics = new Map((config.wans || []).map((w: any) => [w.id, w.metric || 0]));
+  const connected = live.flatMap((wan) => {
+    const net = wan.link_up && parseCIDR(wan.address);
+    return net ? [{ net, metric: 0, wan }] : [];
+  });
+  const routes: { net: any; metric: any; wan: any }[] = [
+    ...connected,
+    ...live.filter((w) => w.up && metrics.has(w.id)).map((wan) => ({ net: { net: 0, bits: 0 }, metric: metrics.get(wan.id), wan })),
+  ];
+  for (const r of config.routing?.static || []) {
+    if (!r.enabled || r.table && r.table !== "main") continue;
+    const net = parseCIDR(r.destination === "default" ? "0.0.0.0/0" : r.destination);
+    if (!net) continue;
+    const gateway = parseCIDR(r.gateway);
+    const wan = r.type && r.type !== "unicast" ? undefined
+      : r.interface ? byInterface.get(r.interface)
+      : gateway && connected.find((c) => within(gateway, c.net))?.wan;
+    routes.push({ net, metric: r.metric || 0, wan });
+  }
+  routes.sort((a, b) => b.net.bits - a.net.bits || a.metric - b.metric);
+  return (tunnel) => {
+    if (tunnel.wan) return live.find((w) => w.id === tunnel.wan);
+    const remote = parseCIDR(tunnel.remote);
+    return remote && routes.find((r) => within(remote, r.net))?.wan;
+  };
 }
 
 // Адрес, по которому роутер видно из интернета. За NAT провайдера его не узнать.

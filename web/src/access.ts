@@ -318,7 +318,7 @@ function mask(bits: number): number {
 }
 
 // within: вся подсеть a лежит внутри b.
-function within(a: Subnet, b: Subnet): boolean {
+export function within(a: Subnet, b: Subnet): boolean {
   return a.bits >= b.bits && ((a.net & mask(b.bits)) >>> 0) === b.net;
 }
 

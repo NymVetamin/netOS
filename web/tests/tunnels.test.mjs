@@ -4,10 +4,15 @@ import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 
-const exports = {};
-const source = readFileSync(new URL("../src/tunnels.ts", import.meta.url), "utf8");
-vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports });
-const { nextTunnel, peerAddress, publicAddress, farSideConfig, ROUTER_ADDRESS, trackArrivals, tunnelActivity, tunnelUplink } = exports;
+const load = (name, require) => {
+  const exports = {};
+  const source = readFileSync(new URL(`../src/${name}.ts`, import.meta.url), "utf8");
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, require });
+  return exports;
+};
+const access = load("access");
+const exports = load("tunnels", () => access);
+const { nextTunnel, peerAddress, publicAddress, farSideConfig, ROUTER_ADDRESS, trackArrivals, tunnelActivity, tunnelUplinks } = exports;
 
 test("the other side gets the second address of the pair", () => {
   for (const [own, peer] of [
@@ -52,8 +57,27 @@ test("tunnel state follows new packets, not the lifetime counter", () => {
 
 test("the other side is given the address of the uplink the tunnel uses", () => {
   const wans = [{ id: "a", metric: 100 }, { id: "b", metric: 50 }, { id: "c", metric: 10 }];
-  const live = [{ id: "a", up: true }, { id: "b", up: true }, { id: "c", up: false }];
-  assert.equal(tunnelUplink({}, wans, live).id, "b");
-  assert.equal(tunnelUplink({ wan: "a" }, wans, live).id, "a");
-  assert.equal(tunnelUplink({}, wans, []), undefined);
+  const live = [
+    { id: "a", interface: "eth0", address: "198.51.100.7/24", up: true, link_up: true },
+    { id: "b", interface: "eth1", address: "192.0.2.7/24", up: true, link_up: true },
+    { id: "c", interface: "eth2", address: "", up: false, link_up: false },
+  ];
+  const pick = (tunnel, routes = [], links = live) =>
+    tunnelUplinks({ wans, routing: { static: routes.map((r) => ({ enabled: true, ...r })) } }, links)({ remote: "203.0.113.5", ...tunnel })?.id;
+  assert.equal(pick({}), "b");
+  assert.equal(pick({ wan: "a" }), "a");
+  assert.equal(pick({}, [], []), undefined);
+  assert.equal(pick({ remote: "" }), undefined);
+  assert.equal(pick({ remote: "198.51.100.20" }), "a", "directly connected");
+  const viaA = { destination: "203.0.113.5", gateway: "198.51.100.1" };
+  assert.equal(pick({}, [viaA]), "a", "by gateway");
+  assert.equal(pick({}, [{ destination: "203.0.113.0/24", interface: "eth0" }]), "a", "by interface");
+  assert.equal(pick({ wan: "b" }, [viaA]), "b", "a pinned tunnel does not use the main table");
+  for (const other of [{ enabled: false }, { table: "backup" }, { destination: "203.0.114.0/24" }]) assert.equal(pick({}, [{ ...viaA, ...other }]), "b");
+  assert.equal(pick({}, [{ destination: "203.0.113.0/24", interface: "eth1" }, viaA]), "a", "narrowest first");
+  assert.equal(pick({}, [{ ...viaA, metric: 20 }, { ...viaA, gateway: "192.0.2.1", metric: 10 }]), "b", "then metric");
+  assert.equal(pick({}, [{ destination: "default", interface: "eth0", metric: 60 }]), "b");
+  assert.equal(pick({}, [{ destination: "default", interface: "eth0", metric: 40 }]), "a");
+  assert.equal(pick({}, [{ destination: "203.0.113.5", interface: "br0" }]), undefined, "not an uplink");
+  assert.equal(pick({}, [{ destination: "203.0.113.5", type: "blackhole", interface: "eth0" }]), undefined);
 });

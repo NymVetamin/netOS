@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatBytes } from "../api";
 import { CopyButton } from "../CopyButton";
 import { newID } from "../id";
 import { useStatusPolling } from "../StatusPollingContext";
-import { Arrivals, farSideConfig, nextTunnel, peerAddress, publicAddress, trackArrivals, tunnelActivity, tunnelInterface, tunnelUplink } from "../tunnels";
+import { Arrivals, farSideConfig, nextTunnel, peerAddress, publicAddress, trackArrivals, tunnelActivity, tunnelInterface, tunnelUplinks } from "../tunnels";
 import { Badge, Card, Empty, Field, Notice, openOnCreate, Row, Rows, Switch } from "../ui";
 
 type Patch = (mutate: (draft: any) => void) => void;
@@ -51,6 +51,7 @@ export function TunnelSection({ config, patch }: { config: any; patch: Patch }) 
     return link ? `↓ ${formatBytes(link.rx_bytes)}  ↑ ${formatBytes(link.tx_bytes)}` : "—";
   };
 
+  const uplinkOf = useMemo(() => tunnelUplinks(config, live?.wans || []), [config, live?.wans]);
   const routedInterfaces = new Set((config.routing?.static || []).map((r: any) => r.interface));
 
   return (
@@ -73,7 +74,7 @@ export function TunnelSection({ config, patch }: { config: any; patch: Patch }) 
             const name = tunnelInterface(t);
             const peer = peerAddress(t.address || "");
             const mtu = t.mtu || (t.enabled && live?.links[name]?.mtu) || (t.type === "ipip" ? 1480 : 1476);
-            const uplink = tunnelUplink(t, config.wans || [], live?.wans || []);
+            const uplink = uplinkOf(t);
             const router = publicAddress(uplink?.address || "");
             const routed = routedInterfaces.has(name);
             return (
