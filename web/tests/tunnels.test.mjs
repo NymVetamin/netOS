@@ -7,7 +7,7 @@ import ts from "typescript";
 const exports = {};
 const source = readFileSync(new URL("../src/tunnels.ts", import.meta.url), "utf8");
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports });
-const { nextTunnel, peerAddress, publicAddress, farSideConfig, ROUTER_ADDRESS, trackArrivals, tunnelActivity } = exports;
+const { nextTunnel, peerAddress, publicAddress, farSideConfig, ROUTER_ADDRESS, trackArrivals, tunnelActivity, tunnelUplink } = exports;
 
 test("the other side gets the second address of the pair", () => {
   for (const [own, peer] of [
@@ -48,4 +48,12 @@ test("tunnel state follows new packets, not the lifetime counter", () => {
     assert.equal(tunnelActivity(arrivals, now), want, `${rx} at ${seconds}`);
   }
   assert.equal(tunnelActivity(trackArrivals(undefined, 9, 1), 1), "idle");
+});
+
+test("the other side is given the address of the uplink the tunnel uses", () => {
+  const wans = [{ id: "a", metric: 100 }, { id: "b", metric: 50 }, { id: "c", metric: 10 }];
+  const live = [{ id: "a", up: true }, { id: "b", up: true }, { id: "c", up: false }];
+  assert.equal(tunnelUplink({}, wans, live).id, "b");
+  assert.equal(tunnelUplink({ wan: "a" }, wans, live).id, "a");
+  assert.equal(tunnelUplink({}, wans, []), undefined);
 });

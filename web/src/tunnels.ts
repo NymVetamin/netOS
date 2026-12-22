@@ -25,6 +25,14 @@ export function peerAddress(address: string): string {
   return [24, 16, 8, 0].map((shift) => Math.floor(peer / 2 ** shift) % 256).join(".") + `/${bits}`;
 }
 
+// Аплинк, через который уходят внешние пакеты туннеля: закреплённый, иначе
+// работающий с наименьшей метрикой — его выбирает и ядро.
+export function tunnelUplink(tunnel: any, wans: any[], live: any[]): any {
+  if (tunnel.wan) return live.find((w) => w.id === tunnel.wan);
+  const metric = new Map(wans.map((w) => [w.id, w.metric]));
+  return live.filter((w) => w.up && metric.has(w.id)).sort((a, b) => metric.get(a.id) - metric.get(b.id))[0];
+}
+
 // Адрес, по которому роутер видно из интернета. За NAT провайдера его не узнать.
 export function publicAddress(address: string): string {
   const ip = (address || "").split("/")[0];
