@@ -81,8 +81,9 @@ func (c *Config) validateTunnels(r *ValidationResult) {
 		if t.WAN != "" {
 			c.validateTunnelWAN(r, path, t)
 		}
-		// Незаполненный выключенный туннель — обычный черновик.
-		if !t.Enabled && t.Remote == "" && t.Address == "" {
+		// Недозаполненный выключенный туннель — обычный черновик: адрес в туннеле
+		// панель предлагает сама, а внешний вписывает администратор.
+		if !t.Enabled && (t.Remote == "" || t.Address == "") {
 			continue
 		}
 		remote, err := netip.ParseAddr(t.Remote)

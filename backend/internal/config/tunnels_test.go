@@ -37,6 +37,10 @@ func TestValidateTunnels(t *testing.T) {
 		{"two tunnels", "", func(c *Config) { c.Tunnels = append(c.Tunnels, second) }},
 		{"point to point /31", "", func(c *Config) { c.Tunnels[0].Address = "10.255.0.0/31" }},
 		{"empty disabled draft", "", func(c *Config) { c.Tunnels[0] = Tunnel{ID: "a", Index: 1, Name: "A", Type: "gre", Zone: "wan"} }},
+		{"new tunnel from the panel", "", func(c *Config) { c.Tunnels[0].Enabled, c.Tunnels[0].Remote = false, "" }},
+		{"disabled without an address", "", func(c *Config) { c.Tunnels[0].Enabled, c.Tunnels[0].Address = false, "" }},
+		{"disabled with a wrong remote", "tunnels[0].remote", func(c *Config) { c.Tunnels[0].Enabled, c.Tunnels[0].Remote = false, "vps" }},
+		{"enabled without a remote", "tunnels[0].remote", func(c *Config) { c.Tunnels[0].Remote = "" }},
 		{"same remote, other type", "", func(c *Config) {
 			b := second
 			b.Remote, b.Type = "203.0.113.5", "ipip"
