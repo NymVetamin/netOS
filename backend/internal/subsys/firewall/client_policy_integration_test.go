@@ -21,8 +21,8 @@ import (
 	"github.com/netos-router/netos/internal/system"
 )
 
-// Exercise both working and blackholed exits: reverse-path validation can
-// reject a new management connection when its client mark selects a blackhole.
+// Exercise both working and blackholed exits: a dead exit must not cost the
+// client its access to the router, whose address is not an exit destination.
 func TestIntegrationClientPolicyPreservesRouterAccess(t *testing.T) {
 	if os.Getenv("NETOS_INTEGRATION") != "1" || os.Geteuid() != 0 {
 		t.Skip("requires root and isolated network namespace")
@@ -287,13 +287,7 @@ func TestIntegrationClientPolicyPreservesRouterAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	connect := "import socket,sys; socket.create_connection(('192.0.2.1',int(sys.argv[1])),1).close()"
-	if out, err := r.Run(ctx, "ip", "netns", "exec", ns, "python3", "-c", connect, port); err == nil {
-		t.Fatalf("expected reverse-path rejection on blackhole: %s", out)
-	}
-	// Isolate the cause without changing any packet rules or routes.
-	run("sysctl", "-w", "net.ipv4.conf.all.rp_filter=0", "net.ipv4.conf.lan0.rp_filter=0")
 	run("ip", "netns", "exec", ns, "python3", "-c", connect, port)
-	run("sysctl", "-w", "net.ipv4.conf.all.rp_filter=2", "net.ipv4.conf.lan0.rp_filter=2")
 	cfg.Clients[0].Channel = "direct"
 	if err := s.Apply(ctx, cfg); err != nil {
 		t.Fatal(err)

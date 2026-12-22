@@ -192,14 +192,16 @@ for n,line in enumerate(sys.stdin):
 	cfg.Channels = append(cfg.Channels, config.Channel{ID: "exit", Index: 1, Type: "wireguard", Enabled: true})
 	run("ip", "rule", "add", "fwmark", "0x1001", "priority", "10001", "table", "1001")
 	run("ip", "route", "add", "blackhole", "10.22.0.0/24", "table", "1001")
-	cfg.Clients[0].Channel = "exit"
+	// Only a policy naming the destination marks LAN traffic for a channel.
+	cfg.Clients[0].Channel = ""
+	cfg.Policies = []config.Policy{{ID: "lan-exit", Enabled: true, Channel: "exit", DstIP: "10.22.0.0/24"}}
 	apply()
 	ping("10.22.0.2", false)
 	cfg.Clients[0].Channel = config.InternetBlockChannel
 	apply()
 	ping("10.22.0.2", true)
 	ping("198.51.100.2", false)
-	cfg.Clients[0].Channel = "direct"
+	cfg.Clients[0].Channel, cfg.Policies = "direct", nil
 	apply()
 	ping("10.22.0.2", true)
 	run("ip", "rule", "del", "priority", "10001")

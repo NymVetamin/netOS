@@ -5,9 +5,13 @@
 :OUTPUT ACCEPT [0:0]
 :POSTROUTING ACCEPT [0:0]
 :NETOS-POLICY - [0:0]
+:NETOS-POLICY-OWN - [0:0]
+-A NETOS-POLICY-OWN -d 10.8.0.0/24 -j MARK --set-mark 0
+-A NETOS-POLICY-OWN -d 192.168.1.0/24 -j MARK --set-mark 0
 -A PREROUTING -m conntrack --ctdir ORIGINAL -j CONNMARK --restore-mark
 -A PREROUTING -m conntrack --ctdir ORIGINAL -m mark --mark 0 -j NETOS-POLICY
 -A NETOS-POLICY -s 192.168.1.0/24 -m comment --comment "канал сегмента «Дом»" -j MARK --set-mark 0x1001
+-A NETOS-POLICY -m mark --mark 0x1001 -j NETOS-POLICY-OWN
 -A NETOS-POLICY -m mark --mark 0x1001 -j CONNMARK --save-mark
 -A NETOS-POLICY -m mark --mark 0x1001 -j RETURN
 -A INPUT -i wg-ch1 -m conntrack --ctdir ORIGINAL -j CONNMARK --set-mark 0x80001001

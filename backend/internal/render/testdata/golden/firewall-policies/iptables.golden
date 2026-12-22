@@ -5,6 +5,9 @@
 :OUTPUT ACCEPT [0:0]
 :POSTROUTING ACCEPT [0:0]
 :NETOS-POLICY - [0:0]
+:NETOS-POLICY-OWN - [0:0]
+-A NETOS-POLICY-OWN -d 192.168.1.0/24 -j MARK --set-mark 0
+-A NETOS-POLICY-OWN -d 192.168.60.0/24 -j MARK --set-mark 0
 -A PREROUTING -m conntrack --ctdir ORIGINAL -j CONNMARK --restore-mark
 -A PREROUTING -m conntrack --ctdir ORIGINAL -m mark --mark 0 -j NETOS-POLICY
 -A NETOS-POLICY -d 198.51.100.0/24 -m addrtype ! --dst-type LOCAL -m comment --comment "Запрет подсети" -j DROP

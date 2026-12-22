@@ -1242,6 +1242,7 @@ func (b *builder) channelPolicies(cfg *config.Config) {
 		match      string
 		channel    string
 		comment    string
+		explicit   bool // the administrator named the destination
 	}
 	var rules []policyRule
 	for _, p := range cfg.Policies {
@@ -1282,7 +1283,7 @@ func (b *builder) channelPolicies(cfg *config.Config) {
 			}
 			rules = append(rules, policyRule{
 				priority: p.Priority, id: p.ID, match: match, portGroups: groups,
-				channel: p.Channel, comment: p.Name,
+				channel: p.Channel, comment: p.Name, explicit: p.DstIP != "" || len(p.Domains) > 0,
 			})
 		}
 	}
@@ -1357,6 +1358,12 @@ func (b *builder) channelPolicies(cfg *config.Config) {
 	}
 
 	b.line(":NETOS-POLICY - [0:0]")
+	// A channel table holds only the exit, so a mark would send connections to
+	// our own networks into the VPN. Clearing it lets later rules still apply.
+	b.line(":NETOS-POLICY-OWN - [0:0]")
+	for _, subnet := range ownNetworks(cfg) {
+		b.line("-A NETOS-POLICY-OWN -d %s -j MARK --set-mark 0", subnet)
+	}
 
 	b.line("-A PREROUTING -m conntrack --ctdir ORIGINAL -j CONNMARK --restore-mark")
 	b.line("-A PREROUTING -m conntrack --ctdir ORIGINAL -m mark --mark 0 -j NETOS-POLICY")
@@ -1386,11 +1393,52 @@ func (b *builder) channelPolicies(cfg *config.Config) {
 			}
 			b.line("-A NETOS-POLICY%s%s%s", rule.match, portMatch, tail)
 			if mark != "" {
+				if !rule.explicit {
+					b.line("-A NETOS-POLICY -m mark --mark %s -j NETOS-POLICY-OWN", mark)
+				}
 				b.line("-A NETOS-POLICY -m mark --mark %s -j CONNMARK --save-mark", mark)
 				b.line("-A NETOS-POLICY -m mark --mark %s -j RETURN", mark)
 			}
 		}
 	}
+}
+
+// ownNetworks lists the segments, VPN server subnets and statically routed
+// private networks. A public static destination stays in the channel: once its
+// route disappears, the traffic would leak past the kill-switch to the uplink.
+func ownNetworks(cfg *config.Config) []string {
+	seen := map[string]bool{}
+	for _, segment := range cfg.InternalSegments() {
+		seen[segment.Subnet] = true
+	}
+	for _, route := range cfg.Routing.Static {
+		if !route.Enabled || (route.Table != "" && route.Table != "main") || (route.Type != "" && route.Type != "unicast") {
+			continue
+		}
+		destination, err := netip.ParsePrefix(route.Destination)
+		if err != nil {
+			address, err := netip.ParseAddr(route.Destination)
+			if err != nil {
+				continue // "default"
+			}
+			destination = netip.PrefixFrom(address, address.BitLen())
+		}
+		for _, private := range privateNetworks {
+			if private.Bits() <= destination.Bits() && private.Contains(destination.Addr()) {
+				seen[destination.Masked().String()] = true
+			}
+		}
+	}
+	subnets := make([]string, 0, len(seen))
+	for subnet := range seen {
+		subnets = append(subnets, subnet)
+	}
+	sort.Strings(subnets)
+	return subnets
+}
+
+var privateNetworks = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
 }
 
 func policySelectors(cfg *config.Config, p config.Policy, dstSet string) (string, bool) {

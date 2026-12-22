@@ -188,3 +188,41 @@ func TestGeoPolicyMatchesNameSetOrGeoIPSet(t *testing.T) {
 		t.Fatalf("geoip-only policy references a DNS set:\n%s", rules.IPv4)
 	}
 }
+
+func TestChannelMarkSkipsOwnNetworksOnly(t *testing.T) {
+	cfg := config.Default()
+	cfg.Networks = []config.Network{{ID: "lan", Enabled: true, RouterAddress: "192.168.7.1/24", DefaultChannel: "vpn"}, {ID: "off", RouterAddress: "192.168.8.1/24"}}
+	cfg.VPNServers = []config.VPNServer{{ID: "wg", Index: 1, Type: "wireguard", Enabled: true, Subnet: "10.9.0.1/24"}}
+	cfg.Channels = append(cfg.Channels, config.Channel{ID: "vpn", Index: 7, Enabled: true, Type: "wireguard"})
+	cfg.Policies = []config.Policy{{ID: "named", Enabled: true, Channel: "vpn", DstIP: "10.50.0.0/24"}}
+	cfg.Routing.Static = []config.StaticRoute{
+		{Enabled: true, Destination: "10.50.0.7/24"},
+		{Enabled: true, Destination: "172.16.5.5"},
+		{Enabled: true, Destination: "10.50.0.0/24", Metric: 5}, // duplicate destination
+		// Clearing the mark for any of these would open a way around the VPN.
+		{Enabled: true, Destination: "default"},
+		{Enabled: true, Destination: "0.0.0.0/1"},
+		{Enabled: true, Destination: "192.168.0.0/15"},
+		{Enabled: true, Destination: "203.0.113.0/24"},
+		{Enabled: true, Destination: "10.60.0.0/24", Type: "blackhole"},
+		{Enabled: true, Destination: "10.61.0.0/24", Table: "other"},
+		{Destination: "10.62.0.0/24"},
+	}
+	rules, err := Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own []string
+	for _, line := range strings.Split(rules.IPv4, "\n") {
+		if rest, ok := strings.CutPrefix(line, "-A NETOS-POLICY-OWN -d "); ok {
+			own = append(own, strings.TrimSuffix(rest, " -j MARK --set-mark 0"))
+		}
+	}
+	if got, want := strings.Join(own, " "), "10.50.0.0/24 10.9.0.0/24 172.16.5.5/32 192.168.7.0/24"; got != want {
+		t.Fatalf("own networks %q, want %q", got, want)
+	}
+	// The policy that names its destination stays in the channel; the segment does not.
+	if got := strings.Count(rules.IPv4, "-j NETOS-POLICY-OWN"); got != 1 {
+		t.Fatalf("jumps to own networks: %d\n%s", got, rules.IPv4)
+	}
+}
