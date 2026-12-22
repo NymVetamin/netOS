@@ -56,14 +56,22 @@ func TestXrayServerKeepsOwnNetworksOutOfChannel(t *testing.T) {
 		policy("c", "10.0.0.0/8", "80", "block"),
 		policy("d", "10.20.0.7", "", "vpn"),
 		policy("e", "203.0.113.1", "", "block"),
+		policy("f", "", "443", "vpn"),
 	}
 	check(cfg, server, "IPOnDemand",
 		"policy-block  22",
-		"policy-block 10.20.0.0/24 80", "channel-vpn 10.20.0.7/32", "direct 10.20.0.0/24",
-		"channel-vpn", "policy-block 10.0.0.0/8 80", "channel-vpn 10.20.0.7", "policy-block 203.0.113.1",
+		"channel-vpn !::/0,!10.20.0.0/24", "policy-block 10.0.0.0/8 80", "channel-vpn 10.20.0.7", "policy-block 203.0.113.1",
+		"direct 10.20.0.0/24", "channel-vpn", "channel-vpn  443",
 		"channel-vpn")
+	// A geoip list is applied as written, even when our own network is public.
+	cfg.Networks[0].RouterAddress = "8.8.8.1/24"
+	cfg.Policies = []config.Policy{policy("a", "", "22", "vpn"), policy("b", "", "", "block")}
+	cfg.Policies[1].Domains = []string{"geoip:private"}
+	check(cfg, server, "IPOnDemand",
+		"channel-vpn !::/0,!8.8.8.0/24 22", "policy-block geoip:private",
+		"direct 8.8.8.0/24", "channel-vpn  22", "channel-vpn")
 	server.DefaultChannel = "direct"
-	cfg.Policies = cfg.Policies[:1]
+	cfg.Policies = []config.Policy{policy("a", "", "22", "block")}
 	check(cfg, server, "IPIfNonMatch", "policy-block  22", "direct")
 }
 
