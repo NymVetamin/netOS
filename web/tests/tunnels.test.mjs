@@ -7,7 +7,7 @@ import ts from "typescript";
 const exports = {};
 const source = readFileSync(new URL("../src/tunnels.ts", import.meta.url), "utf8");
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports });
-const { nextTunnel, peerAddress, publicAddress, farSideConfig, ROUTER_ADDRESS } = exports;
+const { nextTunnel, peerAddress, publicAddress, farSideConfig, ROUTER_ADDRESS, trackArrivals, tunnelActivity } = exports;
 
 test("the other side gets the second address of the pair", () => {
   for (const [own, peer] of [
@@ -37,4 +37,15 @@ test("far side configuration mirrors the tunnel", () => {
   const text = farSideConfig(tunnel, "203.0.113.9", 1476);
   for (const part of ["ip addr add 10.255.255.2/30 dev gre-netos", "mtu 1476 up", "type gre remote 203.0.113.9 ttl 255", "-s 203.0.113.9 -p 47"]) assert.ok(text.includes(part), part);
   assert.ok(farSideConfig({ ...tunnel, type: "ipip" }, "", 1480).includes(`type ipip remote ${ROUTER_ADDRESS}`));
+});
+
+test("tunnel state follows new packets, not the lifetime counter", () => {
+  const seen = [[0, 0, "silent"], [0, 5, "silent"], [3, 10, "arriving"], [3, 35, "arriving"], [3, 41, "idle"], [4, 45, "arriving"], [1, 50, "idle"], [0, 55, "silent"]];
+  let arrivals;
+  for (const [rx, seconds, want] of seen) {
+    const now = 1_000_000 + seconds * 1000;
+    arrivals = trackArrivals(arrivals, rx, now);
+    assert.equal(tunnelActivity(arrivals, now), want, `${rx} at ${seconds}`);
+  }
+  assert.equal(tunnelActivity(trackArrivals(undefined, 9, 1), 1), "idle");
 });

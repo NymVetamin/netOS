@@ -130,6 +130,21 @@ func TestIntegrationTunnelLifecycle(t *testing.T) {
 		t.Fatalf("old address left: %s", addresses)
 	}
 
+	// The size drifts: the plan shows it, and only a size set by the
+	// administrator makes the tunnel unhealthy.
+	for _, mtu := range []int{0, 1300} {
+		cfg.Tunnels[0].MTU = mtu
+		apply()
+		run("ip", "link", "set", "tnl1", "mtu", "1280")
+		if actions, err := s.PlanContext(ctx, nil, cfg); err != nil || len(actions) != 1 {
+			t.Fatalf("mtu %d: drift is not planned: %+v %v", mtu, actions, err)
+		}
+		if err := s.Health(ctx, cfg); (err != nil) != (mtu != 0) {
+			t.Fatalf("mtu %d: health after drift: %v", mtu, err)
+		}
+		apply()
+	}
+
 	// Two tunnels exchange their remotes: the kernel never holds a duplicate.
 	cfg.Tunnels = append(cfg.Tunnels, config.Tunnel{ID: "u", Index: 2, Name: "Second", Enabled: true, Type: "ipip", Remote: "192.0.2.2", Address: "10.255.1.1/30", Zone: "wan"})
 	apply()

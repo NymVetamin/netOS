@@ -198,7 +198,7 @@ func (s *Subsystem) PlanContext(ctx context.Context, _, new *config.Config) ([]a
 		case !exists:
 			// Новый туннель ничего не рвёт: маршруты и правила планируют свои подсистемы.
 			actions = append(actions, apply.Action{Kind: "create", Target: name, Detail: detail, Confirmation: apply.ConfirmationSafe})
-		case !matches(new, t, l) || !hasOnlyAddress(l, t.Address) || !l.up() || t.MTU != 0 && t.MTU != l.MTU:
+		case !matches(new, t, l) || !hasOnlyAddress(l, t.Address) || !l.up() || l.MTU != s.mtu(ctx, new, t, links):
 			actions = append(actions, apply.Action{Kind: "update", Target: name, Detail: detail, Disruptive: true})
 		}
 	}
@@ -326,7 +326,9 @@ func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 	}
 	for _, t := range wanted {
 		l, exists := links[config.TunnelInterface(t)]
-		if !exists || !matches(cfg, t, l) || !l.up() || !hasOnlyAddress(l, t.Address) {
+		// An automatic MTU follows the uplink, which may reconnect at any moment:
+		// that is a reason to plan an update, not to roll the configuration back.
+		if !exists || !matches(cfg, t, l) || !l.up() || !hasOnlyAddress(l, t.Address) || t.MTU != 0 && t.MTU != l.MTU {
 			return fmt.Errorf("туннель %s (%s) не соответствует конфигурации", t.Name, config.TunnelInterface(t))
 		}
 	}

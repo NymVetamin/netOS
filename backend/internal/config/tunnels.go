@@ -43,6 +43,12 @@ func (c *Config) validateTunnels(r *ValidationResult) {
 	zones := c.zoneNames()
 	ids, indexes, remotes := map[string]bool{}, map[int]bool{}, map[string]string{}
 	segments := c.InternalSegments()
+	// Networks of the enabled tunnels already seen, with their names.
+	type network struct {
+		name   string
+		prefix netip.Prefix
+	}
+	var seen []network
 	taken := map[string]bool{}
 	for _, iface := range c.Interfaces {
 		taken[iface.Name] = true
@@ -109,11 +115,12 @@ func (c *Config) validateTunnels(r *ValidationResult) {
 				r.errf(path+".address", "сеть туннеля пересекается с сетью %q (%s)", segment.Name, segment.Subnet)
 			}
 		}
-		for _, other := range c.Tunnels[:i] {
-			if p, err := netip.ParsePrefix(other.Address); other.Enabled && err == nil && p.Overlaps(prefix) {
-				r.errf(path+".address", "сеть туннеля пересекается с туннелем %q (%s)", other.Name, p.Masked())
+		for _, other := range seen {
+			if other.prefix.Overlaps(prefix) {
+				r.errf(path+".address", "сеть туннеля пересекается с туннелем %q (%s)", other.name, other.prefix.Masked())
 			}
 		}
+		seen = append(seen, network{t.Name, prefix})
 		c.warnTunnelUse(r, path, t, remote, prefix)
 	}
 }

@@ -35,6 +35,17 @@ export function publicAddress(address: string): string {
 
 export const ROUTER_ADDRESS = "АДРЕС_ЭТОГО_РОУТЕРА";
 
+// Счётчик пакетов накопительный: жива ли другая сторона сейчас, видно только по
+// его росту между опросами. at — когда рост замечен последний раз, 0 — ни разу.
+export type Arrivals = { rx: number; at: number };
+export const trackArrivals = (previous: Arrivals | undefined, rx: number, now: number): Arrivals =>
+  ({ rx, at: !previous || rx < previous.rx ? 0 : rx > previous.rx ? now : previous.at });
+
+export function tunnelActivity(arrivals: Arrivals | undefined, now: number): "arriving" | "idle" | "silent" {
+  if (!arrivals?.rx) return "silent";
+  return arrivals.at && now - arrivals.at < 30_000 ? "arriving" : "idle";
+}
+
 // Настройка другой стороны. Служба systemd, а не /etc/network/interfaces или
 // networkd: она одинаково работает при любом способе настройки сети.
 export function farSideConfig(tunnel: any, router: string, mtu: number): string {

@@ -3,7 +3,7 @@ import { formatBytes } from "../api";
 import { CopyButton } from "../CopyButton";
 import { newID } from "../id";
 import { useStatusPolling } from "../StatusPollingContext";
-import { farSideConfig, nextTunnel, peerAddress, publicAddress, tunnelInterface } from "../tunnels";
+import { Arrivals, farSideConfig, nextTunnel, peerAddress, publicAddress, trackArrivals, tunnelActivity, tunnelInterface } from "../tunnels";
 import { Badge, Card, Empty, Field, Notice, openOnCreate, Row, Rows, Switch } from "../ui";
 
 type Patch = (mutate: (draft: any) => void) => void;
@@ -11,7 +11,7 @@ type Patch = (mutate: (draft: any) => void) => void;
 export function TunnelSection({ config, patch }: { config: any; patch: Patch }) {
   const tunnels: any[] = config.tunnels || [];
   const statusPolling = useStatusPolling();
-  const [live, setLive] = useState<{ links: Record<string, any>; wans: any[] } | null>(null);
+  const [live, setLive] = useState<{ links: Record<string, any>; wans: any[]; arrivals: Record<string, Arrivals>; at: number } | null>(null);
   const [copyError, setCopyError] = useState("");
   const present = tunnels.length > 0;
   useEffect(() => {
@@ -19,10 +19,15 @@ export function TunnelSection({ config, patch }: { config: any; patch: Patch }) 
     let active = true;
     const unsubscribe = statusPolling.subscribe(5000, false, request => {
       void request.then((status) => {
-        if (active) setLive({
-          links: Object.fromEntries((status.interfaces || []).map((link: any) => [link.name, link])),
+        if (!active) return;
+        const at = Date.now();
+        const links: any[] = status.interfaces || [];
+        setLive((previous) => ({
+          links: Object.fromEntries(links.map((link) => [link.name, link])),
           wans: status.wans || [],
-        });
+          arrivals: Object.fromEntries(links.map((link) => [link.name, trackArrivals(previous?.arrivals[link.name], link.rx_packets, at)])),
+          at,
+        }));
       }).catch(() => { if (active) setLive(null); });
     });
     return () => { active = false; unsubscribe(); };
@@ -35,14 +40,18 @@ export function TunnelSection({ config, patch }: { config: any; patch: Patch }) 
     if (!live) return <Badge>нет данных</Badge>;
     const link = live.links[tunnelInterface(tunnel)];
     if (!link?.up) return <Badge tone="warn">не поднят</Badge>;
-    return link.rx_packets > 0
-      ? <Badge tone="ok">пакеты приходят</Badge>
+    const activity = tunnelActivity(live.arrivals[link.name], live.at);
+    if (activity === "arriving") return <Badge tone="ok">пакеты приходят</Badge>;
+    return activity === "idle"
+      ? <Badge><span title="Раньше пакеты приходили, сейчас новых нет: туннель простаивает или другая сторона пропала">новых пакетов нет</span></Badge>
       : <Badge tone="warn"><span title="С другой стороны не пришло ни одного пакета: проверьте её настройку и firewall">тишина</span></Badge>;
   };
   const traffic = (tunnel: any) => {
     const link = tunnel.enabled && live?.links[tunnelInterface(tunnel)];
     return link ? `↓ ${formatBytes(link.rx_bytes)}  ↑ ${formatBytes(link.tx_bytes)}` : "—";
   };
+
+  const routedInterfaces = new Set((config.routing?.static || []).map((r: any) => r.interface));
 
   return (
     <Card
@@ -66,7 +75,7 @@ export function TunnelSection({ config, patch }: { config: any; patch: Patch }) 
             const mtu = t.mtu || (t.enabled && live?.links[name]?.mtu) || (t.type === "ipip" ? 1480 : 1476);
             const uplink = live?.wans.find((w) => t.wan ? w.id === t.wan : w.up);
             const router = publicAddress(uplink?.address || "");
-            const routed = (config.routing?.static || []).some((r: any) => r.interface === name);
+            const routed = routedInterfaces.has(name);
             return (
               <Row
                 key={t.id}
