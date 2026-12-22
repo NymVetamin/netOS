@@ -49,15 +49,43 @@ func Render(c *config.Config) ([]byte, error) {
 		settings["auth"] = "password"
 		settings["accounts"] = []any{map[string]any{"user": p.Username, "pass": p.Password}}
 	}
+	freedom := map[string]any{"domainStrategy": "ForceIPv4", "finalRules": []any{map[string]any{"action": "allow"}}}
+	outbounds := []any{
+		map[string]any{"tag": "exit", "protocol": "freedom", "settings": freedom, "streamSettings": map[string]any{"sockopt": map[string]any{"mark": mark}}},
+		map[string]any{"tag": "block", "protocol": "blackhole"},
+	}
 	// IPv4 only: prevent IPv6 destinations escaping IPv4 channel policy routing.
-	return json.MarshalIndent(map[string]any{
+	routing := map[string]any{"rules": []any{map[string]any{"type": "field", "ip": []string{"::/0"}, "outboundTag": "block"}}}
+	doc := map[string]any{
 		"log":      map[string]any{"loglevel": "warning"},
 		"inbounds": []any{map[string]any{"tag": "socks", "listen": "0.0.0.0", "port": p.Port, "protocol": "socks", "settings": settings}},
-		"outbounds": []any{
-			map[string]any{"tag": "exit", "protocol": "freedom", "settings": map[string]any{"domainStrategy": "ForceIPv4", "finalRules": []any{map[string]any{"action": "allow"}}}, "streamSettings": map[string]any{"sockopt": map[string]any{"mark": mark}}},
-			map[string]any{"tag": "block", "protocol": "blackhole"}},
-		"routing": map[string]any{"rules": []any{map[string]any{"type": "field", "ip": []string{"::/0"}, "outboundTag": "block"}}},
-	}, "", "  ")
+		"routing":  routing,
+	}
+	if own := c.OwnNetworks(); mark != 0 && len(own) > 0 {
+		// A channel table holds only the exit, so our own networks are reached
+		// without the mark. The proxy must not become a way around isolation.
+		var isolated []string
+		for _, segment := range c.InternalSegments() {
+			if segment.Isolated {
+				isolated = append(isolated, segment.Subnet)
+			}
+		}
+		rules := []any{}
+		if len(isolated) > 0 {
+			rules = append(rules,
+				map[string]any{"type": "field", "source": isolated, "ip": own, "outboundTag": "block"},
+				map[string]any{"type": "field", "ip": isolated, "outboundTag": "block"})
+		}
+		rules = append(rules, map[string]any{"type": "field", "ip": own, "outboundTag": "own"})
+		routing["rules"] = append(rules, routing["rules"].([]any)...)
+		// Names are resolved before the rules; without AAAA answers they do not
+		// fall under the IPv6 block.
+		routing["domainStrategy"] = "IPOnDemand"
+		doc["dns"] = map[string]any{"servers": []string{"localhost"}, "queryStrategy": "UseIPv4"}
+		outbounds = append(outbounds, map[string]any{"tag": "own", "protocol": "freedom", "settings": freedom})
+	}
+	doc["outbounds"] = outbounds
+	return json.MarshalIndent(doc, "", "  ")
 }
 func stamp(c *config.Config, rendered []byte) []byte {
 	data, _ := json.Marshal(struct {

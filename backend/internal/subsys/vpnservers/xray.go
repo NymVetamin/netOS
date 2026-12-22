@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -70,6 +72,7 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		}
 	}
 	tags := map[string]bool{"direct": true}
+	usesChannel := false
 	outboundTag := func(channelID string) string {
 		if channelID == config.InternetBlockChannel {
 			if !tags[channelID] {
@@ -89,6 +92,7 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		}
 		if channel, ok := channelByID[channelID]; ok && channel.Type != "direct" {
 			tag := "channel-" + channel.ID
+			usesChannel = true
 			if !tags[tag] {
 				outbounds = append(outbounds, map[string]any{
 					"tag": tag, "protocol": "freedom", "settings": freedomSettings,
@@ -160,6 +164,15 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		}
 		return policies[i].ID < policies[j].ID
 	})
+	// firstAny is the first policy that sends every destination to a channel;
+	// own holds the later rules that still apply to our own networks.
+	firstAny := -1
+	ownSubnets := cfg.OwnNetworks()
+	ownPrefixes := make([]netip.Prefix, len(ownSubnets))
+	for i, subnet := range ownSubnets {
+		ownPrefixes[i] = netip.MustParsePrefix(subnet)
+	}
+	own := []any{}
 	for _, policy := range policies {
 		users := []string{}
 		if policy.VPNPeer != "" {
@@ -203,6 +216,13 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 			rule["ip"] = []string{policy.DstIP}
 		}
 		if len(policy.Domains) == 0 {
+			if policy.DstIP == "" && strings.HasPrefix(tag, "channel-") {
+				if firstAny < 0 {
+					firstAny = len(rules)
+				}
+			} else if firstAny >= 0 {
+				own = appendOwn(own, rule, ownSubnets, ownPrefixes)
+			}
 			rules = append(rules, rule)
 			continue
 		}
@@ -220,6 +240,9 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 			named := maps.Clone(rule)
 			named["domain"] = domains
 			rules = append(rules, named)
+			if firstAny >= 0 {
+				own = appendOwn(own, named, ownSubnets, ownPrefixes)
+			}
 		}
 		if len(dest.IPs) > 0 {
 			ips := make([]string, 0, len(dest.IPs))
@@ -228,13 +251,29 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 			}
 			rule["ip"] = ips // validation keeps DstIP out of policies with geoip
 			rules = append(rules, rule)
+			if firstAny >= 0 {
+				own = appendOwn(own, rule, ownSubnets, ownPrefixes)
+			}
 		}
 	}
-	rules = append(rules, defaultRules...)
 	inboundTag := "xray-in"
 	if protocol == "reality" {
 		inboundTag = "reality-in"
 	}
+	domainStrategy := "IPIfNonMatch"
+	if usesChannel && len(ownSubnets) > 0 {
+		// A channel table holds only the exit, so a marked connection to our own
+		// network would leave through the VPN. These connections originate in the
+		// router, where the firewall chain for clients does not see them.
+		if firstAny < 0 {
+			firstAny = len(rules)
+		}
+		own = append(own, map[string]any{"type": "field", "inboundTag": []string{inboundTag}, "ip": ownSubnets, "outboundTag": "direct"})
+		rules = slices.Insert(rules, firstAny, own...)
+		// Otherwise a local name matches the client's channel before it is resolved.
+		domainStrategy = "IPOnDemand"
+	}
+	rules = append(rules, defaultRules...)
 	inbound := map[string]any{"tag": inboundTag, "listen": "0.0.0.0", "port": server.Port}
 	if xr.Sniffing {
 		inbound["sniffing"] = map[string]any{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": false}
@@ -315,7 +354,7 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		"log":       logConfig,
 		"inbounds":  []any{inbound},
 		"outbounds": outbounds,
-		"routing":   map[string]any{"domainStrategy": "IPIfNonMatch", "rules": rules},
+		"routing":   map[string]any{"domainStrategy": domainStrategy, "rules": rules},
 	}
 	if cfg.DNS.Enabled {
 		// Local mode keeps resolver requests out of client channel routing.
@@ -341,6 +380,43 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	return append(data, '\n'), err
+}
+
+// appendOwn adds a copy of the rule narrowed to our own networks, or nothing
+// when the rule names other destinations.
+func appendOwn(rules []any, rule map[string]any, own []string, prefixes []netip.Prefix) []any {
+	ips := own
+	if named, ok := rule["ip"].([]string); ok {
+		ips = nil
+		for _, value := range named {
+			if value == config.GeoIPPrefix+"private" {
+				ips = own
+				break
+			}
+			destination, err := netip.ParsePrefix(value)
+			if err != nil {
+				address, err := netip.ParseAddr(value)
+				if err != nil {
+					continue // another geoip list
+				}
+				destination = netip.PrefixFrom(address, address.BitLen())
+			}
+			for _, prefix := range prefixes {
+				if prefix.Overlaps(destination) {
+					if prefix.Bits() < destination.Bits() {
+						prefix = destination
+					}
+					ips = append(ips, prefix.String())
+				}
+			}
+		}
+	}
+	if len(ips) == 0 {
+		return rules
+	}
+	rule = maps.Clone(rule)
+	rule["ip"] = ips
+	return append(rules, rule)
 }
 
 // xrayGeoKinds lists the geo files this server's policies name. Xray reads

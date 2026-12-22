@@ -1,6 +1,9 @@
 package config
 
-import "net/netip"
+import (
+	"net/netip"
+	"sort"
+)
 
 // InternetBlockChannel is a per-client restriction, not an exit interface.
 const InternetBlockChannel = "block"
@@ -58,4 +61,47 @@ func (c *Config) IsolationDestinations(server VPNServer) []string {
 		}
 	}
 	return result
+}
+
+// OwnNetworks lists the segments, VPN server subnets, tunnels and statically
+// routed private networks. A public static destination stays in the channel: once its
+// route disappears, the traffic would leak past the kill-switch to the uplink.
+func (c *Config) OwnNetworks() []string {
+	seen := map[string]bool{}
+	for _, segment := range c.InternalSegments() {
+		seen[segment.Subnet] = true
+	}
+	for _, t := range c.Tunnels {
+		if prefix, err := netip.ParsePrefix(t.Address); t.Enabled && err == nil {
+			seen[prefix.Masked().String()] = true
+		}
+	}
+	for _, route := range c.Routing.Static {
+		if !route.Enabled || (route.Table != "" && route.Table != "main") || (route.Type != "" && route.Type != "unicast") {
+			continue
+		}
+		destination, err := netip.ParsePrefix(route.Destination)
+		if err != nil {
+			address, err := netip.ParseAddr(route.Destination)
+			if err != nil {
+				continue // "default"
+			}
+			destination = netip.PrefixFrom(address, address.BitLen())
+		}
+		for _, private := range privateNetworks {
+			if private.Bits() <= destination.Bits() && private.Contains(destination.Addr()) {
+				seen[destination.Masked().String()] = true
+			}
+		}
+	}
+	subnets := make([]string, 0, len(seen))
+	for subnet := range seen {
+		subnets = append(subnets, subnet)
+	}
+	sort.Strings(subnets)
+	return subnets
+}
+
+var privateNetworks = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
 }

@@ -5,6 +5,7 @@ internal/subsys/vpnservers	TestIntegrationIKEv2EAPAndXFRM	Клиент IKEv2 у�
 internal/api	TestXrayProfilesRealConnections	Клиент из экспортированного профиля передаёт запрос через работающий Xray
 internal/subsys/channels	TestIntegrationXrayLifecycle	Канал Xray работает через настоящий интерфейс и переживает переименование
 internal/subsys/socks	TestSocksRealXray	SOCKS передаёт трафик через запущенный Xray
+internal/subsys/socks	TestIntegrationProxyKeepsOwnNetworks	SOCKS5 и сервер Xray с VPN-каналом ведут в свои сети напрямую, а изоляция сегментов сохраняется
 internal/subsys/socks	TestSocksApplyRealXrayValidation	Применение проверяет конфигурацию реальным бинарником Xray
 internal/subsys/vpnservers	TestIntegrationXrayServerRename	Переименование работающего Xray-сервера сохраняет доступ клиента
 internal/subsys/vpnservers	TestPolicyBlockRealXray	Работающий Xray соблюдает правила блокировки трафика

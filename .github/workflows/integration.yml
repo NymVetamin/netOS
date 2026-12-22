@@ -167,7 +167,7 @@ jobs:
           sudo mkdir -p /var/lib/netos
           sudo --preserve-env=PATH env NETOS_INTEGRATION=1 NETOS_TEST_XRAY=/usr/local/bin/xray NETOS_XRAY_TEST_BINARY=/usr/local/bin/xray \
             "$(command -v go)" test -p 1 ./internal/api ./internal/subsys/{channels,socks,vpnservers} \
-            -run '^Test(XrayProfilesRealConnections|IntegrationXrayLifecycle|SocksRealXray|SocksApplyRealXrayValidation|IntegrationXrayServerRename|PolicyBlockRealXray)$' \
+            -run '^Test(XrayProfilesRealConnections|IntegrationXrayLifecycle|SocksRealXray|IntegrationProxyKeepsOwnNetworks|SocksApplyRealXrayValidation|IntegrationXrayServerRename|PolicyBlockRealXray)$' \
             -count=1 -json > "$RUNNER_TEMP/xray.jsonl"
 
       - name: Проверить официальные архивы и восстановление компонентов

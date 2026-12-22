@@ -2,6 +2,7 @@ package socks
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
@@ -345,5 +346,41 @@ func BenchmarkSocksPlan(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestSocksOwnNetworksBypassChannel(t *testing.T) {
+	c := fixture()
+	c.Networks = []config.Network{
+		{ID: "lan", Enabled: true, RouterAddress: "10.20.0.1/24"},
+		{ID: "guest", Enabled: true, RouterAddress: "10.30.0.1/24", Isolated: true},
+	}
+	c.Channels = append(c.Channels, config.Channel{ID: "vpn", Index: 1, Type: "wireguard", Enabled: true})
+	direct, err := Render(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(direct), "10.20.0.0/24") {
+		t.Fatal("a direct exit needs no exceptions")
+	}
+	c.Socks.Channel = "vpn"
+	data, err := Render(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Routing struct {
+			Rules []struct {
+				Source, IP  []string
+				OutboundTag string
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := "[{[10.30.0.0/24] [10.20.0.0/24 10.30.0.0/24] block} {[] [10.30.0.0/24] block} {[] [10.20.0.0/24 10.30.0.0/24] own} {[] [::/0] block}]"
+	if got := fmt.Sprint(doc.Routing.Rules); got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
 	}
 }
