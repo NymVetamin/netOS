@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -257,10 +258,8 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		}
 		ordered := []map[string]any{}
 		unresolved := []map[string]any{}
-		for _, rule := range policyRules[:lastNamed+1] {
-			_, byIP := rule["ip"]
-			_, byName := rule["domain"]
-			if tag := rule["outboundTag"].(string); !byIP && !byName && strings.HasPrefix(tag, "channel-") {
+		for _, rule := range mergeChannelPorts(policyRules[:lastNamed+1]) {
+			if sendsAnyToChannel(rule) {
 				// A name that did not resolve matches no address condition and must
 				// still go to the channel, not to the client's default exit.
 				unresolved = append(unresolved, rule)
@@ -385,6 +384,53 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	return append(data, '\n'), err
+}
+
+// sendsAnyToChannel tells a rule for every destination from one that names it.
+func sendsAnyToChannel(rule map[string]any) bool {
+	_, byIP := rule["ip"]
+	_, byName := rule["domain"]
+	return !byIP && !byName && strings.HasPrefix(rule["outboundTag"].(string), "channel-")
+}
+
+// mergeChannelPorts joins neighbouring rules that send different ports of the
+// same clients to the same channel. Each such rule carries the whole list of
+// our own networks, and Xray builds a separate matcher for every copy.
+//
+// shortcut: rules alternating with named destinations or other channels are not
+// joined; 100 of those with 100 networks take 0.3 MB and about 1 s of Xray start.
+// Beyond that, move the list to an external "ext:" file.
+func mergeChannelPorts(rules []map[string]any) []map[string]any {
+	var merged []map[string]any
+	for start := 0; start < len(rules); {
+		rule, end := rules[start], start+1
+		if sendsAnyToChannel(rule) {
+			var ports []string
+			every := false
+			for end = start; end < len(rules) && sendsAnyToChannel(rules[end]) && sameExceptPort(rule, rules[end]); end++ {
+				port, limited := rules[end]["port"].(string)
+				ports, every = append(ports, port), every || !limited
+			}
+			if end-start > 1 {
+				rule = maps.Clone(rule)
+				if rule["port"] = strings.Join(ports, ","); every {
+					delete(rule, "port")
+				}
+			}
+		}
+		merged = append(merged, rule)
+		start = end
+	}
+	return merged
+}
+
+func sameExceptPort(a, b map[string]any) bool {
+	for _, key := range []string{"outboundTag", "network", "user", "inboundTag"} {
+		if !reflect.DeepEqual(a[key], b[key]) {
+			return false
+		}
+	}
+	return true
 }
 
 // xrayGeoKinds lists the geo files this server's policies name. Xray reads
