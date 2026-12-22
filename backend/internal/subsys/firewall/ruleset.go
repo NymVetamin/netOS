@@ -1220,31 +1220,8 @@ func (b *builder) multiWANPolicies(cfg *config.Config) {
 		b.line("-A PREROUTING -m conntrack --ctproto 6 --ctdir ORIGINAL -j CONNMARK --restore-mark")
 		b.line("-A PREROUTING -m conntrack --ctdir ORIGINAL -m mark --mark 0 -j NETOS-MULTIWAN")
 	}
-	// Incoming WAN connections and traffic to the router/internal segments
-	// must use their normal routes, even when balancing is not sticky.
-	for _, wan := range wans {
-		if iface := wanInterface(cfg, wan); iface != "" {
-			b.line("-A NETOS-MULTIWAN -i %s -j RETURN", iface)
-		}
-	}
-	b.line("-A NETOS-MULTIWAN -m addrtype --dst-type LOCAL -j RETURN")
-	for _, subnet := range cfg.OwnNetworks() {
-		b.line("-A NETOS-MULTIWAN -d %s -j RETURN", subnet)
-	}
-	remaining := total
-	for i, wan := range wans {
-		mark := fmt.Sprintf("0x%x", multiwan.Mark(wan))
-		if i == len(wans)-1 {
-			b.line("-A NETOS-MULTIWAN -j MARK --set-mark %s", mark)
-		} else {
-			probability := float64(wan.Weight) / float64(remaining)
-			b.line("-A NETOS-MULTIWAN -m statistic --mode random --probability %.6f -j MARK --set-mark %s", probability, mark)
-		}
-		// The first packet has no SNAT state yet. Remember its selected WAN
-		// now so subsequent translated packets can restore it before routing.
-		b.line("-A NETOS-MULTIWAN -m mark --mark %s -j CONNMARK --save-mark", mark)
-		b.line("-A NETOS-MULTIWAN -m mark --mark %s -j RETURN", mark)
-		remaining -= wan.Weight
+	for _, rule := range multiwan.ClassifierChain(cfg, wans) {
+		b.line("%s", rule)
 	}
 }
 

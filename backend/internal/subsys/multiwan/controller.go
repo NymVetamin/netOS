@@ -1001,53 +1001,55 @@ func (c *Controller) ClassifierRules(cfg *config.Config) string {
 
 func (c *Controller) balanceClassifier(cfg *config.Config) string {
 	var active []config.WAN
-	total := 0
-	for _, wan := range cfg.WANs {
-		if !wan.Enabled {
-			continue
-		}
+	for _, wan := range enabledWANs(cfg) {
 		if state := c.states[wan.ID]; state != nil && state.Down {
 			continue
 		}
 		active = append(active, wan)
-		total += wan.Weight
 	}
-	var b strings.Builder
-	fmt.Fprintln(&b, "*mangle")
-	fmt.Fprintln(&b, "-F NETOS-MULTIWAN")
+	return "*mangle\n-F NETOS-MULTIWAN\n" + strings.Join(ClassifierChain(cfg, active), "\n") + "\nCOMMIT\n"
+}
+
+// ClassifierChain is the only source of the NETOS-MULTIWAN rules: the firewall
+// writes them with every uplink, the controller with the healthy ones, and the
+// firewall then compares the live chain with the controller's version.
+func ClassifierChain(cfg *config.Config, active []config.WAN) []string {
+	var rules []string
+	add := func(format string, args ...any) {
+		rules = append(rules, fmt.Sprintf("-A NETOS-MULTIWAN "+format, args...))
+	}
+	// Incoming WAN connections and traffic to the router and our own networks
+	// must use their normal routes, even when balancing is not sticky.
 	for _, wan := range enabledWANs(cfg) {
 		if iface := interfaceName(cfg, wan); iface != "" {
-			fmt.Fprintf(&b, "-A NETOS-MULTIWAN -i %s -j RETURN\n", iface)
+			add("-i %s -j RETURN", iface)
 		}
 	}
-	fmt.Fprintln(&b, "-A NETOS-MULTIWAN -m addrtype --dst-type LOCAL -j RETURN")
-	for _, network := range cfg.Networks {
-		if !network.Enabled {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(network.RouterAddress)
-		if err == nil {
-			fmt.Fprintf(&b, "-A NETOS-MULTIWAN -d %s -j RETURN\n", prefix.Masked())
-		}
+	add("-m addrtype --dst-type LOCAL -j RETURN")
+	for _, subnet := range cfg.OwnNetworks() {
+		add("-d %s -j RETURN", subnet)
 	}
-	remaining := total
+	remaining := 0
+	for _, wan := range active {
+		remaining += wan.Weight
+	}
 	for i, wan := range active {
 		mark := fmt.Sprintf("0x%x", Mark(wan))
 		if i == len(active)-1 {
-			fmt.Fprintf(&b, "-A NETOS-MULTIWAN -j MARK --set-mark %s\n", mark)
+			add("-j MARK --set-mark %s", mark)
 		} else {
-			probability := float64(wan.Weight) / float64(remaining)
-			fmt.Fprintf(&b, "-A NETOS-MULTIWAN -m statistic --mode random --probability %.6f -j MARK --set-mark %s\n", probability, mark)
+			add("-m statistic --mode random --probability %.6f -j MARK --set-mark %s", float64(wan.Weight)/float64(remaining), mark)
 		}
-		fmt.Fprintf(&b, "-A NETOS-MULTIWAN -m mark --mark %s -j CONNMARK --save-mark\n", mark)
-		fmt.Fprintf(&b, "-A NETOS-MULTIWAN -m mark --mark %s -j RETURN\n", mark)
+		// The first packet has no SNAT state yet. Remember its selected WAN
+		// now so subsequent translated packets can restore it before routing.
+		add("-m mark --mark %s -j CONNMARK --save-mark", mark)
+		add("-m mark --mark %s -j RETURN", mark)
 		remaining -= wan.Weight
 	}
 	if len(active) == 0 {
-		fmt.Fprintln(&b, "-A NETOS-MULTIWAN -j DROP")
+		add("-j DROP")
 	}
-	fmt.Fprintln(&b, "COMMIT")
-	return b.String()
+	return rules
 }
 
 func enabledWANs(cfg *config.Config) []config.WAN {
