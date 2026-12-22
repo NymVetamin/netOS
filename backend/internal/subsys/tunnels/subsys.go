@@ -315,6 +315,35 @@ func (s *Subsystem) mtu(ctx context.Context, cfg *config.Config, t config.Tunnel
 	return underlay - t.Overhead()
 }
 
+// MTU finishes automatic tunnel sizes once every route is in place: the tunnel
+// is created before the static route that may lead to its remote side.
+type MTU struct{ S *Subsystem }
+
+func (MTU) Name() string                                     { return "tunnel-mtu" }
+func (MTU) Plan(_, _ *config.Config) ([]apply.Action, error) { return nil, nil } // reported by ip-tunnels
+func (MTU) Health(context.Context, *config.Config) error     { return nil }
+func (m MTU) Apply(ctx context.Context, cfg *config.Config) error {
+	var links map[string]link
+	for _, t := range enabled(cfg) {
+		if t.MTU != 0 {
+			continue
+		}
+		if links == nil {
+			var err error
+			if links, err = m.S.snapshot(ctx); err != nil {
+				return err
+			}
+		}
+		name := config.TunnelInterface(t)
+		if mtu := m.S.mtu(ctx, cfg, t, links); links[name].MTU != mtu {
+			if _, err := m.S.Runner.Run(ctx, "ip", "link", "set", name, "mtu", strconv.Itoa(mtu)); err != nil {
+				return fmt.Errorf("туннель %s: %w", t.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 	wanted := enabled(cfg)
 	if len(wanted) == 0 {

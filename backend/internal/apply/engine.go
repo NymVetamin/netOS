@@ -98,6 +98,9 @@ var Order = []string{
 	"vpn-servers",
 	"peer-channels",
 	"tunnel-routes",
+	// Размер туннеля зависит от маршрута до другой стороны, а он мог появиться
+	// только что.
+	"tunnel-mtu",
 	"policy",
 	"firewall",
 	"ipv6-discovery",
@@ -121,7 +124,7 @@ var Order = []string{
 var startupConnectivityOrder = []string{
 	"iptv-prepare",
 	"socks-prepare",
-	"netconf", "interfaces", "ipv6", "networks", "wan", "multiwan", "ip-tunnels", "routing", "firewall", "ipv6-discovery",
+	"netconf", "interfaces", "ipv6", "networks", "wan", "multiwan", "ip-tunnels", "routing", "tunnel-mtu", "firewall", "ipv6-discovery",
 }
 
 // connectivitySubsystems — подсистемы, изменение которых способно оборвать

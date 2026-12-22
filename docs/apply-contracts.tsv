@@ -18,6 +18,7 @@ channels	internal/subsys/channels	TestMonitorAppliesBlockAndRestoresChannel	Мо
 vpn-servers	internal/subsys/vpnservers	TestWireGuardPeerQueryFailureAndRetry	После ошибки опроса WireGuard допускается повтор
 peer-channels	internal/subsys/channels	TestIntegrationWireGuardPeerChannel	Проверяется фактическая маршрутизация канала через пир WireGuard
 tunnel-routes	internal/subsys/routing	TestIntegrationChannelRouteLifecycle	Маршруты туннельного канала проходят жизненный цикл на Linux
+tunnel-mtu	internal/subsys/tunnels	TestIntegrationTunnelLifecycle	MTU туннеля следует маршруту, добавленному вместе с ним, на Linux
 policy	internal/subsys/policy	TestDomainChangePreservesReferencedSetAndRollsBackEntries	Обновление доменного правила сохраняет используемый набор и откатывает записи
 firewall	internal/subsys/firewall	TestApplyFailureRestoresPreviousFilesAndRuntime	Отказ применения восстанавливает предыдущие файлы и рабочие правила
 ipv6-discovery	internal/subsys/sysctl	TestRouterDiscoveryUsesOnlyUnconfiguredWANLinks	Обнаружение маршрутизатора ограничено подходящими WAN-интерфейсами

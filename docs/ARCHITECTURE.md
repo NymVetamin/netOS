@@ -154,7 +154,7 @@ provider-файла и кэша. Если источник временно не
 
 ```
 iptv-prepare → socks-prepare → components → system → sysctl → bridge-ipv6 → netconf → interfaces → ipv6
-      → networks → wan → multiwan → qos → ip-tunnels → routing → channels → vpn-servers → peer-channels → tunnel-routes
+      → networks → wan → multiwan → qos → ip-tunnels → routing → channels → vpn-servers → peer-channels → tunnel-routes → tunnel-mtu
       → policy → firewall → traffic-monitor → socks → iptv → policy-cleanup → dhcp → dns → ddns → wifi
       → samba → components-cleanup
 ```

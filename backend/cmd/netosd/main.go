@@ -652,6 +652,7 @@ func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger a
 	sambaController := samba.New(runner, stateDir)
 	vpnSubsystem := vpnservers.New(runner, stateDir)
 	socksSubsystem := socks.New(runner, stateDir)
+	tunnelSubsystem := tunnels.New(runner, stateDir)
 	iptvSubsystem := services.NewIPTV(runner, stateDir)
 	if len(options) > 0 {
 		if options[0].Samba != nil {
@@ -673,7 +674,8 @@ func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger a
 		multiWAN,
 		qos.New(runner, stateDir),
 		networkConfig,
-		tunnels.New(runner, stateDir),
+		tunnelSubsystem,
+		tunnels.MTU{S: tunnelSubsystem},
 		routing.New(runner),
 		channelMonitor,
 		vpnSubsystem,

@@ -3,6 +3,7 @@ package apply
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -377,6 +378,18 @@ func TestDryRunSkipsApplyAndHealth(t *testing.T) {
 	res, err := e.Apply(context.Background(), validConfig("dry"), 3, true)
 	if err != nil || calls != 0 || res.NeedsConfirm {
 		t.Fatalf("dry run = %#v, calls=%d, err=%v", res, calls, err)
+	}
+}
+
+// The size of a tunnel follows the route to its remote side.
+func TestTunnelMTUFollowsRoutes(t *testing.T) {
+	for _, order := range [][]string{Order, startupConnectivityOrder} {
+		size := slices.Index(order, "tunnel-mtu")
+		for _, before := range []string{"ip-tunnels", "routing", "tunnel-routes"} {
+			if size < 0 || slices.Index(order, before) > size {
+				t.Errorf("tunnel-mtu runs before %s", before)
+			}
+		}
 	}
 }
 

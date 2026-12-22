@@ -145,6 +145,27 @@ func TestIntegrationTunnelLifecycle(t *testing.T) {
 		apply()
 	}
 
+	// A narrower route to the remote side appears after the tunnel was created.
+	cfg.Tunnels[0].MTU = 0
+	apply()
+	run("ip", "link", "add", "narrow", "mtu", "1400", "type", "dummy")
+	run("ip", "link", "set", "narrow", "up")
+	for _, step := range []struct {
+		route string
+		mtu   int
+	}{{"add", 1380}, {"del", 1472}} {
+		run("ip", "route", step.route, "192.0.2.3/32", "dev", "narrow")
+		if err := (tunnels.MTU{S: s}).Apply(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if out := run("ip", "-o", "link", "show", "dev", "tnl1"); !strings.Contains(out, fmt.Sprintf(" mtu %d ", step.mtu)) {
+			t.Fatalf("route %s: want MTU %d: %s", step.route, step.mtu, out)
+		}
+		if actions, err := s.PlanContext(ctx, nil, cfg); err != nil || len(actions) != 0 {
+			t.Fatalf("route %s: %+v %v", step.route, actions, err)
+		}
+	}
+
 	// Two tunnels exchange their remotes: the kernel never holds a duplicate.
 	cfg.Tunnels = append(cfg.Tunnels, config.Tunnel{ID: "u", Index: 2, Name: "Second", Enabled: true, Type: "ipip", Remote: "192.0.2.2", Address: "10.255.1.1/30", Zone: "wan"})
 	apply()
