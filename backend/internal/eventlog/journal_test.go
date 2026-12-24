@@ -182,3 +182,36 @@ func TestReadSkipsOverlongRecord(t *testing.T) {
 		t.Fatal(got, j.cursor)
 	}
 }
+
+// xl2tpd exits with 1 on every SIGTERM, so a requested stop looked like a crash.
+func TestRequestedStopWithErrorExitIsNotFailure(t *testing.T) {
+	const unit = "netos-l2tp-wan2.service"
+	log := New()
+	j := &Journal{Log: log, Reason: func(context.Context, string) string { t.Error("looked up a reason"); return "" }}
+	feed(j, time.Now(),
+		unitRecord("1", msgStopping, unit, ""),
+		unitRecord("2", msgExit, unit, `,"EXIT_CODE":"exited","EXIT_STATUS":"1"`),
+		unitRecord("3", msgFailed, unit, `,"UNIT_RESULT":"exit-code","INVOCATION_ID":"0123456789abcdef0123456789abcdef"`),
+		unitRecord("4", msgStopped, unit, `,"JOB_TYPE":"stop"`),
+		unitRecord("5", msgStarted, unit, ""),
+		// The next exit was not requested; a stop that hangs is still a failure.
+		unitRecord("6", msgExit, unit, `,"EXIT_CODE":"exited","EXIT_STATUS":"1"`),
+	)
+	j.Reason = nil
+	feed(j, time.Now(),
+		unitRecord("7", msgFailed, unit, `,"UNIT_RESULT":"exit-code"`),
+		unitRecord("8", msgStarted, unit, ""),
+		unitRecord("9", msgStopping, unit, ""),
+		unitRecord("10", msgFailed, unit, `,"UNIT_RESULT":"timeout"`),
+	)
+	want := []string{
+		"info netos-l2tp-wan2: остановлена",
+		"info netos-l2tp-wan2: запущена",
+		"error netos-l2tp-wan2: сбой: процесс завершился с ошибкой (код 1)",
+		"info netos-l2tp-wan2: снова запущена после сбоя",
+		"error netos-l2tp-wan2: сбой: не уложилась во время ожидания",
+	}
+	if got := messages(log, Services); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got:\n%s", strings.Join(got, "\n"))
+	}
+}

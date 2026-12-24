@@ -19,6 +19,7 @@ import (
 const (
 	msgStarted   = "39f53479d3a045ac8e11786248231fbf"
 	msgJobFailed = "be02cf6855d2428ba40df7e9d022f03d"
+	msgStopping  = "de5b426a63be47a7b6ac3eaac82e2f6f"
 	msgStopped   = "9d1aaa27d60140bd96365438aad20286"
 	msgExit      = "98e322203f7a4ed290d09fe03c09fe15"
 	msgFailed    = "d9b373ed55a64feb8242e02dbe79a49c"
@@ -40,7 +41,7 @@ const unboundUnit = "netos-unbound.service"
 // but they do fill the unit's newest Size records, so DHCP history is not
 // refilled after a restart in that mode — as with dns.log.
 var journalGroups = [][]string{
-	{"_PID=1", "MESSAGE_ID=" + msgStarted, "MESSAGE_ID=" + msgJobFailed, "MESSAGE_ID=" + msgStopped, "MESSAGE_ID=" + msgExit, "MESSAGE_ID=" + msgFailed},
+	{"_PID=1", "MESSAGE_ID=" + msgStarted, "MESSAGE_ID=" + msgJobFailed, "MESSAGE_ID=" + msgStopping, "MESSAGE_ID=" + msgStopped, "MESSAGE_ID=" + msgExit, "MESSAGE_ID=" + msgFailed},
 	{"_TRANSPORT=kernel"},
 	{"_UID=0", "SYSLOG_IDENTIFIER=sshd", "SYSLOG_IDENTIFIER=sshd-session"},
 	{"_SYSTEMD_UNIT=" + unboundUnit},
@@ -83,8 +84,8 @@ type Journal struct {
 }
 
 type unitState struct {
-	failed, restarting bool
-	exit               string
+	failed, restarting, stopping bool
+	exit                         string
 }
 
 // Follow runs one journalctl process for the daemon's lifetime. On start each
@@ -346,6 +347,9 @@ func (j *Journal) unit(ctx context.Context, rec journalRecord, at, now time.Time
 	}
 	source := strings.TrimSuffix(name, ".service")
 	switch rec["MESSAGE_ID"] {
+	case msgStopping:
+		st.stopping = true
+		return
 	case msgExit:
 		switch rec["EXIT_CODE"] {
 		case "exited":
@@ -355,6 +359,10 @@ func (j *Journal) unit(ctx context.Context, rec journalRecord, at, now time.Time
 		}
 		return
 	case msgFailed:
+		// xl2tpd exits with 1 on every SIGTERM: a requested stop is no crash.
+		if st.stopping && rec["UNIT_RESULT"] == "exit-code" {
+			return
+		}
 		// systemd 257 reports a start-limit refusal as a second failure with
 		// the previous result and no new process exit.
 		if st.failed && st.exit == "" {
