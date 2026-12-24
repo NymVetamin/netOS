@@ -1466,7 +1466,17 @@ func validFwMark(value string) bool {
 func (c *Config) validateFirewall(r *ValidationResult) {
 	// Presence records a defined set; the value records whether any matching set has entries.
 	sets := map[string]bool{}
+	large := map[string]bool{}
+	xrayWireGuard := ""
+	for _, server := range c.VPNServers {
+		if server.Enabled && server.Type == "xray" {
+			if xr, err := server.XrayConfig(); err == nil && xr.Protocol == "wireguard" {
+				xrayWireGuard = server.Name
+			}
+		}
+	}
 	for i, set := range c.Firewall.IPSets {
+		large[set.ID] = len(set.Entries) > MaxTranslatedSetEntries
 		path := fmt.Sprintf("firewall.ipsets[%d]", i)
 		if _, exists := sets[set.ID]; strings.TrimSpace(set.ID) == "" || len(set.ID) > 128 || exists {
 			r.errf(path+".id", "нужен уникальный идентификатор набора длиной до 128 символов")
@@ -1602,6 +1612,13 @@ func (c *Config) validateFirewall(r *ValidationResult) {
 		}
 		validateCIDR(r, path+".src_ip", rule.SrcIP)
 		validateCIDR(r, path+".dst_ip", rule.DstIP)
+		if rule.Enabled && xrayWireGuard != "" {
+			for _, side := range []struct{ field, flow, id string }{{"dst_ipset", "in", rule.DstIPSet}, {"src_ipset", "out", rule.SrcIPSet}} {
+				if (rule.Flow == side.flow || rule.Flow == "any") && large[side.id] {
+					r.warnf(path+"."+side.field, "в наборе больше %d адресов: для VPN-сервера «%s» (WireGuard в Xray) это правило не действует. Укажите меньший набор или адрес роутера", MaxTranslatedSetEntries, xrayWireGuard)
+				}
+			}
+		}
 		for field, id := range map[string]string{"src_ipset": rule.SrcIPSet, "dst_ipset": rule.DstIPSet} {
 			if _, exists := sets[id]; id != "" && !exists {
 				r.errf(path+"."+field, "неизвестный набор адресов %q", id)

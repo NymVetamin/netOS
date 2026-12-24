@@ -79,3 +79,65 @@ func TestXrayWireGuardRepliesThroughTheIncomingUplink(t *testing.T) {
 		}
 	}
 }
+
+// DNAT hides the address the client used, so a rule naming it needs a twin that
+// asks the connection; otherwise the administrator's DROP silently stops working.
+func TestRulesForRouterAddressSeeTranslatedXrayTraffic(t *testing.T) {
+	cfg, _ := configuredFirewall(t)
+	cfg.Interfaces = append(cfg.Interfaces, config.Interface{ID: "a", Name: "eth0", Enabled: true})
+	cfg.WANs = []config.WAN{{ID: "one", Index: 1, Interface: "a", Enabled: true, Proto: "dhcp"}}
+	cfg.VPNServers = []config.VPNServer{{ID: "x", Index: 1, Name: "X", Type: "xray", Enabled: true, Port: 51999, Config: map[string]any{"protocol": "wireguard"}}}
+	big := make([]string, config.MaxTranslatedSetEntries+1)
+	for i := range big {
+		big[i] = "203.0.113.9"
+	}
+	cfg.Firewall.IPSets = []config.FirewallIPSet{{ID: "s", Name: "S", Entries: []string{"203.0.113.6", "198.51.100.7/24"}}, {ID: "big", Name: "B", Entries: big}}
+	rule := func(r config.FirewallRule) string {
+		r.ID, r.Name, r.Enabled, r.Action = "r", "R", true, "drop"
+		if r.Zone == "" {
+			r.Zone = "wan"
+		}
+		cfg.Firewall.Rules = []config.FirewallRule{r}
+		rules, err := Build(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules.IPv4
+	}
+	for _, tc := range []struct {
+		name string
+		rule config.FirewallRule
+		want []string // in this order; empty: no twin
+	}{
+		{"zone", config.FirewallRule{Flow: "in", Protocol: "udp", DstIP: "203.0.113.5/32", DstPort: "51999"}, []string{
+			`-A WAN-IN -m conntrack --ctorigdst 203.0.113.5 -p udp -d 198.19.0.1 -m multiport --dports 51999 -m comment --comment "R" -j DROP`,
+			`-A WAN-IN -p udp --dport 51999 -m comment`}},
+		{"global", config.FirewallRule{Zone: "global", Flow: "any", DstIP: "203.0.113.7/24"}, []string{`-A INPUT -m conntrack --ctorigdst 203.0.113.0/24 -d 198.19.0.1 `}},
+		{"set", config.FirewallRule{Flow: "in", DstIPSet: "s"}, []string{
+			"-A WAN-IN -d 198.19.0.1 -j NETOS-PORT-1\n",
+			"-A NETOS-PORT-1 -m conntrack --ctorigdst 203.0.113.6 -g NETOS-PORT-2\n", "-A NETOS-PORT-1 -m conntrack --ctorigdst 198.51.100.0/24 -g NETOS-PORT-2\n",
+			`-A NETOS-PORT-2 -d 198.19.0.1 -m comment --comment "R" -j DROP`}},
+		{"reply", config.FirewallRule{Flow: "out", SrcIP: "203.0.113.5"}, []string{`-A WAN-OUT -m conntrack --ctorigdst 203.0.113.5 --ctdir REPLY -s 198.19.0.1 `}},
+		{"tcp", config.FirewallRule{Flow: "in", Protocol: "tcp", DstIP: "203.0.113.5"}, nil},
+		{"forward", config.FirewallRule{Flow: "forward", DstIP: "203.0.113.5"}, nil},
+		{"any address", config.FirewallRule{Flow: "in", DstIP: "0.0.0.0/0"}, nil},
+		{"large set", config.FirewallRule{Flow: "in", DstIPSet: "big"}, nil},
+	} {
+		got := rule(tc.rule)
+		if len(tc.want) == 0 && strings.Contains(got, "ctorigdst") {
+			t.Errorf("%s: unexpected twin", tc.name)
+		}
+		rest := got
+		for _, want := range tc.want {
+			_, after, found := strings.Cut(rest, want)
+			if !found {
+				t.Errorf("%s: no %q in order", tc.name, want)
+			}
+			rest = after
+		}
+	}
+	cfg.VPNServers[0].Enabled = false
+	if strings.Contains(rule(config.FirewallRule{Flow: "in", DstIP: "203.0.113.5"}), "ctorigdst") {
+		t.Error("twin without a server")
+	}
+}

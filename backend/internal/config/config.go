@@ -364,6 +364,10 @@ type Firewall struct {
 	NAT []NATRule `json:"nat" plan:"NAT" sensitivity:"public"`
 }
 
+// MaxTranslatedSetEntries limits the sets a rule for the router's own address
+// can use for an Xray WireGuard server: there every entry is a separate line.
+const MaxTranslatedSetEntries = 256
+
 // FirewallIPSet is a user-maintained IPv4 address/prefix selector.
 type FirewallIPSet struct {
 	ID      string   `json:"id" plan:"Идентификатор" sensitivity:"public" identity:"true"`

@@ -189,6 +189,7 @@ type builder struct {
 	// Classification in mangle determines whether filter needs the block chain.
 	internetBlock bool
 	portChains    int
+	xrayAddresses []string // internal addresses the nat table translates to
 }
 
 func (b *builder) String() string { return b.sb.String() }
@@ -317,6 +318,12 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 	b.sambaAccess(cfg)
 	b.socksAccess(cfg)
 
+	for _, server := range cfg.VPNServers {
+		if address := vpnservers.XrayInternalAddress(server); server.Enabled && address != "" {
+			b.xrayAddresses = append(b.xrayAddresses, address)
+		}
+	}
+
 	// 1. Правила без привязки к зоне — прямо во встроенных цепочках.
 	b.line("# --- правила без привязки к зоне ---")
 	if cfg.UsesACME() {
@@ -346,6 +353,7 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 				}
 				continue
 			}
+			b.emitTranslated(cfg, h.flow, h.builtin, r)
 			b.emitRule(h.builtin, r, "")
 		}
 	}
@@ -414,6 +422,7 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 				}
 				continue
 			}
+			b.emitTranslated(cfg, c.hook.flow, c.chain, r)
 			b.emitRule(c.chain, r, "")
 		}
 
@@ -584,6 +593,72 @@ func (b *builder) blockedClients(cfg *config.Config) {
 }
 
 // emitRule выводит правило и при необходимости цепочки для длинных списков портов.
+// emitTranslated repeats a rule that names the router's own address for traffic
+// of an Xray WireGuard server: DNAT has replaced that address before the filter
+// table, and without this a DROP for it would silently stop matching. The
+// connection still remembers the address the client used.
+func (b *builder) emitTranslated(cfg *config.Config, flow, chain string, r config.FirewallRule) {
+	address, set, direction := &r.DstIP, &r.DstIPSet, ""
+	switch {
+	case flow == "out":
+		address, set, direction = &r.SrcIP, &r.SrcIPSet, " --ctdir REPLY"
+	case flow != "in":
+		return
+	}
+	if *address == "" && *set == "" || r.Protocol != "" && r.Protocol != "any" && r.Protocol != "udp" {
+		return
+	}
+	original, originals := *address, []string(nil)
+	if *set != "" {
+		for _, item := range cfg.Firewall.IPSets {
+			if item.ID == *set {
+				originals = item.Entries
+			}
+		}
+		if len(originals) == 0 || len(originals) > config.MaxTranslatedSetEntries {
+			return // validation warns about the larger ones
+		}
+	}
+	*set = ""
+	extra := ""
+	if original != "" {
+		extra = " -m conntrack --ctorigdst " + connAddress(original) + direction
+	}
+	for _, internal := range b.xrayAddresses {
+		if wide, err := netip.ParsePrefix(original); err == nil && originals == nil && wide.Contains(netip.MustParseAddr(internal)) {
+			continue // the rule itself already matches the translated address
+		}
+		*address = internal
+		if originals == nil {
+			b.emitRule(chain, r, extra)
+			continue
+		}
+		option := "-d"
+		if flow == "out" {
+			option = "-s"
+		}
+		gate := b.newPortChain()
+		b.line("-A %s %s %s -j %s", chain, option, internal, gate)
+		next := b.newPortChain()
+		for _, entry := range originals {
+			b.line("-A %s -m conntrack --ctorigdst %s%s -g %s", gate, connAddress(entry), direction, next)
+		}
+		b.emitRule(next, r, extra)
+	}
+}
+
+// connAddress is the form iptables-save prints for --ctorigdst.
+func connAddress(value string) string {
+	prefix, err := netip.ParsePrefix(value)
+	if err != nil {
+		return value
+	}
+	if prefix.IsSingleIP() {
+		return prefix.Addr().String()
+	}
+	return prefix.Masked().String()
+}
+
 func (b *builder) emitRule(chain string, r config.FirewallRule, extra string) {
 	var sources, destinations []string
 	r.SrcPort, sources = splitPortMatch(r.SrcPort)
