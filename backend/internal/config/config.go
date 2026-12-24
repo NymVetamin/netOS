@@ -364,9 +364,40 @@ type Firewall struct {
 	NAT []NATRule `json:"nat" plan:"NAT" sensitivity:"public"`
 }
 
-// MaxTranslatedSetEntries limits the sets a rule for the router's own address
+// maxTranslatedSetEntries limits the sets a rule for the router's own address
 // can use for an Xray WireGuard server: there every entry is a separate line.
-const MaxTranslatedSetEntries = 256
+const maxTranslatedSetEntries = 256
+
+// TranslatesXrayWireGuard tells whether these servers may listen behind DNAT.
+// A rule with a larger set could not see the address the client used, so the
+// rule wins: the server then listens on every address, as Xray does by itself,
+// and answers through the main uplink only.
+func (c *Config) TranslatesXrayWireGuard() bool { return len(c.oversizedRouterRules()) == 0 }
+
+// oversizedRouterRules maps the index of such a rule to its field.
+func (c *Config) oversizedRouterRules() map[int]string {
+	large := map[string]bool{}
+	for _, set := range c.Firewall.IPSets {
+		if len(set.Entries) > maxTranslatedSetEntries {
+			large[set.ID] = true
+		}
+	}
+	if len(large) == 0 || !c.Firewall.Enabled {
+		return nil
+	}
+	found := map[int]string{}
+	for i, rule := range c.Firewall.Rules {
+		if !rule.Enabled || rule.Protocol != "" && rule.Protocol != "any" && rule.Protocol != "udp" {
+			continue
+		}
+		if large[rule.DstIPSet] && (rule.Flow == "in" || rule.Flow == "any") {
+			found[i] = "dst_ipset"
+		} else if large[rule.SrcIPSet] && (rule.Flow == "out" || rule.Flow == "any") {
+			found[i] = "src_ipset"
+		}
+	}
+	return found
+}
 
 // FirewallIPSet is a user-maintained IPv4 address/prefix selector.
 type FirewallIPSet struct {

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -189,7 +190,8 @@ type builder struct {
 	// Classification in mangle determines whether filter needs the block chain.
 	internetBlock bool
 	portChains    int
-	xrayAddresses []string // internal addresses the nat table translates to
+	xrayAddresses []string            // internal addresses the nat table translates to
+	sets          map[string][]string // entries by set, only with xrayAddresses
 }
 
 func (b *builder) String() string { return b.sb.String() }
@@ -319,8 +321,15 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 	b.socksAccess(cfg)
 
 	for _, server := range cfg.VPNServers {
-		if address := vpnservers.XrayInternalAddress(server); server.Enabled && address != "" {
+		if address := vpnservers.XrayInternalAddress(server, cfg); server.Enabled && address != "" {
 			b.xrayAddresses = append(b.xrayAddresses, address)
+		}
+	}
+
+	if len(b.xrayAddresses) > 0 {
+		b.sets = make(map[string][]string, len(cfg.Firewall.IPSets))
+		for _, set := range cfg.Firewall.IPSets {
+			b.sets[set.ID] = set.Entries
 		}
 	}
 
@@ -353,8 +362,7 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 				}
 				continue
 			}
-			b.emitTranslated(cfg, h.flow, h.builtin, r)
-			b.emitRule(h.builtin, r, "")
+			b.emitLocalRule(h.flow, h.builtin, r)
 		}
 	}
 
@@ -422,8 +430,7 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 				}
 				continue
 			}
-			b.emitTranslated(cfg, c.hook.flow, c.chain, r)
-			b.emitRule(c.chain, r, "")
+			b.emitLocalRule(c.hook.flow, c.chain, r)
 		}
 
 		// Проброшенные порты: без разрешения в форварде трансляция сработает,
@@ -592,59 +599,57 @@ func (b *builder) blockedClients(cfg *config.Config) {
 
 }
 
-// emitRule выводит правило и при необходимости цепочки для длинных списков портов.
-// emitTranslated repeats a rule that names the router's own address for traffic
-// of an Xray WireGuard server: DNAT has replaced that address before the filter
-// table, and without this a DROP for it would silently stop matching. The
-// connection still remembers the address the client used.
-func (b *builder) emitTranslated(cfg *config.Config, flow, chain string, r config.FirewallRule) {
-	address, set, direction := &r.DstIP, &r.DstIPSet, ""
-	switch {
-	case flow == "out":
-		address, set, direction = &r.SrcIP, &r.SrcIPSet, " --ctdir REPLY"
-	case flow != "in":
+// emitLocalRule writes a rule without an output zone. DNAT to an Xray WireGuard
+// server has replaced the router's address before the filter table, while the
+// connection still remembers the one the client used. So a rule naming the
+// router's address gets a twin that asks the connection; without it a DROP would
+// silently stop matching. The rule itself must not judge the internal address: a
+// network that happens to contain it says nothing about the original one.
+func (b *builder) emitLocalRule(flow, chain string, r config.FirewallRule) {
+	twin := r
+	address, set, option, module, direction := &twin.DstIP, &twin.DstIPSet, "-d", "--dst-range", ""
+	if flow == "out" {
+		address, set, option, module, direction = &twin.SrcIP, &twin.SrcIPSet, "-s", "--src-range", " --ctdir REPLY"
+	}
+	if len(b.xrayAddresses) == 0 || flow == "forward" || *address == "" && *set == "" ||
+		r.Protocol != "" && r.Protocol != "any" && r.Protocol != "udp" {
+		b.emitRule(chain, r, "")
 		return
 	}
-	if *address == "" && *set == "" || r.Protocol != "" && r.Protocol != "any" && r.Protocol != "udp" {
-		return
-	}
-	original, originals := *address, []string(nil)
-	if *set != "" {
-		for _, item := range cfg.Firewall.IPSets {
-			if item.ID == *set {
-				originals = item.Entries
-			}
-		}
-		if len(originals) == 0 || len(originals) > config.MaxTranslatedSetEntries {
-			return // validation warns about the larger ones
-		}
-	}
-	*set = ""
 	extra := ""
-	if original != "" {
-		extra = " -m conntrack --ctorigdst " + connAddress(original) + direction
+	if *address != "" {
+		extra = " -m conntrack --ctorigdst " + connAddress(*address) + direction
 	}
+	named := append([]string{*address}, b.sets[*set]...)
+	entries := b.sets[*set]
+	inSet := *set != ""
+	*set = ""
+	exclude := ""
 	for _, internal := range b.xrayAddresses {
-		if wide, err := netip.ParsePrefix(original); err == nil && originals == nil && wide.Contains(netip.MustParseAddr(internal)) {
-			continue // the rule itself already matches the translated address
+		if slices.ContainsFunc(named, func(value string) bool { return addressIn(internal, value) }) {
+			exclude += fmt.Sprintf(" -m iprange ! %s %s-%s", module, internal, internal)
 		}
 		*address = internal
-		if originals == nil {
-			b.emitRule(chain, r, extra)
+		if !inSet {
+			b.emitRule(chain, twin, extra)
 			continue
-		}
-		option := "-d"
-		if flow == "out" {
-			option = "-s"
 		}
 		gate := b.newPortChain()
 		b.line("-A %s %s %s -j %s", chain, option, internal, gate)
 		next := b.newPortChain()
-		for _, entry := range originals {
+		for _, entry := range entries {
 			b.line("-A %s -m conntrack --ctorigdst %s%s -g %s", gate, connAddress(entry), direction, next)
 		}
-		b.emitRule(next, r, extra)
+		b.emitRule(next, twin, extra)
 	}
+	b.emitRule(chain, r, exclude)
+}
+
+func addressIn(address, network string) bool {
+	if prefix, err := netip.ParsePrefix(network); err == nil {
+		return prefix.Contains(netip.MustParseAddr(address))
+	}
+	return address == network
 }
 
 // connAddress is the form iptables-save prints for --ctorigdst.
@@ -659,6 +664,7 @@ func connAddress(value string) string {
 	return prefix.Masked().String()
 }
 
+// emitRule выводит правило и при необходимости цепочки для длинных списков портов.
 func (b *builder) emitRule(chain string, r config.FirewallRule, extra string) {
 	var sources, destinations []string
 	r.SrcPort, sources = splitPortMatch(r.SrcPort)
@@ -988,7 +994,7 @@ func (b *builder) nat(cfg *config.Config, zones zoneMap) {
 	}
 	// After the port forwards: they won over a local listener before as well.
 	for _, server := range cfg.VPNServers {
-		if address := vpnservers.XrayInternalAddress(server); server.Enabled && address != "" {
+		if address := vpnservers.XrayInternalAddress(server, cfg); server.Enabled && address != "" {
 			b.line("-A PREROUTING -p udp --dport %d -m addrtype --dst-type LOCAL -m comment --comment %q -j DNAT --to-destination %s",
 				server.Port, truncate("VPN-сервер «"+server.Name+"»", 240), address)
 		}
@@ -1226,7 +1232,7 @@ func (b *builder) channelLocalReplies(cfg *config.Config) {
 		b.line("-A INPUT -i %s -m conntrack --ctdir ORIGINAL -j CONNMARK --set-mark 0x%x", channels.InterfaceName(ch), uint32(channels.Mark(ch))|0x80000000)
 	}
 	for _, server := range cfg.VPNServers {
-		address := vpnservers.XrayInternalAddress(server)
+		address := vpnservers.XrayInternalAddress(server, cfg)
 		if !server.Enabled || address == "" {
 			continue
 		}

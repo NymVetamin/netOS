@@ -35,11 +35,11 @@ func XrayStatsSocket(server config.VPNServer) string {
 // reply is translated back and leaves through the uplink it came from. The
 // server's unit adds and removes the address. 198.18/16 belongs to channels,
 // 198.19.255/24 to the DHCP handover.
-func XrayInternalAddress(server config.VPNServer) string {
+func XrayInternalAddress(server config.VPNServer, cfg *config.Config) string {
 	if server.Type != "xray" {
 		return ""
 	}
-	if xr, err := server.XrayConfig(); err != nil || xr.Protocol != "wireguard" {
+	if xr, err := server.XrayConfig(); err != nil || xr.Protocol != "wireguard" || !cfg.TranslatesXrayWireGuard() {
 		return ""
 	}
 	return fmt.Sprintf("198.19.%d.%d", server.Index/256, server.Index%256)
@@ -344,7 +344,9 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		inbound["settings"] = map[string]any{"users": clients, "allowTransparent": false}
 	case "wireguard":
 		inbound["protocol"] = "wireguard"
-		inbound["listen"] = XrayInternalAddress(server)
+		if internal := XrayInternalAddress(server, cfg); internal != "" {
+			inbound["listen"] = internal
+		}
 		settings := map[string]any{"secretKey": xr.WGPrivateKey, "peers": clients}
 		if xr.MTU != 0 {
 			settings["mtu"] = xr.MTU
@@ -488,14 +490,14 @@ func xrayGeoVersion(kinds []geodata.Kind) string {
 	return strings.Join(parts, ",")
 }
 
-func renderXrayUnit(server config.VPNServer, conf string, geo []geodata.Kind) string {
+func renderXrayUnit(server config.VPNServer, conf, internal string, geo []geodata.Kind) string {
 	environment := ""
 	if len(geo) > 0 {
 		environment = "Environment=XRAY_LOCATION_ASSET=" + geodata.Dir + "\n" +
 			"Environment=NETOS_GEODATA=" + xrayGeoVersion(geo) + "\n"
 	}
 	address := ""
-	if internal := XrayInternalAddress(server); internal != "" {
+	if internal != "" {
 		// Host scope keeps the kernel from choosing it as a source elsewhere.
 		address = "ExecStartPre=/usr/sbin/ip address replace " + internal + "/32 dev lo scope host\n" +
 			"ExecStopPost=-/usr/sbin/ip address del " + internal + "/32 dev lo\n"
@@ -601,7 +603,7 @@ func (s *Subsystem) applyXray(ctx context.Context, cfg *config.Config, server co
 	if _, err := s.Runner.Run(ctx, test[0], test[1:]...); err != nil {
 		return false, fmt.Errorf("проверка конфигурации Xray: %w", err)
 	}
-	unit := []byte(renderXrayUnit(server, confPath, geo))
+	unit := []byte(renderXrayUnit(server, confPath, XrayInternalAddress(server, cfg), geo))
 	changed := system.FileChanged(confPath, conf) || system.FileChanged(unitPath, unit)
 	restart := string(certBefore) != string(certAfter) || system.FileChanged(confPath, conf) || system.UnitRuntimeChanged(unitPath, unit)
 	if err := os.Rename(candidate, confPath); err != nil {

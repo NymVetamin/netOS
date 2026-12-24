@@ -87,11 +87,11 @@ func TestRulesForRouterAddressSeeTranslatedXrayTraffic(t *testing.T) {
 	cfg.Interfaces = append(cfg.Interfaces, config.Interface{ID: "a", Name: "eth0", Enabled: true})
 	cfg.WANs = []config.WAN{{ID: "one", Index: 1, Interface: "a", Enabled: true, Proto: "dhcp"}}
 	cfg.VPNServers = []config.VPNServer{{ID: "x", Index: 1, Name: "X", Type: "xray", Enabled: true, Port: 51999, Config: map[string]any{"protocol": "wireguard"}}}
-	big := make([]string, config.MaxTranslatedSetEntries+1)
+	big := make([]string, 257)
 	for i := range big {
 		big[i] = "203.0.113.9"
 	}
-	cfg.Firewall.IPSets = []config.FirewallIPSet{{ID: "s", Name: "S", Entries: []string{"203.0.113.6", "198.51.100.7/24"}}, {ID: "big", Name: "B", Entries: big}}
+	cfg.Firewall.IPSets = []config.FirewallIPSet{{ID: "s", Name: "S", Entries: []string{"203.0.113.6", "198.51.100.7/24"}}, {ID: "big", Name: "B", Entries: big}, {ID: "wide", Name: "W", Entries: []string{"198.0.0.0/8"}}}
 	rule := func(r config.FirewallRule) string {
 		r.ID, r.Name, r.Enabled, r.Action = "r", "R", true, "drop"
 		if r.Zone == "" {
@@ -120,8 +120,13 @@ func TestRulesForRouterAddressSeeTranslatedXrayTraffic(t *testing.T) {
 		{"reply", config.FirewallRule{Flow: "out", SrcIP: "203.0.113.5"}, []string{`-A WAN-OUT -m conntrack --ctorigdst 203.0.113.5 --ctdir REPLY -s 198.19.0.1 `}},
 		{"tcp", config.FirewallRule{Flow: "in", Protocol: "tcp", DstIP: "203.0.113.5"}, nil},
 		{"forward", config.FirewallRule{Flow: "forward", DstIP: "203.0.113.5"}, nil},
-		{"any address", config.FirewallRule{Flow: "in", DstIP: "0.0.0.0/0"}, nil},
-		{"large set", config.FirewallRule{Flow: "in", DstIPSet: "big"}, nil},
+		// The network contains the internal address: only the twin may judge it.
+		{"wide network", config.FirewallRule{Flow: "in", DstIP: "128.0.0.0/1"}, []string{
+			"-A WAN-IN -m conntrack --ctorigdst 128.0.0.0/1 -d 198.19.0.1 ",
+			"-A WAN-IN -m iprange ! --dst-range 198.19.0.1-198.19.0.1 -d 128.0.0.0/1 "}},
+		{"wide set, replies", config.FirewallRule{Flow: "out", SrcIPSet: "wide"}, []string{
+			"--ctorigdst 198.0.0.0/8 --ctdir REPLY -g ", "-A WAN-OUT -m iprange ! --src-range 198.19.0.1-198.19.0.1 -m set "}},
+		{"large set of senders", config.FirewallRule{Flow: "in", SrcIPSet: "big"}, nil},
 	} {
 		got := rule(tc.rule)
 		if len(tc.want) == 0 && strings.Contains(got, "ctorigdst") {
@@ -134,6 +139,18 @@ func TestRulesForRouterAddressSeeTranslatedXrayTraffic(t *testing.T) {
 				t.Errorf("%s: no %q in order", tc.name, want)
 			}
 			rest = after
+		}
+	}
+	// Too many addresses to check one by one: the rule must hold, so the server
+	// goes without the translation.
+	for _, r := range []config.FirewallRule{{Flow: "in", DstIPSet: "big"}, {Zone: "global", Flow: "any", SrcIPSet: "big"}} {
+		if got := rule(r); strings.Contains(got, "198.19.") || !strings.Contains(got, "--dport 51999 -m comment") {
+			t.Errorf("translation in spite of a rule that cannot see through it: %+v", r)
+		}
+	}
+	for _, r := range []config.FirewallRule{{Flow: "in", DstIPSet: "big", Protocol: "tcp"}, {Flow: "in", SrcIPSet: "big"}, {Flow: "forward", DstIPSet: "big"}} {
+		if !strings.Contains(rule(r), "198.19.") {
+			t.Errorf("no translation because of an unrelated rule: %+v", r)
 		}
 	}
 	cfg.VPNServers[0].Enabled = false

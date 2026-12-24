@@ -108,8 +108,8 @@ func TestRenderXrayAdditionalInboundProtocols(t *testing.T) {
 					t.Fatalf("proxy policy missing: %s %v", data, err)
 				}
 			}
-			internal := XrayInternalAddress(server)
-			unit := renderXrayUnit(server, "/x.json", nil)
+			internal := XrayInternalAddress(server, cfg)
+			unit := renderXrayUnit(server, "/x.json", internal, nil)
 			if tc.protocol != "wireguard" {
 				if internal != "" || strings.Contains(unit, "dev lo") {
 					t.Fatalf("%s got an internal address %q", tc.protocol, internal)
@@ -117,6 +117,14 @@ func TestRenderXrayAdditionalInboundProtocols(t *testing.T) {
 			} else if internal == "" || !strings.Contains(string(data), `"listen": "`+internal+`"`) ||
 				!strings.Contains(unit, "address replace "+internal+"/32 dev lo") || !strings.Contains(unit, "address del "+internal+"/32 dev lo") {
 				t.Fatalf("WireGuard must listen on the address its unit owns: %s\n%s", data, unit)
+			} else {
+				cfg.Firewall.Enabled = true
+				cfg.Firewall.IPSets = []config.FirewallIPSet{{ID: "big", Entries: make([]string, 257)}}
+				cfg.Firewall.Rules = []config.FirewallRule{{Enabled: true, Flow: "in", DstIPSet: "big"}}
+				data, err := RenderXray(server, cfg)
+				if err != nil || !strings.Contains(string(data), `"listen": "0.0.0.0"`) {
+					t.Fatalf("a rule with a large set needs the untranslated listener: %s %v", data, err)
+				}
 			}
 			if tc.protocol == "vless" || tc.protocol == "trojan" || tc.protocol == "hysteria" {
 				if !strings.Contains(string(data), `"certificateFile"`) || !strings.Contains(string(data), `"keyFile"`) {
@@ -401,11 +409,11 @@ func TestRenderXrayGeoListsAsSeparateRules(t *testing.T) {
 		t.Fatalf("geo kinds = %v", kinds)
 	}
 	geodatatest.Install(t, map[string][]string{"youtube": {"youtube.com"}}, map[string][]string{"ru": {"5.8.0.0/16"}})
-	unit := renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", xrayGeoKinds(cfg, server))
+	unit := renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", "", xrayGeoKinds(cfg, server))
 	if !strings.Contains(unit, "Environment=XRAY_LOCATION_ASSET="+geodata.Dir+"\n") {
 		t.Fatalf("unit without asset location:\n%s", unit)
 	}
-	if strings.Contains(renderXrayUnit(server, "/x.json", nil), "XRAY_LOCATION_ASSET") {
+	if strings.Contains(renderXrayUnit(server, "/x.json", "", nil), "XRAY_LOCATION_ASSET") {
 		t.Fatal("unit without geo lists changed")
 	}
 	// Xray reads the lists only at start: a refreshed file must restart it.
@@ -413,7 +421,7 @@ func TestRenderXrayGeoListsAsSeparateRules(t *testing.T) {
 	if err := os.Chtimes(geodata.Path(geodata.Site), later, later); err != nil {
 		t.Fatal(err)
 	}
-	if renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", xrayGeoKinds(cfg, server)) == unit {
+	if renderXrayUnit(server, "/var/lib/netos/generated/xray-srv2.json", "", xrayGeoKinds(cfg, server)) == unit {
 		t.Fatal("refreshed geosite.dat leaves the unit unchanged")
 	}
 }
