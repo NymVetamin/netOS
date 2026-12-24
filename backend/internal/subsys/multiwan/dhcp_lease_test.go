@@ -2,6 +2,7 @@ package multiwan
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +16,18 @@ import (
 // off, and an unchanged one must not rebuild anything.
 func TestTickFollowsDHCPLease(t *testing.T) {
 	address, gateway := "198.51.100.2", "198.51.100.1"
+	mask, connected := "/24", ""
 	table, rules, fail := "", "", false
 	r := &responseRunner{respond: func(command string) (string, error) {
 		switch {
 		case command == "ip -4 route show default dev wan1":
 			return "default via " + gateway + " dev wan1 proto dhcp metric 200\n", nil
-		case command == "ip -4 route show default table 3002 dev wan1":
-			return table, nil
+		case command == "ip -4 route show table 3002 dev wan1":
+			return table + "\n" + connected, nil
+		case command == "ip -4 route show table main scope link":
+			return netip.MustParsePrefix(address+mask).Masked().String() + " dev wan1 proto kernel scope link src " + address + "\n", nil
+		case strings.HasSuffix(command, "dev wan1 proto kernel scope link src "+address+" table 3002"):
+			connected = strings.TrimPrefix(command, "ip -4 route replace ")
 		case strings.HasPrefix(command, "ip -4 route replace default via") && strings.HasSuffix(command, "table 3002"):
 			table = strings.TrimPrefix(command, "ip -4 route replace ")
 		case command == "ip -4 rule show":
@@ -33,7 +39,7 @@ func TestTickFollowsDHCPLease(t *testing.T) {
 		case strings.HasPrefix(command, "ip -4 rule add from ") && strings.HasSuffix(command, "lookup 3002"):
 			rules = "30002:\tfrom " + strings.Fields(command)[5] + " lookup 3002\n"
 		case strings.Contains(command, "addr show dev wan1"):
-			return "3: wan1 inet " + address + "/24 scope global wan1\n", nil
+			return "3: wan1 inet " + address + mask + " scope global wan1\n", nil
 		}
 		return "", nil
 	}}
@@ -48,7 +54,7 @@ func TestTickFollowsDHCPLease(t *testing.T) {
 	clock := time.Now()
 	lease := func() {
 		path := filepath.Join(c.leaseDir, "netos-dhcp-wan1.address")
-		if err := os.WriteFile(path, []byte(address+"/24\n"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(address+mask+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		clock = clock.Add(time.Minute)
@@ -87,6 +93,11 @@ func TestTickFollowsDHCPLease(t *testing.T) {
 	tick() // the check fails once and is retried without a new lease
 	if tick(); !strings.Contains(table, "via 203.0.113.1") || !strings.Contains(rules, "203.0.113.7") {
 		t.Fatalf("the new lease did not reach the table: %q %q", table, rules)
+	}
+	mask = "/25" // the same address and gateway
+	lease()
+	if tick(); !strings.HasPrefix(connected, "203.0.113.0/25 ") {
+		t.Fatalf("the new mask did not reach the table: %q", connected)
 	}
 	cfg.WANs[0].Enabled = false
 	address = "203.0.113.8"

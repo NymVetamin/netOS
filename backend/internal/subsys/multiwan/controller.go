@@ -611,13 +611,16 @@ func (c *Controller) leaseInTable(ctx context.Context, wan config.WAN, iface, pa
 	if err != nil {
 		return false, err
 	}
-	address, _, _ := strings.Cut(strings.TrimSpace(string(data)), "/")
+	lease, err := netip.ParsePrefix(strings.TrimSpace(string(data)))
+	if err != nil {
+		return false, err
+	}
 	rules, err := c.Runner.Run(ctx, "ip", "-4", "rule", "show")
 	if err != nil {
 		return false, err
 	}
 	table := fmt.Sprint(Table(wan))
-	if !hasSourceRule(rules, fmt.Sprint(Priority(wan)), address, table) {
+	if !hasSourceRule(rules, fmt.Sprint(Priority(wan)), lease.Addr().String(), table) {
 		return false, nil
 	}
 	route, err := c.defaultRoute(ctx, iface)
@@ -627,11 +630,16 @@ func (c *Controller) leaseInTable(ctx context.Context, wan config.WAN, iface, pa
 	if route == "" {
 		route = c.suppressed[wan.ID]
 	}
-	live, err := c.Runner.Run(ctx, "ip", "-4", "route", "show", "default", "table", table, "dev", iface)
+	live, err := c.Runner.Run(ctx, "ip", "-4", "route", "show", "table", table, "dev", iface)
 	if err != nil && !missingFIBTable(err) {
 		return false, err
 	}
-	return routeGateway(live) == routeGateway(route), nil
+	// The network is compared too: a lease may change only the mask.
+	network := lease.IsSingleIP()
+	for _, line := range strings.Split(live, "\n") {
+		network = network || strings.HasPrefix(line, lease.Masked().String()+" ")
+	}
+	return network && routeGateway(live) == routeGateway(route), nil
 }
 
 func routeGateway(line string) string {
