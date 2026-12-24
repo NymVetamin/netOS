@@ -55,21 +55,27 @@ func TestXrayWireGuardRepliesThroughTheIncomingUplink(t *testing.T) {
 	live := strings.ReplaceAll(wireguard, "-p udp --dport 51999", "-p udp -m udp --dport 51999")
 	server.Port = 52000
 	moved := build(server)
+	// Transit flows to the same port are left alone: every filter names an
+	// address of the router.
+	appeared, gone := "51999 --orig-dst 203.0.113.5 --reply-src 203.0.113.5", "51999 --reply-src 198.19.1.44"
 	for _, tc := range []struct {
 		before, after string
-		ports         []string
+		want          []string
 	}{
-		{"", wireguard, []string{"51999"}}, {live, "", []string{"51999"}}, {live, wireguard, nil}, {live, moved, []string{"51999", "52000"}}, {"", "", nil},
+		{"", wireguard, []string{appeared}}, {live, "", []string{gone}}, {live, wireguard, nil}, {"", "", nil},
+		{live, moved, []string{gone, strings.Replace(appeared, "51999", "52000", 1)}},
 	} {
-		runner := &firewallRunner{}
+		runner := &firewallRunner{outputs: map[string]string{"ip": "2: eth0    inet 203.0.113.5/24 brd 203.0.113.255 scope global eth0\n"}}
 		New(runner, t.TempDir()).dropRetargetedXrayFlows(context.Background(), tc.before, tc.after)
-		var ports []string
+		var got []string
 		for _, call := range runner.calls {
-			ports = append(ports, call.args[len(call.args)-1])
+			if call.name == "conntrack" {
+				got = append(got, strings.TrimPrefix(strings.Join(call.args, " "), "-D -f ipv4 -p udp --orig-port-dst "))
+			}
 		}
-		slices.Sort(ports)
-		if !slices.Equal(ports, tc.ports) {
-			t.Errorf("flows dropped for %v, want %v", ports, tc.ports)
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("flows dropped: %q, want %q", got, tc.want)
 		}
 	}
 }

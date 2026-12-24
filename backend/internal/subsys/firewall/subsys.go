@@ -200,11 +200,30 @@ func (s *Subsystem) dropRetargetedXrayFlows(ctx context.Context, before, after s
 			targets[match[1]+" "+match[2]] |= 1 << i
 		}
 	}
+	// Only flows to the router itself: the same port in transit is not ours.
+	// conntrack exits nonzero when nothing matches.
+	drop := func(port string, filter ...string) {
+		_, _ = s.Runner.Run(ctx, "conntrack", append([]string{"-D", "-f", "ipv4", "-p", "udp", "--orig-port-dst", port}, filter...)...)
+	}
+	var local []string
 	for target, seen := range targets {
-		if seen != 3 {
-			port, _, _ := strings.Cut(target, " ")
-			// Exits nonzero when there are no such flows.
-			_, _ = s.Runner.Run(ctx, "conntrack", "-D", "-f", "ipv4", "-p", "udp", "--orig-port-dst", port)
+		port, internal, _ := strings.Cut(target, " ")
+		switch seen {
+		case 1:
+			drop(port, "--reply-src", internal)
+		case 2:
+			if local == nil {
+				out, _ := s.Runner.Run(ctx, "ip", "-4", "-o", "addr", "show")
+				for _, line := range strings.Split(out, "\n") {
+					if fields := strings.Fields(line); len(fields) > 3 && fields[2] == "inet" {
+						address, _, _ := strings.Cut(fields[3], "/")
+						local = append(local, address)
+					}
+				}
+			}
+			for _, address := range local {
+				drop(port, "--orig-dst", address, "--reply-src", address)
+			}
 		}
 	}
 }
