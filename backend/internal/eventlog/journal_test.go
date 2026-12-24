@@ -203,6 +203,13 @@ func TestRequestedStopWithErrorExitIsNotFailure(t *testing.T) {
 		unitRecord("8", msgStarted, unit, ""),
 		unitRecord("9", msgStopping, unit, ""),
 		unitRecord("10", msgFailed, unit, `,"UNIT_RESULT":"timeout"`),
+		unitRecord("11", msgStarted, unit, ""),
+		// The stop half of a restart is over: the new process failing is a failure.
+		unitRecord("12", msgStopping, unit, ""),
+		unitRecord("13", msgStopped, unit, `,"JOB_TYPE":"restart"`),
+		unitRecord("14", msgExit, unit, `,"EXIT_CODE":"exited","EXIT_STATUS":"23"`),
+		unitRecord("15", msgFailed, unit, `,"UNIT_RESULT":"exit-code"`),
+		unitRecord("16", msgStarted, unit, ""),
 	)
 	want := []string{
 		"info netos-l2tp-wan2: остановлена",
@@ -210,6 +217,9 @@ func TestRequestedStopWithErrorExitIsNotFailure(t *testing.T) {
 		"error netos-l2tp-wan2: сбой: процесс завершился с ошибкой (код 1)",
 		"info netos-l2tp-wan2: снова запущена после сбоя",
 		"error netos-l2tp-wan2: сбой: не уложилась во время ожидания",
+		"info netos-l2tp-wan2: снова запущена после сбоя",
+		"error netos-l2tp-wan2: сбой: процесс завершился с ошибкой (код 23)",
+		"info netos-l2tp-wan2: снова запущена после сбоя",
 	}
 	if got := messages(log, Services); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got:\n%s", strings.Join(got, "\n"))

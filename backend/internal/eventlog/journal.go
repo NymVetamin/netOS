@@ -389,6 +389,7 @@ func (j *Journal) unit(ctx context.Context, rec journalRecord, at, now time.Time
 		}
 		return
 	case msgStopped:
+		st.stopping = false
 		// A restart is shown once, when the unit is running again.
 		if rec["JOB_TYPE"] == "restart" {
 			st.restarting = true
