@@ -58,6 +58,8 @@ type Controller struct {
 	pausedUntil    time.Time
 	balanceDirty   bool
 	pppRoutesDirty bool
+	leaseDir       string // where the DHCP client script keeps each uplink's address
+	leases         map[string]time.Time
 }
 
 func (c *Controller) notify(up bool, name, detail string) {
@@ -107,7 +109,7 @@ func New(r system.Runner, stateDir string, logger Logger) *Controller {
 	if logger == nil {
 		logger = discardLogger{}
 	}
-	c := &Controller{Runner: r, StatePath: filepath.Join(stateDir, "multiwan-suppressed.json"), Logger: logger}
+	c := &Controller{Runner: r, StatePath: filepath.Join(stateDir, "multiwan-suppressed.json"), Logger: logger, leaseDir: "/run"}
 	c.Probe = c.probe
 	return c
 }
@@ -473,6 +475,9 @@ func (c *Controller) tick(ctx context.Context, cfg *config.Config) {
 			c.knownRoutes[wan.ID] = line
 		}
 	}
+	if cfg.MultiWAN.Enabled || enabledCount > 1 {
+		c.followDHCPLeases(ctx, cfg)
+	}
 	for id, line := range c.suppressed {
 		if wanted[id] {
 			continue
@@ -569,6 +574,74 @@ func (c *Controller) record(ctx context.Context, wan config.WAN, iface string, s
 	c.Logger.Warnf("Multi-WAN: аплинк %s недоступен, выбран резервный", wan.Name)
 	c.notify(false, wan.Name, "трафик переведён на резервный аплинк")
 	return true
+}
+
+// followDHCPLeases rebuilds the uplink tables when a lease brings another address
+// or gateway: the kernel drops the routes of the old address from them, and
+// replies through that uplink would meet only the blackhole. The client script
+// rewrites its file on every lease, so between leases this is one stat a tick.
+func (c *Controller) followDHCPLeases(ctx context.Context, cfg *config.Config) {
+	if c.leases == nil {
+		c.leases = map[string]time.Time{}
+	}
+	for _, wan := range cfg.WANs {
+		if !wan.Enabled || wan.Proto != "dhcp" || wan.Index <= 0 {
+			continue
+		}
+		iface := interfaceName(cfg, wan)
+		path := filepath.Join(c.leaseDir, "netos-dhcp-"+iface+".address")
+		info, err := os.Stat(path)
+		if err != nil || info.ModTime().Equal(c.leases[iface]) {
+			continue // no lease yet, or the one already checked
+		}
+		current, err := c.leaseInTable(ctx, wan, iface, path)
+		if err == nil && !current {
+			err = c.reconcileBalance(ctx, cfg)
+		}
+		if err != nil {
+			c.Logger.Warnf("Multi-WAN: таблица аплинка %s после смены адреса: %v", wan.Name, err)
+			continue
+		}
+		c.leases[iface] = info.ModTime()
+	}
+}
+
+func (c *Controller) leaseInTable(ctx context.Context, wan config.WAN, iface, path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	address, _, _ := strings.Cut(strings.TrimSpace(string(data)), "/")
+	rules, err := c.Runner.Run(ctx, "ip", "-4", "rule", "show")
+	if err != nil {
+		return false, err
+	}
+	table := fmt.Sprint(Table(wan))
+	if !hasSourceRule(rules, fmt.Sprint(Priority(wan)), address, table) {
+		return false, nil
+	}
+	route, err := c.defaultRoute(ctx, iface)
+	if err != nil {
+		return false, err
+	}
+	if route == "" {
+		route = c.suppressed[wan.ID]
+	}
+	live, err := c.Runner.Run(ctx, "ip", "-4", "route", "show", "default", "table", table, "dev", iface)
+	if err != nil && !missingFIBTable(err) {
+		return false, err
+	}
+	return routeGateway(live) == routeGateway(route), nil
+}
+
+func routeGateway(line string) string {
+	fields := strings.Fields(line)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "via" {
+			return fields[i+1]
+		}
+	}
+	return ""
 }
 
 func (c *Controller) defaultRoute(ctx context.Context, iface string) (string, error) {
