@@ -57,7 +57,7 @@ func TestUninstallSSHProtectionLifecycle(t *testing.T) {
 			m.Run = func(_ context.Context, c command) error {
 				cmd := c.name + " " + strings.Join(c.args, " ")
 				switch cmd {
-				case "ip -4 route add 198.51.100.9/32 via 192.0.2.1 dev eth0 proto boot metric 42760":
+				case "ip -4 route add 198.51.100.9/32 via 192.0.2.1 dev eth0 proto boot metric 42760 onlink":
 					if stopped {
 						t.Fatal("protected after stopping daemon")
 					}
@@ -79,7 +79,7 @@ func TestUninstallSSHProtectionLifecycle(t *testing.T) {
 					if tc.dropRoute {
 						protected = false
 					}
-				case "ip -4 route del 198.51.100.9/32 via 192.0.2.1 dev eth0 proto boot metric 42760":
+				case "ip -4 route del 198.51.100.9/32 via 192.0.2.1 dev eth0 proto boot metric 42760 onlink":
 					if !dhcp {
 						t.Fatal("protection removed before DHCP restored")
 					}

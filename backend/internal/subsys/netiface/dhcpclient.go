@@ -87,9 +87,14 @@ func renderDHCPScript(metric int, lnsDestinations ...string) string {
 	w("")
 	w("        if [ -n \"$router\" ]; then")
 	w("            for gw in $router; do")
-	w("                ip -4 route replace default via \"$gw\" dev \"$interface\" metric \"$METRIC\" proto dhcp")
+	w("                # Шлюз вне выданной сети (аренда /32) ядро принимает только с onlink.")
+	w("                onlink=")
+	w("                ip -4 route replace default via \"$gw\" dev \"$interface\" metric \"$METRIC\" proto dhcp 2>/dev/null || {")
+	w("                    onlink=onlink")
+	w("                    ip -4 route replace default via \"$gw\" dev \"$interface\" metric \"$METRIC\" proto dhcp onlink")
+	w("                }")
 	for _, destination := range lnsDestinations {
-		w("                ip -4 route replace %s via \"$gw\" dev \"$interface\" proto %d", destination, config.RouteProto)
+		w("                ip -4 route replace %s via \"$gw\" dev \"$interface\" proto %d $onlink", destination, config.RouteProto)
 	}
 	w("                break")
 	w("            done")

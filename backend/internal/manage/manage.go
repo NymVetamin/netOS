@@ -2087,7 +2087,7 @@ func (m *Manager) networkRestoreFailure(ctx context.Context, saved []defaultRout
 		proto := strconv.Itoa(config.RouteProto)
 		for _, route := range saved {
 			if route.via != "" {
-				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "via", route.via, "dev", route.dev, "proto", proto)
+				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "via", route.via, "dev", route.dev, "proto", proto, "onlink")
 			} else {
 				m.bestEffort(ctx, "ip", "-4", "route", "add", "default", "dev", route.dev, "proto", proto)
 			}

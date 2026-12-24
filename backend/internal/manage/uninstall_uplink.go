@@ -25,7 +25,11 @@ func (r uninstallSSHRoute) args(action string) []string {
 	if r.Gateway != "" {
 		args = append(args, "via", r.Gateway)
 	}
-	return append(args, "dev", r.Device, "proto", "boot", "metric", "42760")
+	args = append(args, "dev", r.Device, "proto", "boot", "metric", "42760")
+	if r.Gateway != "" {
+		args = append(args, "onlink") // a /32 lease has its gateway outside the network
+	}
+	return args
 }
 
 func (m *Manager) protectUninstallSSH(ctx context.Context, uplink managementUplink) (func() error, error) {

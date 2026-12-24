@@ -178,6 +178,22 @@ func TestIntegrationDHCPRenewWithoutRouterRemovesOnlyOwnedDefault(t *testing.T) 
 			t.Fatalf("renew lost the leased address: %s, %v", addresses, err)
 		}
 	}
+	// A /32 lease: the gateway is outside the network, the L2TP server behind it.
+	if err := os.WriteFile(script, []byte(renderDHCPScript(4200, "203.0.113.9")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ns("route", "del", "default", "via", "192.0.2.1", "dev", iface, "proto", "static", "metric", "99")
+	for _, step := range []struct {
+		mask   string
+		onlink bool
+	}{{"32", true}, {"32", true}, {"24", false}} {
+		mustRunVPNStyle(t, runner, "ip", "netns", "exec", namespace, "env", "interface="+iface,
+			"ip=192.0.2.2", "mask="+step.mask, "router=192.0.2.1", "sh", script, "renew")
+		routes, err := runner.Run(context.Background(), "ip", "-n", namespace, "-4", "route", "show")
+		if err != nil || strings.Count(routes, "via 192.0.2.1 ") != 2 || strings.Count(routes, "onlink") != map[bool]int{true: 2}[step.onlink] {
+			t.Fatalf("lease /%s left wrong routes: %s, %v", step.mask, routes, err)
+		}
+	}
 }
 
 func TestIntegrationL2TPGatewayIgnoresStaleStaticRoute(t *testing.T) {

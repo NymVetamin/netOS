@@ -126,7 +126,7 @@ func TestUninstallRestoresDHCPAfterNetworkdAndKeepsRecoveryOnFailure(t *testing.
 					dhcp = true
 					route = true
 				}
-				if cmd == "ip -4 route add default via 192.0.2.1 dev eth0 proto 201" {
+				if cmd == "ip -4 route add default via 192.0.2.1 dev eth0 proto 201 onlink" {
 					emergency = true
 					route = true
 				}
@@ -276,7 +276,7 @@ func TestNetworkRestoreFailureRecoversAddressBeforeGateway(t *testing.T) {
 			linkUp = true
 		case "ip -4 addr replace 192.0.2.10/24 dev eth0":
 			addressed = linkUp
-		case "ip -4 route add default via 192.0.2.1 dev eth0 proto 201":
+		case "ip -4 route add default via 192.0.2.1 dev eth0 proto 201 onlink":
 			if !addressed {
 				return errors.New("Nexthop has invalid gateway")
 			}

@@ -226,6 +226,8 @@ func TestDHCPScriptPreservesForeignAddressesAndCleansOwnedLease(t *testing.T) {
 		"ip -4 route flush default",
 		"printf '%s\\n' \"$ip/$mask\" > \"$STATE\"",
 		"METRIC=27",
+		"proto dhcp 2>/dev/null || {",
+		"proto dhcp onlink",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("DHCP script lacks %q:\n%s", want, script)
