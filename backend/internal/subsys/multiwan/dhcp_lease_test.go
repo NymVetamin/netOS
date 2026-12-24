@@ -24,7 +24,15 @@ func TestTickFollowsDHCPLease(t *testing.T) {
 			return "default via " + gateway + " dev wan1 proto dhcp metric 200\n", nil
 		case command == "ip -4 route show table 3002 dev wan1":
 			return table + "\n" + connected, nil
-		case command == "ip -4 route show table main scope link":
+		case command == "ip -4 route show table main dev wan1":
+			routes := "default via " + gateway + " proto dhcp metric 200\n"
+			if mask != "/32" {
+				routes += netip.MustParsePrefix(address+mask).Masked().String() + " proto kernel scope link src " + address + "\n"
+			}
+			return routes, nil
+		case command == "ip -4 route flush table 3002":
+			table, connected = "", ""
+		case command == "ip -4 route show table main scope link" && mask != "/32":
 			return netip.MustParsePrefix(address+mask).Masked().String() + " dev wan1 proto kernel scope link src " + address + "\n", nil
 		case strings.HasSuffix(command, "dev wan1 proto kernel scope link src "+address+" table 3002"):
 			connected = strings.TrimPrefix(command, "ip -4 route replace ")
@@ -98,6 +106,15 @@ func TestTickFollowsDHCPLease(t *testing.T) {
 	lease()
 	if tick(); !strings.HasPrefix(connected, "203.0.113.0/25 ") {
 		t.Fatalf("the new mask did not reach the table: %q", connected)
+	}
+	mask = "/32" // no network of its own: the old one must go
+	lease()
+	if tick(); connected != "" || !strings.Contains(table, "via 203.0.113.1") {
+		t.Fatalf("the old network stayed in the table: %q %q", table, connected)
+	}
+	lease()
+	if got := tick(); strings.Contains(got, "route flush") {
+		t.Fatalf("a /32 renewal rebuilt the table:\n%s", got)
 	}
 	cfg.WANs[0].Enabled = false
 	address = "203.0.113.8"

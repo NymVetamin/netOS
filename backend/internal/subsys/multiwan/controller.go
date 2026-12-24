@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -623,23 +624,40 @@ func (c *Controller) leaseInTable(ctx context.Context, wan config.WAN, iface, pa
 	if !hasSourceRule(rules, fmt.Sprint(Priority(wan)), lease.Addr().String(), table) {
 		return false, nil
 	}
-	route, err := c.defaultRoute(ctx, iface)
+	main, err := c.Runner.Run(ctx, "ip", "-4", "route", "show", "table", "main", "dev", iface)
 	if err != nil {
 		return false, err
-	}
-	if route == "" {
-		route = c.suppressed[wan.ID]
 	}
 	live, err := c.Runner.Run(ctx, "ip", "-4", "route", "show", "table", table, "dev", iface)
 	if err != nil && !missingFIBTable(err) {
 		return false, err
 	}
-	// The network is compared too: a lease may change only the mask.
-	network := lease.IsSingleIP()
-	for _, line := range strings.Split(live, "\n") {
-		network = network || strings.HasPrefix(line, lease.Masked().String()+" ")
+	gateway, networks := uplinkRoutes(main)
+	if gateway == "" {
+		gateway = routeGateway(c.suppressed[wan.ID])
 	}
-	return network && routeGateway(live) == routeGateway(route), nil
+	liveGateway, liveNetworks := uplinkRoutes(live)
+	return gateway == liveGateway && slices.Equal(networks, liveNetworks), nil
+}
+
+// uplinkRoutes is what ensureBalanceTable copies: the gateway of the first
+// default route and the connected networks.
+func uplinkRoutes(routes string) (gateway string, networks []string) {
+	found := false
+	for _, line := range strings.Split(routes, "\n") {
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) == 0:
+		case fields[0] == "default":
+			if !found {
+				gateway, found = routeGateway(line), true
+			}
+		case strings.Contains(line+" ", " scope link "):
+			networks = append(networks, fields[0])
+		}
+	}
+	slices.Sort(networks)
+	return gateway, slices.Compact(networks)
 }
 
 func routeGateway(line string) string {
