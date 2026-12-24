@@ -94,14 +94,44 @@ func TestReleaseListLimit(t *testing.T) {
 }
 func TestUpdateBackupSchedule(t *testing.T) {
 	for _, backup := range []bool{false, true} {
+		var flags []string
+		if backup {
+			flags = []string{"--backup"}
+		}
 		runner := &maintenanceRunner{}
 		m := &Maintenance{Runner: runner, Binary: "netos", Unit: "test"}
-		if err := m.Schedule(context.Background(), "update", "v0.12", backup); err != nil {
+		if err := m.Schedule(context.Background(), "update", "v0.12", flags...); err != nil {
 			t.Fatal(err)
 		}
 		cmd := runner.commands[len(runner.commands)-1]
 		if strings.Contains(cmd, "--backup") != backup {
 			t.Fatal(cmd)
+		}
+	}
+}
+
+// The panel offers a release to a dev build, which the CLI cannot compare and
+// refuses without --force. Other builds keep that refusal.
+func TestUpdateAPIForcesOnlyOfferedReleaseOverDev(t *testing.T) {
+	for _, c := range []struct {
+		installed, target string
+		force             bool
+	}{
+		{"dev", "v0.12", true}, {"dev-76b741a", "v0.12", true},
+		{"dev", "latest", false}, {"dev", "v0.12-rc1", false},
+		{"v0.11", "v0.12", false}, {"v0.12-rc1", "v0.12", false}, {"dev-custom", "v0.12", false},
+	} {
+		s, cookie, csrf := newAuthedServer(t)
+		s.Version = c.installed
+		runner := &maintenanceRunner{}
+		s.Maintenance = &Maintenance{Runner: runner, Binary: "netos", Unit: "test"}
+		w := serveAuthed(s.Routes(), http.MethodPost, "/api/maintenance/update", []byte(`{"version":"`+c.target+`","confirm":"UPDATE","backup":true}`), cookie, csrf)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("%+v: status=%d", c, w.Code)
+		}
+		cmd := runner.commands[len(runner.commands)-1]
+		if strings.Contains(cmd, "--force") != c.force || !strings.Contains(cmd, "--backup") {
+			t.Fatalf("%+v: %s", c, cmd)
 		}
 	}
 }

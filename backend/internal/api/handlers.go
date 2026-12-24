@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"reflect"
 	"strconv"
 	"strings"
@@ -917,6 +918,9 @@ func (s *Server) handleMaintenanceRestore(w http.ResponseWriter, r *http.Request
 	s.scheduleMaintenance(w, r, "restore", input.Name, "restore")
 }
 
+// devVersion matches the builds for which Updates.tsx offers a release.
+var devVersion = regexp.MustCompile(`^dev(?:-[0-9a-f]{7})?$`)
+
 func (s *Server) handleMaintenanceUpdate(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Backup  bool   `json:"backup"`
@@ -931,7 +935,16 @@ func (s *Server) handleMaintenanceUpdate(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "установка старой версии доступна только после удаления netOS")
 		return
 	}
-	s.scheduleMaintenance(w, r, "update", input.Version, "update", input.Backup)
+	var flags []string
+	if input.Backup {
+		flags = append(flags, "--backup")
+	}
+	// The panel offers a release to a dev build, and the CLI has nothing to
+	// compare it with. The confirmed choice is the consent --force asks for.
+	if _, stable := releaseversion.Compare(input.Version, input.Version); stable && devVersion.MatchString(s.Version) {
+		flags = append(flags, "--force")
+	}
+	s.scheduleMaintenance(w, r, "update", input.Version, "update", flags...)
 }
 
 func (s *Server) handleMaintenancePanel(w http.ResponseWriter, r *http.Request) {
@@ -1066,7 +1079,7 @@ func (s *Server) handleMaintenancePanel(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func (s *Server) scheduleMaintenance(w http.ResponseWriter, r *http.Request, operation, argument, action string, backup ...bool) {
+func (s *Server) scheduleMaintenance(w http.ResponseWriter, r *http.Request, operation, argument, action string, flags ...string) {
 	if s.Maintenance == nil {
 		writeError(w, http.StatusServiceUnavailable, "обслуживание недоступно")
 		return
@@ -1087,7 +1100,7 @@ func (s *Server) scheduleMaintenance(w http.ResponseWriter, r *http.Request, ope
 			return
 		}
 	}
-	if err := s.Maintenance.Schedule(r.Context(), operation, argument, backup...); err != nil {
+	if err := s.Maintenance.Schedule(r.Context(), operation, argument, flags...); err != nil {
 		_ = s.Store.Audit(store.AuditEntry{User: userOf(r), Action: action, Target: argument, Detail: err.Error(), Success: false})
 		writeError(w, http.StatusConflict, "%v", err)
 		return
