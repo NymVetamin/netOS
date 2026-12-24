@@ -190,8 +190,13 @@ type builder struct {
 	// Classification in mangle determines whether filter needs the block chain.
 	internetBlock bool
 	portChains    int
-	xrayAddresses []string            // internal addresses the nat table translates to
-	sets          map[string][]string // entries by set, only with xrayAddresses
+	xrayServers   []xrayServer        // the nat table translates to them
+	sets          map[string][]string // entries by set, only with xrayServers
+}
+
+type xrayServer struct {
+	address string
+	port    int
 }
 
 func (b *builder) String() string { return b.sb.String() }
@@ -322,11 +327,11 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 
 	for _, server := range cfg.VPNServers {
 		if address := vpnservers.XrayInternalAddress(server, cfg); server.Enabled && address != "" {
-			b.xrayAddresses = append(b.xrayAddresses, address)
+			b.xrayServers = append(b.xrayServers, xrayServer{address, server.Port})
 		}
 	}
 
-	if len(b.xrayAddresses) > 0 {
+	if len(b.xrayServers) > 0 {
 		b.sets = make(map[string][]string, len(cfg.Firewall.IPSets))
 		for _, set := range cfg.Firewall.IPSets {
 			b.sets[set.ID] = set.Entries
@@ -611,8 +616,15 @@ func (b *builder) emitLocalRule(flow, chain string, r config.FirewallRule) {
 	if flow == "out" {
 		address, set, option, module, direction = &twin.SrcIP, &twin.SrcIPSet, "-s", "--src-range", " --ctdir REPLY"
 	}
-	if len(b.xrayAddresses) == 0 || flow == "forward" || *address == "" && *set == "" ||
-		r.Protocol != "" && r.Protocol != "any" && r.Protocol != "udp" {
+	var servers []string
+	if flow != "forward" && (*address != "" || *set != "") {
+		for _, server := range b.xrayServers {
+			if r.MatchesUDPServer(flow, server.port) {
+				servers = append(servers, server.address)
+			}
+		}
+	}
+	if len(servers) == 0 {
 		b.emitRule(chain, r, "")
 		return
 	}
@@ -625,7 +637,7 @@ func (b *builder) emitLocalRule(flow, chain string, r config.FirewallRule) {
 	inSet := *set != ""
 	*set = ""
 	exclude := ""
-	for _, internal := range b.xrayAddresses {
+	for _, internal := range servers {
 		if slices.ContainsFunc(named, func(value string) bool { return addressIn(internal, value) }) {
 			exclude += fmt.Sprintf(" -m iprange ! %s %s-%s", module, internal, internal)
 		}

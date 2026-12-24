@@ -368,35 +368,57 @@ type Firewall struct {
 // can use for an Xray WireGuard server: there every entry is a separate line.
 const maxTranslatedSetEntries = 256
 
-// TranslatesXrayWireGuard tells whether these servers may listen behind DNAT.
+// TranslatesXrayWireGuard tells whether this server may listen behind DNAT.
 // A rule with a larger set could not see the address the client used, so the
 // rule wins: the server then listens on every address, as Xray does by itself,
 // and answers through the main uplink only.
-func (c *Config) TranslatesXrayWireGuard() bool { return len(c.oversizedRouterRules()) == 0 }
+func (c *Config) TranslatesXrayWireGuard(server VPNServer) bool {
+	large := c.oversizedSets()
+	if len(large) == 0 {
+		return true
+	}
+	for i := range c.Firewall.Rules {
+		if c.Firewall.Rules[i].oversizedField(large, server.Port) != "" {
+			return false
+		}
+	}
+	return true
+}
 
-// oversizedRouterRules maps the index of such a rule to its field.
-func (c *Config) oversizedRouterRules() map[int]string {
+func (c *Config) oversizedSets() map[string]bool {
 	large := map[string]bool{}
-	for _, set := range c.Firewall.IPSets {
-		if len(set.Entries) > maxTranslatedSetEntries {
-			large[set.ID] = true
+	if c.Firewall.Enabled {
+		for _, set := range c.Firewall.IPSets {
+			if len(set.Entries) > maxTranslatedSetEntries {
+				large[set.ID] = true
+			}
 		}
 	}
-	if len(large) == 0 || !c.Firewall.Enabled {
-		return nil
+	return large
+}
+
+// oversizedField names the field with a large set of router addresses, if the
+// rule can match UDP traffic of a server on this port.
+func (r *FirewallRule) oversizedField(large map[string]bool, port int) string {
+	switch {
+	case !r.Enabled:
+	case large[r.DstIPSet] && r.MatchesUDPServer("in", port):
+		return "dst_ipset"
+	case large[r.SrcIPSet] && r.MatchesUDPServer("out", port):
+		return "src_ipset"
 	}
-	found := map[int]string{}
-	for i, rule := range c.Firewall.Rules {
-		if !rule.Enabled || rule.Protocol != "" && rule.Protocol != "any" && rule.Protocol != "udp" {
-			continue
-		}
-		if large[rule.DstIPSet] && (rule.Flow == "in" || rule.Flow == "any") {
-			found[i] = "dst_ipset"
-		} else if large[rule.SrcIPSet] && (rule.Flow == "out" || rule.Flow == "any") {
-			found[i] = "src_ipset"
-		}
+	return ""
+}
+
+// MatchesUDPServer tells whether the rule can match requests to ("in") or
+// replies of ("out") a UDP server of the router on this port.
+func (r *FirewallRule) MatchesUDPServer(flow string, port int) bool {
+	ports := r.DstPort
+	if flow == "out" {
+		ports = r.SrcPort
 	}
-	return found
+	return (r.Flow == flow || r.Flow == "any") && (r.Protocol == "" || r.Protocol == "any" || r.Protocol == "udp") &&
+		(ports == "" || portSpecContains(ports, port))
 }
 
 // FirewallIPSet is a user-maintained IPv4 address/prefix selector.

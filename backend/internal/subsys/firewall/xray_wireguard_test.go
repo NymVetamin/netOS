@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -153,6 +154,45 @@ func TestRulesForRouterAddressSeeTranslatedXrayTraffic(t *testing.T) {
 			t.Errorf("no translation because of an unrelated rule: %+v", r)
 		}
 	}
+	// Only the servers a rule can reach lose the translation, or get a twin.
+	second := cfg.VPNServers[0]
+	second.ID, second.Index, second.Name, second.Port = "y", 2, "Y", 52000
+	cfg.VPNServers = append(cfg.VPNServers, second)
+	for _, tc := range []struct {
+		flow, ports string
+		first, last bool // reached by the rule
+	}{
+		{"in", "123", false, false}, {"in", "51999", true, false}, {"in", "53, 52000", false, true},
+		{"in", "51000-51999,60000", true, false}, {"in", "51999-52000", true, true}, {"in", "", true, true},
+		{"out", "52000", false, true}, {"any", "123", false, false},
+	} {
+		r := config.FirewallRule{Flow: tc.flow, Protocol: "udp", DstIPSet: "big", DstPort: tc.ports}
+		small := config.FirewallRule{Flow: tc.flow, Protocol: "udp", DstIPSet: "s", DstPort: tc.ports}
+		if tc.flow == "out" {
+			r = config.FirewallRule{Flow: "out", Protocol: "udp", SrcIPSet: "big", SrcPort: tc.ports}
+			small = config.FirewallRule{Flow: "out", Protocol: "udp", SrcIPSet: "s", SrcPort: tc.ports}
+		}
+		if tc.ports == "" {
+			r.Protocol, small.Protocol = "any", "any"
+		}
+		twins, got := rule(small), rule(r)
+		warnings := fmt.Sprint(cfg.Validate().Problems)
+		for _, server := range []struct {
+			name, address string
+			reached       bool
+		}{{"X", "198.19.0.1", tc.first}, {"Y", "198.19.0.2", tc.last}} {
+			if strings.Contains(got, "--to-destination "+server.address+"\n") == server.reached {
+				t.Errorf("%s %q: server %s reached=%v, wrong translation", tc.flow, tc.ports, server.name, server.reached)
+			}
+			if (strings.Contains(twins, "-d "+server.address+" -j NETOS-PORT") || strings.Contains(twins, "-s "+server.address+" -j NETOS-PORT")) != server.reached {
+				t.Errorf("%s %q: server %s reached=%v, wrong twin", tc.flow, tc.ports, server.name, server.reached)
+			}
+			if strings.Contains(warnings, "VPN-сервер «"+server.name+"»") != server.reached {
+				t.Errorf("%s %q: server %s reached=%v, wrong warning: %s", tc.flow, tc.ports, server.name, server.reached, warnings)
+			}
+		}
+	}
+	cfg.VPNServers = cfg.VPNServers[:1]
 	cfg.VPNServers[0].Enabled = false
 	if strings.Contains(rule(config.FirewallRule{Flow: "in", DstIP: "203.0.113.5"}), "ctorigdst") {
 		t.Error("twin without a server")

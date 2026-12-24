@@ -2,6 +2,9 @@ package vpnservers
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -320,6 +323,50 @@ func TestXrayServerFakeServiceLifecycle(t *testing.T) {
 	}
 	if err := pathsAbsent(conf, unit); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Only the unit that added the internal address removes it: it must stop before
+// systemd learns a unit without that command.
+func TestXrayStopsBeforeLosingItsInternalAddress(t *testing.T) {
+	s, _ := newTestSubsystem(t)
+	s.UnitDir = filepath.Join(t.TempDir(), "units")
+	runner := &vpnServiceRunner{active: map[string]bool{}}
+	s.Runner = runner
+	cfg, server := xrayServerConfig()
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Config = map[string]any{"protocol": "wireguard", "wg_private_key": base64.StdEncoding.EncodeToString(key.Bytes())}
+	server.Peers = nil
+	apply := func(owned bool) string {
+		t.Helper()
+		cfg.VPNServers = []config.VPNServer{server}
+		runner.commands = nil
+		if _, err := s.applyXray(context.Background(), cfg, server, owned); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(runner.commands, "\n")
+	}
+	server.Name = "VPN dev local" // a name must not pass for the unit's command
+	stop := "systemctl stop " + xrayUnitName(server)
+	if got := apply(false) + apply(true); strings.Contains(got, stop) {
+		t.Fatalf("needless stop:\n%s", got)
+	}
+	cfg.Firewall.Enabled = true
+	cfg.Firewall.IPSets = []config.FirewallIPSet{{ID: "big", Entries: make([]string, 257)}}
+	cfg.Firewall.Rules = []config.FirewallRule{{Enabled: true, Flow: "in", DstIPSet: "big"}}
+	got := apply(true)
+	if at := strings.Index(got, stop); at < 0 || at > strings.Index(got, "systemctl daemon-reload") {
+		t.Fatalf("the old unit was replaced before it stopped:\n%s", got)
+	}
+	if got := apply(true); strings.Contains(got, stop) {
+		t.Fatalf("stopped again:\n%s", got)
+	}
+	server.Name = "Office"
+	if got := apply(true); strings.Contains(got, stop) || strings.Contains(got, "systemctl restart") {
+		t.Fatalf("a rename restarted the server:\n%s", got)
 	}
 }
 

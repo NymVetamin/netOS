@@ -1466,12 +1466,12 @@ func validFwMark(value string) bool {
 func (c *Config) validateFirewall(r *ValidationResult) {
 	// Presence records a defined set; the value records whether any matching set has entries.
 	sets := map[string]bool{}
-	oversized := c.oversizedRouterRules()
-	xrayWireGuard := ""
+	oversized := c.oversizedSets()
+	var xrayWireGuard []VPNServer
 	for _, server := range c.VPNServers {
 		if server.Enabled && server.Type == "xray" {
 			if xr, err := server.XrayConfig(); err == nil && xr.Protocol == "wireguard" {
-				xrayWireGuard = server.Name
+				xrayWireGuard = append(xrayWireGuard, server)
 			}
 		}
 	}
@@ -1611,8 +1611,10 @@ func (c *Config) validateFirewall(r *ValidationResult) {
 		}
 		validateCIDR(r, path+".src_ip", rule.SrcIP)
 		validateCIDR(r, path+".dst_ip", rule.DstIP)
-		if field := oversized[i]; field != "" && xrayWireGuard != "" {
-			r.warnf(path+"."+field, "в наборе больше %d адресов: пока правило включено, VPN-сервер «%s» (WireGuard в Xray) отвечает только через основной аплинк", maxTranslatedSetEntries, xrayWireGuard)
+		for _, server := range xrayWireGuard {
+			if field := rule.oversizedField(oversized, server.Port); field != "" {
+				r.warnf(path+"."+field, "в наборе больше %d адресов: пока правило включено, VPN-сервер «%s» (WireGuard в Xray) отвечает только через основной аплинк", maxTranslatedSetEntries, server.Name)
+			}
 		}
 		for field, id := range map[string]string{"src_ipset": rule.SrcIPSet, "dst_ipset": rule.DstIPSet} {
 			if _, exists := sets[id]; id != "" && !exists {

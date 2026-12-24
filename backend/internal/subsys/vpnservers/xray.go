@@ -39,7 +39,7 @@ func XrayInternalAddress(server config.VPNServer, cfg *config.Config) string {
 	if server.Type != "xray" {
 		return ""
 	}
-	if xr, err := server.XrayConfig(); err != nil || xr.Protocol != "wireguard" || !cfg.TranslatesXrayWireGuard() {
+	if xr, err := server.XrayConfig(); err != nil || xr.Protocol != "wireguard" || !cfg.TranslatesXrayWireGuard(server) {
 		return ""
 	}
 	return fmt.Sprintf("198.19.%d.%d", server.Index/256, server.Index%256)
@@ -490,6 +490,9 @@ func xrayGeoVersion(kinds []geodata.Kind) string {
 	return strings.Join(parts, ",")
 }
 
+// xrayAddressCleanup starts the unit's line that removes the internal address.
+const xrayAddressCleanup = "ExecStopPost=-/usr/sbin/ip address del "
+
 func renderXrayUnit(server config.VPNServer, conf, internal string, geo []geodata.Kind) string {
 	environment := ""
 	if len(geo) > 0 {
@@ -500,7 +503,7 @@ func renderXrayUnit(server config.VPNServer, conf, internal string, geo []geodat
 	if internal != "" {
 		// Host scope keeps the kernel from choosing it as a source elsewhere.
 		address = "ExecStartPre=/usr/sbin/ip address replace " + internal + "/32 dev lo scope host\n" +
-			"ExecStopPost=-/usr/sbin/ip address del " + internal + "/32 dev lo\n"
+			xrayAddressCleanup + internal + "/32 dev lo\n"
 	}
 	return `[Unit]
 Description=netOS: Xray server ` + server.Name + `
@@ -603,7 +606,8 @@ func (s *Subsystem) applyXray(ctx context.Context, cfg *config.Config, server co
 	if _, err := s.Runner.Run(ctx, test[0], test[1:]...); err != nil {
 		return false, fmt.Errorf("проверка конфигурации Xray: %w", err)
 	}
-	unit := []byte(renderXrayUnit(server, confPath, XrayInternalAddress(server, cfg), geo))
+	internal := XrayInternalAddress(server, cfg)
+	unit := []byte(renderXrayUnit(server, confPath, internal, geo))
 	changed := system.FileChanged(confPath, conf) || system.FileChanged(unitPath, unit)
 	restart := string(certBefore) != string(certAfter) || system.FileChanged(confPath, conf) || system.UnitRuntimeChanged(unitPath, unit)
 	if err := os.Rename(candidate, confPath); err != nil {
@@ -613,10 +617,17 @@ func (s *Subsystem) applyXray(ctx context.Context, cfg *config.Config, server co
 	if err := os.Chmod(confPath, 0o600); err != nil {
 		return false, err
 	}
+	unitName := xrayUnitName(server)
+	// Only the old unit removes its internal address: stop it while systemd
+	// still has that version, or the address stays on lo.
+	if old, _ := os.ReadFile(unitPath); internal == "" && strings.Contains(string(old), "\n"+xrayAddressCleanup) {
+		if _, err := s.Runner.Run(ctx, "systemctl", "stop", unitName); err != nil {
+			return false, fmt.Errorf("остановка сервера Xray: %w", err)
+		}
+	}
 	if err := writeFile(unitPath, unit, 0o644); err != nil {
 		return false, err
 	}
-	unitName := xrayUnitName(server)
 	if changed {
 		if _, err := s.Runner.Run(ctx, "systemctl", "daemon-reload"); err != nil {
 			return false, err
