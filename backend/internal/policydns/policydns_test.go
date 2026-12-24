@@ -115,17 +115,30 @@ func fakeResolver(t testing.TB) string {
 	return testResolver(t, func() dnsmessage.RCode { return dnsmessage.RCodeSuccess })
 }
 
+// listenBoth opens UDP and TCP on one free port. The kernel picks a port free
+// for UDP only; TCP may already use it, so another one is tried.
+func listenBoth(t testing.TB) (net.PacketConn, net.Listener) {
+	t.Helper()
+	var err error
+	for range 10 {
+		var udp net.PacketConn
+		if udp, err = net.ListenPacket("udp", "127.0.0.1:0"); err != nil {
+			break
+		}
+		var tcp net.Listener
+		if tcp, err = net.Listen("tcp", udp.LocalAddr().String()); err == nil {
+			return udp, tcp
+		}
+		udp.Close()
+	}
+	t.Fatal(err)
+	return nil, nil
+}
+
 func testResolver(t testing.TB, responseCode func() dnsmessage.RCode) string {
 	t.Helper()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	udp, tcp := listenBoth(t)
 	addr := udp.LocalAddr().String()
-	tcp, err := net.Listen("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() { udp.Close(); tcp.Close() })
 	answer := func(query []byte) []byte {
 		var p dnsmessage.Parser
@@ -620,12 +633,10 @@ func TestServerAnswersServfailWhenResolversFail(t *testing.T) {
 
 func TestServeOverSockets(t *testing.T) {
 	resolver := fakeResolver(t)
-	probe, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listen := probe.LocalAddr().String()
-	probe.Close()
+	udp, tcp := listenBoth(t)
+	listen := udp.LocalAddr().String()
+	udp.Close()
+	tcp.Close()
 	ix, _, _ := Build(Config{Policies: []Policy{{Set: "s", Domains: []string{"youtube.com"}}}})
 	adder := &recordingAdder{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -676,12 +687,10 @@ func TestRunReloadsInPlaceAndReportsLoadedConfig(t *testing.T) {
 	resolver := fakeResolver(t)
 	dir := t.TempDir()
 	StatusPath = filepath.Join(dir, "loaded")
-	probe, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listen := probe.LocalAddr().String()
-	probe.Close()
+	udp, tcp := listenBoth(t)
+	listen := udp.LocalAddr().String()
+	udp.Close()
+	tcp.Close()
 	path := filepath.Join(dir, "policy-dns.json")
 	write := func(domains ...string) []byte {
 		data, _ := json.Marshal(Config{Listen: listen, Upstreams: []string{resolver}, Timeout: 300, Policies: []Policy{{Set: "s", Domains: domains}}})
