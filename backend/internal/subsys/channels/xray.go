@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,7 @@ func RenderXray(ch config.Channel) ([]byte, error) {
 	// XrayConfig decoded the outbound and its nested maps for this call.
 	outbound := xr.Outbound
 	outbound["tag"] = "proxy"
+	flattenLegacyServer(outbound)
 	// The proxy's own sockets must not re-enter DNS channel policy when the
 	// selected outbound connects to the same DNS endpoint as the resolver.
 	// A non-channel mark leaves transport routing in main and survives the
@@ -88,6 +90,44 @@ func RenderXray(ch config.Channel) ([]byte, error) {
 		return nil, err
 	}
 	return append(data, '\n'), nil
+}
+
+// flattenLegacyServer moves the only server and user of a nested outbound into
+// settings itself. Share links and saved channels use the nested form, which
+// Xray 26.12.22 removed; v26.7.28 and later accept the flat one.
+func flattenLegacyServer(outbound map[string]any) {
+	key := ""
+	switch outbound["protocol"] {
+	case "vless", "vmess":
+		key = "vnext"
+	case "trojan", "shadowsocks", "socks", "http":
+		key = "servers"
+	}
+	settings, _ := outbound["settings"].(map[string]any)
+	if key == "" || settings[key] == nil {
+		return
+	}
+	if settings["address"] != nil { // Xray has always preferred the flat form
+		delete(settings, key)
+		return
+	}
+	// Xray never accepted several servers or users: leave them for it to reject.
+	servers, _ := settings[key].([]any)
+	if len(servers) != 1 {
+		return
+	}
+	server, _ := servers[0].(map[string]any)
+	users, _ := server["users"].([]any)
+	if server == nil || len(users) > 1 {
+		return
+	}
+	delete(settings, key)
+	if len(users) == 1 {
+		user, _ := users[0].(map[string]any)
+		maps.Copy(settings, user)
+	}
+	delete(server, "users")
+	maps.Copy(settings, server)
 }
 
 func renderXrayUnit(ch config.Channel, conf string) string {

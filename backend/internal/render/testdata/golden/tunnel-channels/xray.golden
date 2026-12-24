@@ -29,19 +29,11 @@
     {
       "protocol": "vless",
       "settings": {
-        "vnext": [
-          {
-            "address": "vpn.example",
-            "port": 443,
-            "users": [
-              {
-                "encryption": "none",
-                "flow": "xtls-rprx-vision",
-                "id": "00000000-0000-4000-8000-000000000001"
-              }
-            ]
-          }
-        ]
+        "address": "vpn.example",
+        "encryption": "none",
+        "flow": "xtls-rprx-vision",
+        "id": "00000000-0000-4000-8000-000000000001",
+        "port": 443
       },
       "streamSettings": {
         "network": "tcp",

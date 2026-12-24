@@ -95,7 +95,7 @@ func xrayClientProfile(server config.VPNServer, peer config.VPNPeer, pin string)
 		if protocol == "http" && strings.Contains(username, ":") {
 			return xrayProfile{}, fmt.Errorf("Логин HTTP-прокси не может содержать двоеточие")
 		}
-		outbound["settings"] = map[string]any{"servers": []any{map[string]any{"address": host, "port": port, "users": []any{map[string]any{"user": username, "pass": secret}}}}}
+		settings["user"], settings["pass"] = username, secret
 		u.User = url.UserPassword(username, secret)
 		if protocol == "socks" {
 			u.Scheme = "socks5"

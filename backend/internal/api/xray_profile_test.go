@@ -52,6 +52,13 @@ func TestXrayProfilesAllProtocols(t *testing.T) {
 			} else if u.Host != "vpn.example.test:443" || u.Fragment != s.Peers[0].Name {
 				t.Fatal("endpoint or name lost")
 			}
+			flat := p.Config["outbounds"].([]any)[0].(map[string]any)["settings"].(map[string]any)
+			if flat["address"] == nil || flat["vnext"] != nil || flat["servers"] != nil {
+				t.Fatalf("Xray 26.12.22 rejects nested settings: %v", flat)
+			}
+			if (protocol == "socks" || protocol == "http") && (flat["user"] != s.Peers[0].Credentials["username"] || flat["pass"] != s.Peers[0].Credentials["password"]) {
+				t.Fatal("proxy credentials missing from the client config")
+			}
 			if protocol == "hysteria" && (u.Query().Get("pinSHA256") != "aabbcc" || u.Query().Get("insecure") != "1" || u.User.Username() != s.Peers[0].Credentials["password"]) {
 				t.Fatal("Hysteria TLS/auth lost")
 			}

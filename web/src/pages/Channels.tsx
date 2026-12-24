@@ -172,7 +172,7 @@ export function ChannelsPage({ config, patch }: Props) {
         id, index, name: `Xray ${index}`, enabled: false,
         type: "xray", mode: "tun", fail_mode: "block", fallback: "",
         probe: { enabled: true, type: "http", targets: ["https://www.cloudflare.com/cdn-cgi/trace"], interval: 10, timeout: 3, fail_threshold: 3, rise_threshold: 2 },
-        config: { mtu: 1400, outbound: { protocol: "vless", settings: { vnext: [] }, streamSettings: { network: "tcp", security: "none" } } },
+        config: { mtu: 1400, outbound: { protocol: "vless", settings: { address: "", port: 443, id: "", encryption: "none" }, streamSettings: { network: "tcp", security: "none" } } },
       });
     });
   }
