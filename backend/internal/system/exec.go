@@ -65,7 +65,7 @@ func (e *Exec) runInput(ctx context.Context, input string, name string, args ...
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
-	if name == "systemctl" && timeout < time.Minute && sysvDisable(args, "/etc/init.d") {
+	if name == "systemctl" && timeout < time.Minute && sysvSync(args, "/etc/init.d") {
 		timeout = time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -112,9 +112,10 @@ func (e *Exec) runInput(ctx context.Context, input string, name string, args ...
 	return stdout.String(), nil
 }
 
-// On Debian this disable runs update-rc.d twice, each with a daemon-reload.
-func sysvDisable(args []string, initDir string) bool {
-	if len(args) != 2 || args[0] != "disable" {
+// On Debian enable and disable of such a service run update-rc.d, which
+// reloads systemd and takes over 30 seconds on a loaded machine.
+func sysvSync(args []string, initDir string) bool {
+	if len(args) != 2 || (args[0] != "disable" && args[0] != "enable") {
 		return false
 	}
 	unit, ok := strings.CutSuffix(args[1], ".service")
