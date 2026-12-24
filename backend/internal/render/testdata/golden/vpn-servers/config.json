@@ -39,7 +39,10 @@
      "peers": [{"id": "olga", "name": "Ольга", "enabled": true, "address": "10.50.0.2", "credentials": {"username": "olga", "password": "olga-pass"}}]},
     {"id": "xr", "index": 5, "name": "Xray", "enabled": true, "type": "xray", "subnet": "10.20.0.1/24", "port": 443, "default_channel": "direct",
      "config": {"private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "destination": "www.example.com:443", "server_names": ["www.example.com"], "short_ids": ["abcd"]},
-     "peers": [{"id": "petr", "name": "Пётр", "enabled": true, "address": "10.20.0.2", "credentials": {"uuid": "00000000-0000-4000-8000-000000000002"}}]}
+     "peers": [{"id": "petr", "name": "Пётр", "enabled": true, "address": "10.20.0.2", "credentials": {"uuid": "00000000-0000-4000-8000-000000000002"}}]},
+    {"id": "xwg", "index": 6, "name": "Xray WireGuard", "enabled": true, "type": "xray", "subnet": "10.21.0.1/24", "port": 51999, "default_channel": "direct",
+     "config": {"protocol": "wireguard", "wg_private_key": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGA="},
+     "peers": [{"id": "wgp", "name": "Планшет", "enabled": true, "address": "10.21.0.2", "credentials": {"public_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA="}}]}
   ],
   "firewall": {"enabled": true, "nat": [{"id": "nat-wan", "name": "Маскарад", "enabled": true, "system": true, "direction": "source", "interface": "eth0"}]},
   "dhcp": {"provider": "dnsmasq", "enabled": true, "reservations": []},

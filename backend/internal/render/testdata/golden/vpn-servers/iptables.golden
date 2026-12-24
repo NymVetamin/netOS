@@ -18,6 +18,7 @@
 -A NETOS-WGEXIT1 -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j RETURN
 -A NETOS-WGEXIT1 -s 10.8.0.2/31 -j RETURN
 -A NETOS-WGEXIT1 -j DROP
+-A INPUT -d 198.19.0.6/32 -i eth0 -m conntrack --ctdir ORIGINAL -j CONNMARK --set-mark 0x80003001
 -A OUTPUT -m conntrack --ctdir REPLY -m connmark --mark 0x80000000/0x80000000 -j CONNMARK --restore-mark --nfmask 0x7fffffff --ctmask 0x7fffffff
 -A FORWARD -o wg-srv1 -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1201:65535 -j TCPMSS --set-mss 1200
 -A FORWARD -i wg-srv1 -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1201:65535 -j TCPMSS --set-mss 1200
@@ -36,6 +37,7 @@ COMMIT
 :POSTROUTING ACCEPT [0:0]
 -A POSTROUTING -o eth0 -m comment --comment "Маскарад" -j MASQUERADE
 -A POSTROUTING -o wg-srv1 -m connmark --mark 0x1001 -m conntrack --ctdir ORIGINAL -m comment --comment "NAT канала «Дача как выход»" -j MASQUERADE
+-A PREROUTING -p udp --dport 51999 -m addrtype --dst-type LOCAL -m comment --comment "VPN-сервер «Xray WireGuard»" -j DNAT --to-destination 198.19.0.6
 COMMIT
 *filter
 :INPUT DROP [0:0]
@@ -103,6 +105,7 @@ COMMIT
 -A WAN-IN -p tcp --dport 4443 -m comment --comment "VPN-сервер «OpenConnect»" -j ACCEPT
 -A WAN-IN -p udp --dport 4443 -m comment --comment "VPN-сервер «OpenConnect»" -j ACCEPT
 -A WAN-IN -p tcp --dport 443 -m comment --comment "VPN-сервер «Xray»" -j ACCEPT
+-A WAN-IN -p udp --dport 51999 -m comment --comment "VPN-сервер «Xray WireGuard»" -j ACCEPT
 -A WAN-IN -m comment --comment "политика зоны" -j DROP
 # --- WAN-FWD: транзитный трафик из зоны «Интернет» ---
 -A WAN-FWD -m comment --comment "политика зоны" -j DROP

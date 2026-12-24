@@ -590,6 +590,32 @@
           "abcd"
         ]
       }
+    },
+    {
+      "isolated": false,
+      "id": "xwg",
+      "index": 6,
+      "name": "Xray WireGuard",
+      "enabled": true,
+      "type": "xray",
+      "subnet": "10.21.0.1/24",
+      "port": 51999,
+      "default_channel": "direct",
+      "peers": [
+        {
+          "id": "wgp",
+          "name": "Планшет",
+          "enabled": true,
+          "address": "10.21.0.2",
+          "credentials": {
+            "public_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA="
+          }
+        }
+      ],
+      "config": {
+        "protocol": "wireguard",
+        "wg_private_key": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGA="
+      }
     }
   ],
   "wifi": [],

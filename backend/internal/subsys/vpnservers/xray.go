@@ -28,6 +28,23 @@ func XrayStatsSocket(server config.VPNServer) string {
 	return fmt.Sprintf("/run/netos-xray-srv%d/stats.sock", server.Index)
 }
 
+// XrayInternalAddress is where Xray's WireGuard inbound listens; "" means the
+// server listens on every address itself. Xray does not remember which address
+// a UDP client came to and answers from the main uplink's one, which clients of
+// another uplink drop. The firewall translates the port to this address, so the
+// reply is translated back and leaves through the uplink it came from. The
+// server's unit adds and removes the address. 198.18/16 belongs to channels,
+// 198.19.255/24 to the DHCP handover.
+func XrayInternalAddress(server config.VPNServer) string {
+	if server.Type != "xray" {
+		return ""
+	}
+	if xr, err := server.XrayConfig(); err != nil || xr.Protocol != "wireguard" {
+		return ""
+	}
+	return fmt.Sprintf("198.19.%d.%d", server.Index/256, server.Index%256)
+}
+
 func (s *Subsystem) xrayPaths(server config.VPNServer) (string, string) {
 	return filepath.Join(s.StateDir, fmt.Sprintf("xray-srv%d.json", server.Index)),
 		filepath.Join(s.UnitDir, xrayUnitName(server))
@@ -327,6 +344,7 @@ func renderXrayWithTLS(server config.VPNServer, cfg *config.Config, certPath, ke
 		inbound["settings"] = map[string]any{"users": clients, "allowTransparent": false}
 	case "wireguard":
 		inbound["protocol"] = "wireguard"
+		inbound["listen"] = XrayInternalAddress(server)
 		settings := map[string]any{"secretKey": xr.WGPrivateKey, "peers": clients}
 		if xr.MTU != 0 {
 			settings["mtu"] = xr.MTU
@@ -476,6 +494,12 @@ func renderXrayUnit(server config.VPNServer, conf string, geo []geodata.Kind) st
 		environment = "Environment=XRAY_LOCATION_ASSET=" + geodata.Dir + "\n" +
 			"Environment=NETOS_GEODATA=" + xrayGeoVersion(geo) + "\n"
 	}
+	address := ""
+	if internal := XrayInternalAddress(server); internal != "" {
+		// Host scope keeps the kernel from choosing it as a source elsewhere.
+		address = "ExecStartPre=/usr/sbin/ip address replace " + internal + "/32 dev lo scope host\n" +
+			"ExecStopPost=-/usr/sbin/ip address del " + internal + "/32 dev lo\n"
+	}
 	return `[Unit]
 Description=netOS: Xray server ` + server.Name + `
 After=network-online.target
@@ -486,7 +510,7 @@ Type=simple
 RuntimeDirectory=netos-xray-srv` + fmt.Sprint(server.Index) + `
 RuntimeDirectoryMode=0700
 UMask=0077
-` + environment + `ExecStartPre=/usr/local/bin/xray run -test -config ` + conf + `
+` + environment + address + `ExecStartPre=/usr/local/bin/xray run -test -config ` + conf + `
 ExecStart=/usr/local/bin/xray run -config ` + conf + `
 Restart=always
 RestartSec=5

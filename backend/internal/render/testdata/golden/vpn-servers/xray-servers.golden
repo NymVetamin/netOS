@@ -92,3 +92,84 @@
   "stats": {}
 }
 
+# --- Xray WireGuard (TCP 51999) ---
+{
+  "api": {
+    "listen": "/run/netos-xray-srv6/stats.sock",
+    "services": [
+      "StatsService"
+    ],
+    "tag": "netos-stats"
+  },
+  "dns": {
+    "queryStrategy": "UseIP",
+    "servers": [
+      "tcp+local://127.0.0.1:53"
+    ]
+  },
+  "inbounds": [
+    {
+      "listen": "198.19.0.6",
+      "port": 51999,
+      "protocol": "wireguard",
+      "settings": {
+        "peers": [
+          {
+            "allowedIPs": [
+              "10.21.0.2/32"
+            ],
+            "email": "xwg/wgp",
+            "publicKey": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA="
+          }
+        ],
+        "secretKey": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGA="
+      },
+      "tag": "xray-in"
+    }
+  ],
+  "log": {
+    "access": "none",
+    "loglevel": "warning"
+  },
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "settings": {
+        "finalRules": [
+          {
+            "action": "allow"
+          }
+        ]
+      },
+      "streamSettings": {
+        "sockopt": {
+          "domainStrategy": "ForceIP"
+        }
+      },
+      "tag": "direct"
+    }
+  ],
+  "policy": {
+    "levels": {
+      "0": {
+        "statsUserDownlink": true,
+        "statsUserOnline": true,
+        "statsUserUplink": true
+      }
+    }
+  },
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      {
+        "outboundTag": "direct",
+        "type": "field",
+        "user": [
+          "xwg/wgp"
+        ]
+      }
+    ]
+  },
+  "stats": {}
+}
+

@@ -108,6 +108,16 @@ func TestRenderXrayAdditionalInboundProtocols(t *testing.T) {
 					t.Fatalf("proxy policy missing: %s %v", data, err)
 				}
 			}
+			internal := XrayInternalAddress(server)
+			unit := renderXrayUnit(server, "/x.json", nil)
+			if tc.protocol != "wireguard" {
+				if internal != "" || strings.Contains(unit, "dev lo") {
+					t.Fatalf("%s got an internal address %q", tc.protocol, internal)
+				}
+			} else if internal == "" || !strings.Contains(string(data), `"listen": "`+internal+`"`) ||
+				!strings.Contains(unit, "address replace "+internal+"/32 dev lo") || !strings.Contains(unit, "address del "+internal+"/32 dev lo") {
+				t.Fatalf("WireGuard must listen on the address its unit owns: %s\n%s", data, unit)
+			}
 			if tc.protocol == "vless" || tc.protocol == "trojan" || tc.protocol == "hysteria" {
 				if !strings.Contains(string(data), `"certificateFile"`) || !strings.Contains(string(data), `"keyFile"`) {
 					t.Fatalf("TLS certificate missing: %s", data)

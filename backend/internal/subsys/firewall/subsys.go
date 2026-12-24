@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -182,8 +183,30 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
 	// sessions as well. This is deliberately best-effort: a stale/empty neighbor
 	// cache must not make an otherwise valid firewall transaction fail.
 	s.dropBlockedClientConnections(ctx, cfg)
+	s.dropRetargetedXrayFlows(ctx, previousLive.ipv4, rs.IPv4)
 
 	return nil
+}
+
+var xrayDNAT = regexp.MustCompile(`(?m)^-A PREROUTING -p udp (?:-m udp )?--dport (\d+) .* --to-destination (198\.19\.\d+\.\d+)$`)
+
+// NAT is decided on a flow's first packet, and a WireGuard client with keepalive
+// never lets its flow expire: after the listener moves to or from the internal
+// address, it would keep sending to the old place forever.
+func (s *Subsystem) dropRetargetedXrayFlows(ctx context.Context, before, after string) {
+	targets := map[string]int{}
+	for i, rules := range []string{before, after} {
+		for _, match := range xrayDNAT.FindAllStringSubmatch(rules, -1) {
+			targets[match[1]+" "+match[2]] |= 1 << i
+		}
+	}
+	for target, seen := range targets {
+		if seen != 3 {
+			port, _, _ := strings.Cut(target, " ")
+			// Exits nonzero when there are no such flows.
+			_, _ = s.Runner.Run(ctx, "conntrack", "-D", "-f", "ipv4", "-p", "udp", "--orig-port-dst", port)
+		}
+	}
 }
 
 func (s *Subsystem) dropBlockedClientConnections(ctx context.Context, cfg *config.Config) {

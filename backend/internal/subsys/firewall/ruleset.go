@@ -911,6 +911,13 @@ func (b *builder) nat(cfg *config.Config, zones zoneMap) {
 			b.natDestination(n)
 		}
 	}
+	// After the port forwards: they won over a local listener before as well.
+	for _, server := range cfg.VPNServers {
+		if address := vpnservers.XrayInternalAddress(server); server.Enabled && address != "" {
+			b.line("-A PREROUTING -p udp --dport %d -m addrtype --dst-type LOCAL -m comment --comment %q -j DNAT --to-destination %s",
+				server.Port, truncate("VPN-сервер «"+server.Name+"»", 240), address)
+		}
+	}
 
 	b.line("COMMIT")
 	_ = zones
@@ -1142,6 +1149,19 @@ func (b *builder) channelLocalReplies(cfg *config.Config) {
 		// INPUT only sees connections to the router itself. Remember the
 		// incoming tunnel for replies without marking forwarded return traffic.
 		b.line("-A INPUT -i %s -m conntrack --ctdir ORIGINAL -j CONNMARK --set-mark 0x%x", channels.InterfaceName(ch), uint32(channels.Mark(ch))|0x80000000)
+	}
+	for _, server := range cfg.VPNServers {
+		address := vpnservers.XrayInternalAddress(server)
+		if !server.Enabled || address == "" {
+			continue
+		}
+		// The reply's source is the internal address, so the "from" rules of the
+		// uplinks do not see it: the mark selects the uplink's table instead.
+		for _, wan := range cfg.WANs {
+			if iface := wanInterface(cfg, wan); wan.Enabled && wan.Index > 0 && iface != "" {
+				b.line("-A INPUT -d %s/32 -i %s -m conntrack --ctdir ORIGINAL -j CONNMARK --set-mark 0x%x", address, iface, uint32(multiwan.Mark(wan))|0x80000000)
+			}
+		}
 	}
 	// The high connmark bit identifies connections accepted by INPUT. A
 	// forwarded flow also has a channel mark, but its locally generated ICMP
