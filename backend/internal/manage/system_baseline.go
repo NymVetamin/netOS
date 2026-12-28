@@ -452,26 +452,28 @@ func (m *Manager) restoreBaselineResolved(ctx context.Context, b *systemBaseline
 	return m.restoreServiceBaseline(ctx, "systemd-resolved.service", b.Resolved)
 }
 
+// The final daemon-reload of uninstall covers these unit file changes, and
+// start or stop of an already loaded unit does not need one.
 func (m *Manager) restoreServiceBaseline(ctx context.Context, unit string, state serviceBaseline) error {
 	switch state.Enabled {
 	case "enabled":
-		if err := m.run(ctx, "systemctl", "enable", unit); err != nil {
+		if err := m.run(ctx, "systemctl", "enable", "--no-reload", unit); err != nil {
 			return err
 		}
 	case "enabled-runtime":
-		if err := m.run(ctx, "systemctl", "enable", "--runtime", unit); err != nil {
+		if err := m.run(ctx, "systemctl", "enable", "--no-reload", "--runtime", unit); err != nil {
 			return err
 		}
 	case "disabled":
-		if err := m.run(ctx, "systemctl", "disable", unit); err != nil {
+		if err := m.run(ctx, "systemctl", "disable", "--no-reload", unit); err != nil {
 			return err
 		}
 	case "masked":
-		if err := m.run(ctx, "systemctl", "mask", unit); err != nil {
+		if err := m.run(ctx, "systemctl", "mask", "--no-reload", unit); err != nil {
 			return err
 		}
 	case "masked-runtime":
-		if err := m.run(ctx, "systemctl", "mask", "--runtime", unit); err != nil {
+		if err := m.run(ctx, "systemctl", "mask", "--no-reload", "--runtime", unit); err != nil {
 			return err
 		}
 	}

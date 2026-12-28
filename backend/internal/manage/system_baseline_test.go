@@ -251,14 +251,14 @@ func TestUninstallRestoresBaselineAndDeletesOnlyOwnedLinks(t *testing.T) {
 		joined := c.name + " " + strings.Join(c.args, " ")
 		route = route || strings.Contains(joined, "route replace 10.0.0.0/8")
 		rule = rule || strings.Contains(joined, "rule add priority 20123")
-		tunedDisabled = tunedDisabled || joined == "systemctl disable tuned.service"
+		tunedDisabled = tunedDisabled || joined == "systemctl disable --no-reload tuned.service"
 		tunedStopped = tunedStopped || joined == "systemctl stop tuned.service"
 		hostname = hostname || joined == "hostnamectl set-hostname router-before"
 		timezone = timezone || joined == "timedatectl set-timezone Europe/Moscow"
-		timesyncdEnabled = timesyncdEnabled || joined == "systemctl enable systemd-timesyncd.service"
+		timesyncdEnabled = timesyncdEnabled || joined == "systemctl enable --no-reload systemd-timesyncd.service"
 		timesyncdStarted = timesyncdStarted || joined == "systemctl start systemd-timesyncd.service"
 		timesyncdRestarted = timesyncdRestarted || joined == "systemctl restart systemd-timesyncd.service"
-		resolvedDisabled = resolvedDisabled || joined == "systemctl disable systemd-resolved.service"
+		resolvedDisabled = resolvedDisabled || joined == "systemctl disable --no-reload systemd-resolved.service"
 		resolvedStopped = resolvedStopped || joined == "systemctl stop systemd-resolved.service"
 		if c.name == "tc" && len(c.args) == 5 && c.args[0] == "qdisc" && c.args[1] == "del" && c.args[2] == "dev" {
 			if qosCleanup[c.args[3]] == nil {
@@ -364,11 +364,11 @@ func TestRestoreServiceBaselineEverySystemdState(t *testing.T) {
 		state serviceBaseline
 		want  []string
 	}{
-		{"enabled active", serviceBaseline{"enabled", "active"}, []string{"systemctl enable unit.service", "systemctl start unit.service"}},
-		{"runtime activating", serviceBaseline{"enabled-runtime", "activating"}, []string{"systemctl enable --runtime unit.service", "systemctl start unit.service"}},
-		{"disabled inactive", serviceBaseline{"disabled", "inactive"}, []string{"systemctl disable unit.service", "systemctl stop unit.service"}},
-		{"masked failed", serviceBaseline{"masked", "failed"}, []string{"systemctl mask unit.service", "systemctl stop unit.service"}},
-		{"runtime mask deactivating", serviceBaseline{"masked-runtime", "deactivating"}, []string{"systemctl mask --runtime unit.service", "systemctl stop unit.service"}},
+		{"enabled active", serviceBaseline{"enabled", "active"}, []string{"systemctl enable --no-reload unit.service", "systemctl start unit.service"}},
+		{"runtime activating", serviceBaseline{"enabled-runtime", "activating"}, []string{"systemctl enable --no-reload --runtime unit.service", "systemctl start unit.service"}},
+		{"disabled inactive", serviceBaseline{"disabled", "inactive"}, []string{"systemctl disable --no-reload unit.service", "systemctl stop unit.service"}},
+		{"masked failed", serviceBaseline{"masked", "failed"}, []string{"systemctl mask --no-reload unit.service", "systemctl stop unit.service"}},
+		{"runtime mask deactivating", serviceBaseline{"masked-runtime", "deactivating"}, []string{"systemctl mask --no-reload --runtime unit.service", "systemctl stop unit.service"}},
 		{"static unknown", serviceBaseline{"static", "unknown"}, nil},
 	}
 	for _, tt := range tests {

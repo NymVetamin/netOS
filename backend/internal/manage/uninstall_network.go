@@ -60,13 +60,21 @@ func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemB
 
 	fmt.Fprintln(m.Out, "Восстанавливаем исходные службы управления сетью…")
 	// Starting the socket also requires its service to be loadable. Remove
-	// masks from all original units before starting either dependency.
+	// masks from all original units before starting either dependency; systemd
+	// refuses to start a unit until it has reread the removed mask.
+	unmasked := false
 	for _, unit := range networkBaselineUnits {
 		state, exists := b.NetworkServices[unit]
 		if exists && state.Enabled != "masked" && state.Enabled != "masked-runtime" && state.Enabled != "not-found" {
-			if err := m.run(ctx, "systemctl", "unmask", unit); err != nil {
+			if err := m.run(ctx, "systemctl", "unmask", "--no-reload", unit); err != nil {
 				return true, err
 			}
+			unmasked = true
+		}
+	}
+	if unmasked {
+		if err := m.run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return true, err
 		}
 	}
 	// Release former owners before starting the original one.
@@ -102,9 +110,9 @@ func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemB
 		var err error
 		switch b.NetworkServices["systemd-networkd.service"].Enabled {
 		case "enabled":
-			err = m.run(ctx, "systemctl", "disable", socket)
+			err = m.run(ctx, "systemctl", "disable", "--no-reload", socket)
 		case "enabled-runtime":
-			err = m.run(ctx, "systemctl", "disable", "--runtime", socket)
+			err = m.run(ctx, "systemctl", "disable", "--no-reload", "--runtime", socket)
 		}
 		if err != nil {
 			return true, fmt.Errorf("%s: %w", socket, err)

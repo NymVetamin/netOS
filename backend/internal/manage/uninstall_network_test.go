@@ -38,7 +38,7 @@ func TestRestoreNetworkdDisabledSocket(t *testing.T) {
 				if c.name != "systemctl" {
 					t.Fatalf("unexpected command %s", c.name)
 				}
-				if c.args[0] == "start" {
+				if c.args[0] == "start" || c.args[0] == "daemon-reload" {
 					return nil // Offline roots support unit files only.
 				}
 				return exec.CommandContext(ctx, systemctl, append([]string{"--root", root}, c.args...)...).Run()
@@ -154,7 +154,11 @@ func TestUninstallRestoresDHCPAfterNetworkdAndKeepsRecoveryOnFailure(t *testing.
 				}
 			}
 			joined := strings.Join(commands, "\n")
-			if !strings.Contains(joined, "systemctl enable networking.service") || !strings.Contains(joined, "systemctl start networking.service") {
+			enable := "systemctl enable networking.service"
+			if tc.recorded {
+				enable = "systemctl enable --no-reload networking.service"
+			}
+			if !strings.Contains(joined, enable) || !strings.Contains(joined, "systemctl start networking.service") {
 				t.Fatal("ifupdown not enabled and started")
 			}
 			if tc.recorded && strings.Index(joined, "systemctl stop systemd-networkd.service") > strings.Index(joined, "systemctl start networking.service") {
@@ -180,14 +184,17 @@ func TestRestoreNetworkdUnmasksBeforeStartingAndDoesNotStartIfupdown(t *testing.
 		"systemd-networkd.socket":  {Enabled: "enabled", Active: "active"},
 	}}
 	var commands []string
-	maskedService := true
+	maskedService, maskLoaded := true, true
 	m.Run = func(_ context.Context, c command) error {
 		cmd := c.name + " " + strings.Join(c.args, " ")
 		commands = append(commands, cmd)
-		if cmd == "systemctl unmask systemd-networkd.service" {
+		if cmd == "systemctl unmask --no-reload systemd-networkd.service" {
 			maskedService = false
 		}
-		if cmd == "systemctl start systemd-networkd.socket" && maskedService {
+		if cmd == "systemctl daemon-reload" {
+			maskLoaded = maskedService
+		}
+		if cmd == "systemctl start systemd-networkd.socket" && maskLoaded {
 			return errors.New("socket service is masked, refusing")
 		}
 		return nil
@@ -199,7 +206,7 @@ func TestRestoreNetworkdUnmasksBeforeStartingAndDoesNotStartIfupdown(t *testing.
 	if strings.Contains(joined, "ifup ") || strings.Contains(joined, "start networking.service") {
 		t.Fatal("started unwanted ifupdown")
 	}
-	if strings.Index(joined, "unmask systemd-networkd.service") > strings.Index(joined, "start systemd-networkd.service") {
+	if strings.Index(joined, "unmask --no-reload systemd-networkd.service") > strings.Index(joined, "start systemd-networkd.service") {
 		t.Fatal("masked owner started")
 	}
 	if strings.Index(joined, "stop networking.service") > strings.Index(joined, "start systemd-networkd.socket") {
