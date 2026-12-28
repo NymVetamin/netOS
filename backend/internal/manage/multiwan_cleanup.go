@@ -79,7 +79,8 @@ func (m *Manager) removeOwnedMultiWAN(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := m.run(ctx, "ip", "-4", "route", "flush", "table", table); err != nil {
+		// The kernel drops the table on reboot, so a retried removal finds none.
+		if err := m.run(ctx, "ip", "-4", "route", "flush", "table", table); err != nil && !strings.Contains(err.Error(), "FIB table does not exist") {
 			return err
 		}
 	}

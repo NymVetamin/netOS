@@ -89,3 +89,26 @@ func TestMultiWANCleanupRetriesWithFreshRulesInOwnershipOrder(t *testing.T) {
 		t.Fatalf("retry: %v, %v", calls, err)
 	}
 }
+
+func TestOwnedMultiWANCleanupAfterReboot(t *testing.T) {
+	m, _ := testManager()
+	sandbox(t, m)
+	dir := filepath.Join(m.StateDir, "generated")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "multiwan-balance.json"), []byte("[1,2]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.Output = func(context.Context, string, ...string) (string, error) { return "0: from all lookup local", nil }
+	result := errors.New("exit status 2: Error: ipv4: FIB table does not exist.\nFlush terminated")
+	calls := 0
+	m.Run = func(context.Context, command) error { calls++; return result }
+	if err := m.removeOwnedMultiWAN(context.Background()); err != nil || calls != 2 {
+		t.Fatalf("missing tables: %d calls, %v", calls, err)
+	}
+	result = errors.New("exit status 2: RTNETLINK answers: Operation not permitted")
+	if err := m.removeOwnedMultiWAN(context.Background()); err != result {
+		t.Fatalf("real failure hidden: %v", err)
+	}
+}
