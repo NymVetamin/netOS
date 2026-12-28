@@ -101,6 +101,11 @@ func renderIfupdownStanza(b *strings.Builder, p plan, iface config.Interface) {
 		}
 		w("    bond-mode %s", config.BondMode)
 		w("    bond-miimon %d", config.BondMIIMonitorMS)
+		// ifenslave takes every port down first, and only a newly added port comes
+		// back by itself: ports of a live bond would stay down.
+		for _, slave := range p.enabledNamesOf(iface.Members) {
+			w("    up ip link set dev %s up", slave)
+		}
 	}
 
 	if iface.MTU > 0 {

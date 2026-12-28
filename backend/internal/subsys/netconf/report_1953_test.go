@@ -86,7 +86,7 @@ func TestReport1953IfupdownInstallsOnce(t *testing.T) {
 func TestReport1953BondRenderMatchesDirectMode(t *testing.T) {
 	cfg := routerConfig()
 	cfg.Interfaces[3].Type = "bond"
-	if out := renderIfupdown(cfg); !strings.Contains(out, "bond-mode balance-rr") || !strings.Contains(out, "bond-miimon 100") {
+	if out := renderIfupdown(cfg); !strings.Contains(out, "bond-mode balance-rr") || !strings.Contains(out, "bond-miimon 100") || !strings.Contains(out, "up ip link set dev eth1 up") || !strings.Contains(out, "up ip link set dev eth2 up") {
 		t.Fatalf("wrong ifupdown bond mode: %s", out)
 	}
 	cfg.System.NetworkBackend = "networkd"
