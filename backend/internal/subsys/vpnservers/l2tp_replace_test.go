@@ -21,11 +21,11 @@ func TestL2TPPreUpReplacesOnlySilentSession(t *testing.T) {
 	server := config.VPNServer{Index: 9, Enabled: true, Subnet: "10.99.0.1/24", Peers: []config.VPNPeer{{Enabled: true, Address: "10.99.0.2", Credentials: map[string]string{"username": "alice"}}}}
 	for _, tc := range []struct {
 		name             string
-		answers, foreign bool
+		traffic, foreign bool
 		replaced         bool
 	}{
 		{name: "старый клиент молчит", replaced: true},
-		{name: "старый клиент отвечает", answers: true},
+		{name: "от старого клиента идут пакеты, ping без ответа", traffic: true},
 		{name: "pid занят другой программой", foreign: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,14 +44,15 @@ func TestL2TPPreUpReplacesOnlySilentSession(t *testing.T) {
 			if tc.foreign {
 				exe = "/usr/sbin/pppd"
 			}
-			script := strings.NewReplacer("/run/", dir+"/", "/usr/sbin/pppd", exe).Replace(string(renderL2TPPreUp(server, &config.Config{})))
+			script := strings.NewReplacer("/run/", dir+"/", "/usr/sbin/pppd", exe, "/sys/class/net/$name/statistics/", dir+"/").Replace(string(renderL2TPPreUp(server, &config.Config{})))
 			ping := "#!/bin/sh\nexit 1\n"
-			if tc.answers {
-				ping = "#!/bin/sh\nexit 0\n"
+			if tc.traffic {
+				ping = "#!/bin/sh\necho 6 > \"$DIR/rx_packets\"\nexit 1\n"
 			}
 			for name, body := range map[string]string{
-				"hook": script,
-				"ping": ping,
+				"hook":       script,
+				"ping":       ping,
+				"rx_packets": "5\n",
 				// The name stays taken until the old session's process is gone.
 				"ip":               "#!/bin/sh\necho \"$*\" >> \"$DIR/calls\"\n[ \"$2\" != set ] || ! kill -0 \"$OLD\" 2>/dev/null\n",
 				"ppp7.pid":         "777\n",
