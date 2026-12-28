@@ -55,8 +55,9 @@ func (s *Subsystem) liveIfupdown(ctx context.Context) (map[string]string, map[st
 }
 
 // A byte-identical generated profile and an unambiguous active stanza prove
-// these gateway addresses should survive the handoff to the new backend.
-func continuingIfupdownLANs(cfg *config.Config) (map[string]bool, error) {
+// these links should survive the handoff to the new backend. A plain ifdown
+// deletes bridges and VLANs, and takes uplinks and VLAN parents down.
+func continuingIfupdownLinks(cfg *config.Config) (map[string]bool, error) {
 	data, err := os.ReadFile(ifupdownPath)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -74,7 +75,7 @@ func continuingIfupdownLANs(cfg *config.Config) (map[string]bool, error) {
 	}
 	keep := map[string]bool{}
 	for _, iface := range p.Order {
-		if iface.Enabled && iface.Type == "physical" && len(p.Addresses[iface.Name]) != 0 && !p.Uplink[iface.Name] && p.Master[iface.Name].ID == "" {
+		if iface.Enabled && p.Master[iface.Name].ID == "" {
 			keep[iface.Name] = true
 		}
 	}
@@ -96,7 +97,7 @@ func (s *Subsystem) releaseIfupdown(ctx context.Context, cfg *config.Config, lea
 	}
 	var keep map[string]bool
 	if leaving && len(registered) != 0 {
-		keep, err = continuingIfupdownLANs(cfg)
+		keep, err = continuingIfupdownLinks(cfg)
 		if err != nil {
 			return err
 		}
@@ -111,7 +112,7 @@ func (s *Subsystem) releaseIfupdown(ctx context.Context, cfg *config.Config, lea
 			args := []string{name}
 			if keep[name] && logical == name {
 				// ifdown clears its own state and lock, without running down
-				// hooks or removing the address that the new backend retains.
+				// hooks or removing the link and address the new backend retains.
 				args = []string{"--no-scripts", "-i", "/dev/null", name}
 			}
 			if _, err := s.Runner.Run(ctx, "ifdown", args...); err != nil {

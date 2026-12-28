@@ -22,13 +22,19 @@ func (r *lanHandoffRunner) Run(ctx context.Context, name string, args ...string)
 	return r.backendUnitRunner.Run(ctx, name, args...)
 }
 
-func TestIfupdownLANHandoff(t *testing.T) {
-	for _, tc := range []string{"unchanged", "foreign", "hook", "new-address", "mapped", "bridge", "not-included", "entering"} {
+func TestIfupdownLinkHandoff(t *testing.T) {
+	for _, tc := range []string{"unchanged", "foreign", "hook", "new-address", "mapped", "bridge", "bridge-hook", "uplink", "vlan", "not-included", "entering"} {
 		t.Run(tc, func(t *testing.T) {
 			useTemporaryPaths(t)
 			cfg := routerConfig()
 			name := "br-lan"
-			if tc != "bridge" {
+			switch tc {
+			case "bridge", "bridge-hook":
+			case "uplink":
+				name = "eth0"
+			case "vlan":
+				name = "vl-guest"
+			default:
 				name = "eth3"
 				cfg.Interfaces = append(cfg.Interfaces, config.Interface{ID: "physical-lan", Name: name, Type: "physical", Enabled: true})
 				cfg.Networks[0].Interface = "physical-lan"
@@ -39,7 +45,7 @@ func TestIfupdownLANHandoff(t *testing.T) {
 			switch tc {
 			case "foreign":
 				main += "iface " + name + " inet dhcp\n"
-			case "hook":
+			case "hook", "bridge-hook":
 				owned += "    down /usr/local/bin/custom\n"
 			case "mapped":
 				logical = "another"
@@ -62,7 +68,7 @@ func TestIfupdownLANHandoff(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := name
-			if tc == "unchanged" {
+			if tc == "unchanged" || tc == "bridge" || tc == "uplink" || tc == "vlan" {
 				want = "--no-scripts -i /dev/null " + name
 			}
 			if r.ifdown != want {
