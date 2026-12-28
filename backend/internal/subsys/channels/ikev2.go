@@ -124,6 +124,8 @@ esac
 `, InterfaceName(ch), ikev2RuntimeName(ch)))
 }
 
+// At boot the unit runs before netosd. charon puts the virtual IP on the uplink
+// when the channel interface is missing, so the unit creates it itself.
 func renderIKEv2ClientUnit(ch config.Channel, p ikev2ClientPaths) []byte {
 	return []byte(fmt.Sprintf(`[Unit]
 Description=netOS: IKEv2 channel %s
@@ -133,6 +135,7 @@ Wants=network-online.target
 [Service]
 Type=notify
 Environment=STRONGSWAN_CONF=%s
+ExecStartPre=-/usr/sbin/ip link add %s type xfrm if_id %d
 ExecStartPre=/usr/bin/install -m 0700 %s /run/%s/dns-update
 ExecStart=/usr/sbin/charon-systemd
 ExecStartPost=/usr/sbin/swanctl --load-all --uri %s --file %s --noprompt
@@ -149,7 +152,7 @@ AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
 
 [Install]
 WantedBy=multi-user.target
-`, ch.Name, p.daemon, filepath.Join(p.root, "dns-update"), ikev2RuntimeName(ch), ikev2ClientVICI(ch), p.conf, ch.Index, ikev2ClientVICI(ch), ikev2RuntimeName(ch)))
+`, ch.Name, p.daemon, InterfaceName(ch), ikev2XFRMID(ch), filepath.Join(p.root, "dns-update"), ikev2RuntimeName(ch), ikev2ClientVICI(ch), p.conf, ch.Index, ikev2ClientVICI(ch), ikev2RuntimeName(ch)))
 }
 
 func (s *Subsystem) ensureIKEv2ClientInterface(ctx context.Context, ch config.Channel, wasOwned bool) (bool, error) {
@@ -219,7 +222,9 @@ func (s *Subsystem) applyIKEv2(ctx context.Context, ch config.Channel, wasOwned,
 	}
 	conf, daemon, ca, unit := renderIKEv2Client(ch, ike), renderIKEv2ClientDaemon(ch), []byte(ike.CACert), renderIKEv2ClientUnit(ch, p)
 	helper := renderIKEv2DNSUpdate(ch)
-	var changed, restart bool
+	var changed bool
+	// The running charon does not move its virtual IP to a recreated interface.
+	restart := created
 	for _, file := range []struct {
 		path string
 		data []byte

@@ -83,6 +83,10 @@ func TestIKEv2ApplyReloadAndRestart(t *testing.T) {
 	drift := false
 	s.Runner = channelRunnerFunc(func(ctx context.Context, name string, args ...string) (string, error) {
 		switch name + " " + strings.Join(args, " ") {
+		case "ip link add " + InterfaceName(ch) + " type xfrm if_id 60003":
+			if err := os.MkdirAll(filepath.Join(s.SysClassNet, InterfaceName(ch)), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		case "ip link set dev " + InterfaceName(ch) + " mtu 1200 up":
 			if drift {
 				drift = false
@@ -141,6 +145,12 @@ func TestIKEv2ApplyReloadAndRestart(t *testing.T) {
 	}
 	apply(true, true)
 	apply(false, false)
+	// The interface vanished under a running unit.
+	if err := os.RemoveAll(filepath.Join(s.SysClassNet, InterfaceName(ch))); err != nil {
+		t.Fatal(err)
+	}
+	apply(false, true)
+	apply(false, false)
 }
 
 func TestIKEv2ClientRendersIsolatedXFRMAndEAP(t *testing.T) {
@@ -159,7 +169,11 @@ func TestIKEv2ClientRendersIsolatedXFRMAndEAP(t *testing.T) {
 	if !strings.Contains(daemon, "port = 0") || !strings.Contains(daemon, "install_virtual_ip_on = xfrm-ch3") || !strings.Contains(daemon, "install_routes = no") {
 		t.Fatal("daemon isolation or route ownership missing")
 	}
-	if !strings.Contains(string(renderIKEv2ClientUnit(ch, ikev2ClientPaths{})), "--initiate --child netos-ch3") {
+	unit := string(renderIKEv2ClientUnit(ch, ikev2ClientPaths{}))
+	if !strings.Contains(unit, "ip link add xfrm-ch3 type xfrm if_id 60003") {
+		t.Fatal("client unit must create its interface before charon starts")
+	}
+	if !strings.Contains(unit, "--initiate --child netos-ch3") {
 		t.Fatal("client unit does not initiate connection")
 	}
 }
