@@ -264,6 +264,42 @@ func (m *Manager) stopUnused(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
+// freeDNSPort останавливает прежний резолвер, когда порт 53 переходит к dnsmasq.
+// dnsmasq запускает уже подсистема dhcp, раньше dns, и на занятом порту его
+// первый запуск падал. Конфигурация проверяется до остановки: ошибка в ней не
+// должна оставить сеть без имён. Если порт уже у dnsmasq, прежний резолвер ещё
+// отвечает за ним на 5356, и гасит его подсистема dns.
+// Юнит здесь только останавливается: его удаление дважды перечитывает systemd,
+// и всё это время сеть была бы без DNS.
+func (m *Manager) freeDNSPort(ctx context.Context, cfg *config.Config) error {
+	if !cfg.DNS.Enabled || cfg.DNS.Provider != "dnsmasq" || dnsmasqHoldsDNSPort() ||
+		!m.Systemd.IsActive(ctx, unboundUnit) && !m.Systemd.IsActive(ctx, dnsproxyUnit) {
+		return nil
+	}
+	if err := m.preflightDnsmasq(ctx, cfg); err != nil {
+		return err
+	}
+	if err := m.Systemd.StopIfPresent(ctx, unboundUnit); err != nil {
+		return err
+	}
+	return m.Systemd.StopIfPresent(ctx, dnsproxyUnit)
+}
+
+// dnsmasqHoldsDNSPort читает прежнюю конфигурацию: port=0 — только DHCP,
+// dnsmasqLocalPort — локальные имена за выбранным резолвером.
+func dnsmasqHoldsDNSPort() bool {
+	data, err := os.ReadFile(dnsmasqConfPath)
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(data)) {
+		if port, ok := strings.CutPrefix(strings.TrimSpace(line), "port="); ok {
+			return port != "0" && port != fmt.Sprint(dnsmasqLocalPort)
+		}
+	}
+	return false
+}
+
 func removeGenerated(paths ...string) error {
 	for _, path := range paths {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -366,6 +402,9 @@ func (s *DHCP) Apply(ctx context.Context, cfg *config.Config) (retErr error) {
 		if err := NewDNS(s.M).Apply(ctx, cfg); err != nil {
 			return err
 		}
+	}
+	if err := s.M.freeDNSPort(ctx, cfg); err != nil {
+		return err
 	}
 	if cfg.DHCP.Provider != "dnsmasq" {
 		// При переключении dnsmasq сначала убираем из него DHCP-роль (оставляя

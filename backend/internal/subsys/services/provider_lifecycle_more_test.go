@@ -754,3 +754,54 @@ func TestKeaValidatesOncePerDHCPApply(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchToDnsmasqFreesDNSPortFirst(t *testing.T) {
+	for _, tc := range []struct {
+		dhcp, resolver string
+		port           string
+	}{
+		{"dnsmasq", unboundUnit, "5354"}, {"dnsmasq", dnsproxyUnit, "0"}, {"kea", unboundUnit, ""},
+		{"dnsmasq", unboundUnit, "53"}, // the resolver is behind dnsmasq already
+	} {
+		t.Run(fmt.Sprint(tc.dhcp, tc.resolver, tc.port), func(t *testing.T) {
+			useProviderPaths(t)
+			r := newProviderRunner()
+			r.active[tc.resolver] = true
+			cfg := providerTestConfig()
+			cfg.DHCP.Provider = tc.dhcp
+			cfg.DNS.Enabled, cfg.DNS.Provider, cfg.DNS.Port = true, "dnsmasq", 53
+			if tc.port != "" {
+				if err := os.WriteFile(dnsmasqConfPath, []byte("# old\nport="+tc.port+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := NewDHCP(NewManager(r)).Apply(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			log := strings.Join(r.commands, "\n")
+			stop := strings.Index(log, "systemctl stop "+tc.resolver)
+			start := strings.Index(log, "systemctl restart "+dnsmasqUnit)
+			if tc.port == "53" {
+				if stop >= 0 {
+					t.Fatalf("backend stopped early:\n%s", log)
+				}
+				return
+			}
+			if check := strings.Index(log, "dnsmasq --test"); check < 0 || stop < check || start < stop {
+				t.Fatalf("want check, stop, start; got %d, %d, %d:\n%s", check, stop, start, log)
+			}
+		})
+	}
+}
+
+func TestInvalidDnsmasqConfigKeepsResolver(t *testing.T) {
+	useProviderPaths(t)
+	r := newProviderRunner()
+	r.active[unboundUnit], r.failContains = true, "dnsmasq --test"
+	cfg := providerTestConfig()
+	cfg.DHCP.Provider = "kea"
+	cfg.DNS.Enabled, cfg.DNS.Provider, cfg.DNS.Port = true, "dnsmasq", 53
+	if err := NewDHCP(NewManager(r)).Apply(context.Background(), cfg); err == nil || !r.active[unboundUnit] {
+		t.Fatalf("err=%v, resolver active=%v", err, r.active[unboundUnit])
+	}
+}
