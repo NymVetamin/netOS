@@ -29,6 +29,8 @@ type Subsystem struct {
 	// LNSAddresses возвращает адреса концентраторов L2TP по интерфейсам,
 	// сохранённые подсистемой wan.
 	LNSAddresses func() map[string][]string
+	// L2TPChannelServers возвращает сохранённые адреса сервера L2TP-канала.
+	L2TPChannelServers func(config.Channel) []string
 }
 
 func New(r system.Runner, stateDir string) *Subsystem {
@@ -38,10 +40,11 @@ func New(r system.Runner, stateDir string) *Subsystem {
 func (s *Subsystem) Name() string { return "firewall" }
 
 func (s *Subsystem) build(cfg *config.Config) (*Ruleset, error) {
-	if s.LNSAddresses == nil {
-		return Build(cfg)
+	var lns map[string][]string
+	if s.LNSAddresses != nil {
+		lns = s.LNSAddresses()
 	}
-	return build(cfg, s.LNSAddresses())
+	return build(cfg, lns, s.L2TPChannelServers)
 }
 
 func (s *Subsystem) restoreCmd() string {

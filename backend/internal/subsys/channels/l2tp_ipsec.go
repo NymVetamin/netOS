@@ -23,7 +23,7 @@ func (s *Subsystem) l2tpIPsecPaths(ch config.Channel) (conf, daemon, unit string
 // Guard the channel's reserved UDP port even while the daemon or SA is absent.
 // The firewall renderer installs these same rules when replacing the mangle table.
 func L2TPChannelIPsecRules(ch config.Channel) []string {
-	port := 20000 + ch.Index
+	port := L2TPLocalPort(ch)
 	return []string{
 		fmt.Sprintf("-A OUTPUT -p udp --sport %d -m policy --dir out --pol none -j DROP", port),
 		fmt.Sprintf("-A PREROUTING -m addrtype --dst-type LOCAL -p udp --dport %d -m policy --dir in --pol none -j DROP", port),

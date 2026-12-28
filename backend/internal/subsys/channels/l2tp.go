@@ -3,8 +3,10 @@ package channels
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +15,9 @@ import (
 	"github.com/netos-router/netos/internal/system"
 )
 
+// L2TPLocalPort — UDP-порт клиента L2TP этого канала.
+func L2TPLocalPort(ch config.Channel) int { return 20000 + ch.Index }
+
 func l2tpUnitName(ch config.Channel) string {
 	return fmt.Sprintf("netos-vpn-l2tp-ch%d.service", ch.Index)
 }
@@ -20,6 +25,34 @@ func l2tpUnitName(ch config.Channel) string {
 func (s *Subsystem) l2tpPaths(ch config.Channel) (conf, ppp, unit string) {
 	base := filepath.Join(s.StateDir, fmt.Sprintf("vpn-l2tp-ch%d", ch.Index))
 	return base + ".conf", base + ".ppp", filepath.Join(s.UnitDir, l2tpUnitName(ch))
+}
+
+func (s *Subsystem) l2tpServerPath(ch config.Channel) string {
+	return filepath.Join(s.StateDir, fmt.Sprintf("vpn-l2tp-ch%d.server", ch.Index))
+}
+
+// rememberL2TPServer сохраняет адреса сервера для firewall: в настройке может
+// быть имя, а загрузка правил не должна зависеть от DNS. Если имя сейчас не
+// разрешается, остаются прежние адреса.
+func (s *Subsystem) rememberL2TPServer(ctx context.Context, ch config.Channel, server string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", server)
+	if err != nil || len(addrs) == 0 {
+		return nil
+	}
+	lines := make([]string, len(addrs))
+	for i, addr := range addrs {
+		lines[i] = addr.Unmap().String()
+	}
+	slices.Sort(lines)
+	return writeFileIfChanged(s.l2tpServerPath(ch), []byte(strings.Join(slices.Compact(lines), "\n")+"\n"), 0o600)
+}
+
+// L2TPServerAddresses возвращает сохранённые адреса сервера канала.
+func (s *Subsystem) L2TPServerAddresses(ch config.Channel) []string {
+	data, _ := os.ReadFile(s.l2tpServerPath(ch))
+	return strings.Fields(string(data))
 }
 
 func renderL2TPConf(ch config.Channel, l2tp config.L2TPChannelConfig, ppp string) string {
@@ -188,6 +221,9 @@ func (s *Subsystem) applyL2TP(ctx context.Context, ch config.Channel, wasOwned, 
 		return false, err
 	}
 	created = !existedBefore
+	if err := s.rememberL2TPServer(ctx, ch, l2tp.Server); err != nil {
+		return created, err
+	}
 	if disableIPv6 {
 		if err := s.suppressIPv6(name); err != nil {
 			return created, err
@@ -212,7 +248,7 @@ func (s *Subsystem) cleanupL2TP(ctx context.Context, ch config.Channel) {
 		_ = s.l2tpIPsecGuard(ctx, ch, false)
 	}
 	conf, ppp, unit := s.l2tpPaths(ch)
-	for _, path := range []string{conf, ppp, unit, s.l2tpIPsecGuardPath(ch)} {
+	for _, path := range []string{conf, ppp, unit, s.l2tpServerPath(ch), s.l2tpIPsecGuardPath(ch)} {
 		_ = os.Remove(path)
 	}
 	_, _ = s.Runner.Run(ctx, "systemctl", "daemon-reload")

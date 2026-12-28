@@ -60,15 +60,15 @@ var hooks = []hook{
 	{flow: "out", builtin: "OUTPUT", suffix: "OUT", selector: "-o"},
 }
 
-func Build(cfg *config.Config) (*Ruleset, error) { return build(cfg, nil) }
+func Build(cfg *config.Config) (*Ruleset, error) { return build(cfg, nil, nil) }
 
-// build дополняет правила известными адресами концентраторов L2TP по
-// интерфейсам: в конфигурации сервер может быть задан именем, а загрузка правил
+// build дополняет правила известными адресами серверов L2TP, аплинков по
+// интерфейсам и VPN-каналов: в конфигурации сервер может быть задан именем, а загрузка правил
 // не должна зависеть от DNS.
-func build(cfg *config.Config, lns map[string][]string) (*Ruleset, error) {
+func build(cfg *config.Config, lns map[string][]string, channelServers func(config.Channel) []string) (*Ruleset, error) {
 	zones := buildZoneMap(cfg)
 
-	b := builder{localDNS: cfg.UsesLocalDNSPort(), lns: lns}
+	b := builder{localDNS: cfg.UsesLocalDNSPort(), lns: lns, channelServers: channelServers}
 	b.mangle(cfg, zones)
 	b.nat(cfg, zones)
 	b.filter(cfg, zones)
@@ -193,11 +193,12 @@ type builder struct {
 	ruleIDs  map[string][]string
 	ruleID   string
 	// Classification in mangle determines whether filter needs the block chain.
-	internetBlock bool
-	portChains    int
-	xrayServers   []xrayServer // the nat table translates to them
-	lns           map[string][]string
-	sets          map[string][]string // entries by set, only with xrayServers
+	internetBlock  bool
+	portChains     int
+	xrayServers    []xrayServer // the nat table translates to them
+	lns            map[string][]string
+	channelServers func(config.Channel) []string
+	sets           map[string][]string // entries by set, only with xrayServers
 }
 
 type xrayServer struct {
@@ -379,7 +380,7 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 
 	// 2. Разбор по зонам: переход в цепочку по интерфейсу.
 	b.iptvAccess(cfg)
-	b.l2tpUplinkAccept(cfg)
+	b.l2tpClientAccept(cfg)
 	b.line("# --- разбор по зонам ---")
 	// strongSwan 6.0.1 не всегда присваивает входящий XFRM ID трафику
 	// road-warrior. Ядро уже проверило IPsec-политику, поэтому классифицируем
@@ -568,10 +569,10 @@ func (b *builder) vpnServerAccept(cfg *config.Config, chain string) {
 	}
 }
 
-// l2tpUplinkAccept впускает пакеты туннеля от концентратора провайдера. При
+// l2tpClientAccept впускает пакеты туннеля от сервера L2TP. При
 // загрузке туннель поднимается раньше правил, и conntrack о нём не знает: без
 // этого входящие терялись бы до первого исходящего пакета роутера.
-func (b *builder) l2tpUplinkAccept(cfg *config.Config) {
+func (b *builder) l2tpClientAccept(cfg *config.Config) {
 	for _, w := range cfg.WANs {
 		if !w.Enabled || w.Proto != "l2tp" {
 			continue
@@ -579,6 +580,14 @@ func (b *builder) l2tpUplinkAccept(cfg *config.Config) {
 		iface := cfg.InterfaceName(w.Interface)
 		for _, address := range b.lns[iface] {
 			b.line("-A INPUT -i %s -s %s -p udp --dport 1701 -m comment --comment %q -j ACCEPT", iface, address, truncate("L2TP-аплинк «"+w.Name+"»", 240))
+		}
+	}
+	for _, ch := range cfg.Channels {
+		if !ch.Enabled || ch.Type != "l2tp" || b.channelServers == nil {
+			continue
+		}
+		for _, address := range b.channelServers(ch) {
+			b.line("-A INPUT -s %s/32 -p udp --dport %d -m comment --comment %q -j ACCEPT", address, channels.L2TPLocalPort(ch), truncate("L2TP-канал «"+ch.Name+"»", 240))
 		}
 	}
 }

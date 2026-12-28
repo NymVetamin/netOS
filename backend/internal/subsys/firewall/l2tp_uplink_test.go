@@ -45,3 +45,19 @@ func TestL2TPUplinkAcceptsOnlyItsServer(t *testing.T) {
 		t.Fatalf("не L2TP: %q", got)
 	}
 }
+
+func TestL2TPChannelAcceptsOnlyItsServer(t *testing.T) {
+	c := config.Default()
+	c.Channels = append(c.Channels, config.Channel{ID: "ch", Index: 6, Name: "L2TP", Enabled: true, Type: "l2tp", Config: map[string]any{"server": "vpn.example.net", "username": "u", "password": "p"}})
+	s := &Subsystem{L2TPChannelServers: func(ch config.Channel) []string { return []string{"192.0.2.7"} }}
+	for _, enabled := range []bool{true, false} {
+		c.Channels[len(c.Channels)-1].Enabled = enabled
+		rs, err := s.build(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(rs.IPv4, "-A INPUT -s 192.0.2.7/32 -p udp --dport 20006 "); got != enabled || strings.Count(rs.IPv4, "--dport 20006") > 1 {
+			t.Fatalf("включён=%v, правило=%v", enabled, got)
+		}
+	}
+}
