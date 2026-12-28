@@ -54,8 +54,12 @@ func (s *Subsystem) l2tpPreUpPath(server config.VPNServer) string {
 
 // pppd re-reads the interface name after synchronous ip-pre-up. Bind it to
 // the authenticated peer before enabling traffic, then optionally wait for
-// Samba's listener. Deleting a rejected new interface makes IPCP fail closed;
-// an already connected peer using the same address is left untouched.
+// Samba's listener. Deleting a rejected new interface makes IPCP fail closed.
+// An already connected peer using the same address is left untouched while it
+// answers ping; a silent one is a client that vanished without hanging up, and
+// waiting for its LCP timeout would lock the user out for over a minute. Its
+// pppd gets SIGKILL: a graceful exit takes seconds and resets the interface by
+// name, which by then belongs to the new session.
 func renderL2TPPreUp(server config.VPNServer, cfg *config.Config) []byte {
 	prefix, err := netip.ParsePrefix(server.Subnet)
 	if !server.Enabled || err != nil || !prefix.Addr().Is4() {
@@ -69,7 +73,24 @@ func renderL2TPPreUp(server config.VPNServer, cfg *config.Config) []byte {
 			fmt.Fprintf(&out, "    %s) name=%s ;;\n", identity, config.L2TPPeerInterface(server.Index, peer.Address))
 		}
 	}
-	out.WriteString("esac\nif [ -z \"$name\" ] || ! ip link set dev \"$1\" name \"$name\"; then\n    ip link delete dev \"$1\"\n    exit 1\nfi\n")
+	out.WriteString(`esac
+bind() { ip link set dev "$1" name "$name"; }
+replace() {
+    old=$(cat "/run/$name.pid") && [ "$(readlink "/proc/$old/exe")" = /usr/sbin/pppd ] || return 1
+    ping -c 3 -i 0.3 -W 1 -I "$name" "$2" >/dev/null && return 1
+    kill -9 "$old"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.1
+        bind "$1" && return 0
+    done
+    return 1
+}
+if [ -z "$name" ] || ! { bind "$1" || replace "$1" "$5"; }; then
+    ip link delete dev "$1"
+    exit 1
+fi
+cp "/run/$1.pid" "/run/$name.pid"
+`)
 	selected := false
 	for _, id := range cfg.Samba.VPNs {
 		selected = selected || id == server.ID
