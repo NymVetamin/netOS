@@ -23,14 +23,14 @@ func (r *lanHandoffRunner) Run(ctx context.Context, name string, args ...string)
 }
 
 func TestIfupdownLinkHandoff(t *testing.T) {
-	for _, tc := range []string{"unchanged", "foreign", "hook", "new-address", "mapped", "bridge", "bridge-hook", "uplink", "vlan", "not-included", "entering"} {
+	for _, tc := range []string{"unchanged", "foreign", "hook", "new-address", "mapped", "bridge", "bridge-hook", "uplink", "vlan", "other-changed", "other-removed", "redefined", "detached-hook", "not-included", "entering"} {
 		t.Run(tc, func(t *testing.T) {
 			useTemporaryPaths(t)
 			cfg := routerConfig()
 			name := "br-lan"
 			switch tc {
 			case "bridge", "bridge-hook":
-			case "uplink":
+			case "uplink", "other-changed", "other-removed", "redefined", "detached-hook":
 				name = "eth0"
 			case "vlan":
 				name = "vl-guest"
@@ -46,7 +46,17 @@ func TestIfupdownLinkHandoff(t *testing.T) {
 			case "foreign":
 				main += "iface " + name + " inet dhcp\n"
 			case "hook", "bridge-hook":
-				owned += "    down /usr/local/bin/custom\n"
+				stanza := "iface " + name + " inet manual\n"
+				owned = strings.Replace(owned, stanza, stanza+"    down /usr/local/bin/custom\n", 1)
+			case "other-changed":
+				cfg.Networks[1].RouterAddress = "192.0.2.1/24"
+			case "other-removed":
+				cfg.Interfaces = cfg.Interfaces[:4]
+				cfg.Networks = cfg.Networks[:1]
+			case "redefined":
+				owned += "\niface eth0 inet dhcp\n"
+			case "detached-hook":
+				owned += "\n    down /usr/local/bin/custom\n"
 			case "mapped":
 				logical = "another"
 			case "not-included":
@@ -68,7 +78,7 @@ func TestIfupdownLinkHandoff(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := name
-			if tc == "unchanged" || tc == "bridge" || tc == "uplink" || tc == "vlan" {
+			if tc == "unchanged" || tc == "bridge" || tc == "uplink" || tc == "vlan" || tc == "other-changed" || tc == "other-removed" {
 				want = "--no-scripts -i /dev/null " + name
 			}
 			if r.ifdown != want {

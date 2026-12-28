@@ -54,9 +54,11 @@ func (s *Subsystem) liveIfupdown(ctx context.Context) (map[string]string, map[st
 	return registered, active, nil
 }
 
-// A byte-identical generated profile and an unambiguous active stanza prove
-// these links should survive the handoff to the new backend. A plain ifdown
-// deletes bridges and VLANs, and takes uplinks and VLAN parents down.
+// A byte-identical generated stanza that nothing else redefines proves that the
+// link should survive the handoff to the new backend. Stanzas are compared one
+// by one: a change of another link in the same apply or rollback must not cost
+// this one its traffic. A plain ifdown deletes bridges and VLANs, and takes
+// uplinks and VLAN parents down.
 func continuingIfupdownLinks(cfg *config.Config) (map[string]bool, error) {
 	data, err := os.ReadFile(ifupdownPath)
 	if os.IsNotExist(err) {
@@ -65,17 +67,35 @@ func continuingIfupdownLinks(cfg *config.Config) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := buildPlan(cfg)
-	if string(data) != renderIfupdownPlan(p) {
-		return nil, nil
+	active := map[string]string{}
+	declared := map[string]int{}
+	for _, block := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n\n")[1:] {
+		found := false
+		for _, line := range ifupdownLines([]byte(block)) {
+			if fields := ifupdownFields(line); len(fields) >= 2 && fields[0] == "iface" {
+				found = true
+				active[fields[1]] = block + "\n"
+				declared[fields[1]]++
+			}
+		}
+		if !found {
+			// A blank line does not end a stanza: this is an edit of the previous one.
+			return nil, nil
+		}
 	}
+	p := buildPlan(cfg)
 	files, included, err := ifupdownInputs(os.ReadFile)
 	if err != nil || !included {
 		return nil, err
 	}
 	keep := map[string]bool{}
 	for _, iface := range p.Order {
-		if iface.Enabled && p.Master[iface.Name].ID == "" {
+		if !iface.Enabled || p.Master[iface.Name].ID != "" || declared[iface.Name] != 1 {
+			continue
+		}
+		var stanza strings.Builder
+		renderIfupdownStanza(&stanza, p, iface)
+		if active[iface.Name] == stanza.String() {
 			keep[iface.Name] = true
 		}
 	}
