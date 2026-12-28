@@ -16,7 +16,7 @@ func TestL2TPUplinkAcceptsOnlyItsServer(t *testing.T) {
 		return map[string][]string{"eth4": {"192.0.2.1/32", "192.0.2.2/32"}, "eth1": {"192.0.2.9/32"}}
 	}}
 	accepts := func() (out []string, text string) {
-		rs, err := s.build(c)
+		rs, err := s.Build(c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestL2TPChannelAcceptsOnlyItsServer(t *testing.T) {
 	s := &Subsystem{L2TPChannelServers: func(ch config.Channel) []string { return []string{"192.0.2.7"} }}
 	for _, enabled := range []bool{true, false} {
 		c.Channels[len(c.Channels)-1].Enabled = enabled
-		rs, err := s.build(c)
+		rs, err := s.Build(c)
 		if err != nil {
 			t.Fatal(err)
 		}

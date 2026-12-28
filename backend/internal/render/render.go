@@ -60,7 +60,15 @@ var (
 
 	channelFiles = channels.New(nil, "/var/lib/netos/generated")
 	serverFiles  = vpnservers.New(nil, "/var/lib/netos/generated")
+
+	firewallRules = &firewall.Subsystem{
+		LNSAddresses:       netiface.NewWAN(nil).LNSAddresses,
+		L2TPChannelServers: channelFiles.L2TPServerAddresses,
+	}
 )
+
+// Firewall собирает правила для показа — те же, что загружает применение.
+func Firewall(cfg *config.Config) (*firewall.Ruleset, error) { return firewallRules.Build(cfg) }
 
 // orEmpty подставляет пояснение, когда артефакт ничего не содержит, и
 // nonEmpty делает из той же отрисовки предикат Active: отбор у них один.
@@ -269,7 +277,7 @@ var artifacts = []Artifact{
 	{
 		ID: "iptables", Title: "Правила iptables", Active: always,
 		Render: func(cfg *config.Config) (string, error) {
-			rs, err := firewall.Build(cfg.RuntimeNetworkConfig())
+			rs, err := Firewall(cfg.RuntimeNetworkConfig())
 			if err != nil {
 				return "", err
 			}

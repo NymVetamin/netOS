@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/netos-router/netos/internal/config"
-	"github.com/netos-router/netos/internal/subsys/firewall"
+	"github.com/netos-router/netos/internal/render"
 )
 
 type liveFirewallChain struct {
@@ -89,7 +89,7 @@ func (s *Server) handleFirewallPreview(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg = *merged
 	}
-	rules, err := firewall.Build(&cfg)
+	rules, err := render.Firewall(&cfg)
 	if err != nil {
 		writeError(w, 400, "%v", err)
 		return

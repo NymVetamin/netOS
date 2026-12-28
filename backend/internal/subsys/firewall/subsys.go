@@ -39,7 +39,9 @@ func New(r system.Runner, stateDir string) *Subsystem {
 
 func (s *Subsystem) Name() string { return "firewall" }
 
-func (s *Subsystem) build(cfg *config.Config) (*Ruleset, error) {
+// Build собирает те же правила, что загружает Apply, — вместе с сохранёнными
+// адресами серверов L2TP.
+func (s *Subsystem) Build(cfg *config.Config) (*Ruleset, error) {
 	var lns map[string][]string
 	if s.LNSAddresses != nil {
 		lns = s.LNSAddresses()
@@ -69,7 +71,7 @@ func (s *Subsystem) Plan(old, new *config.Config) ([]apply.Action, error) {
 }
 
 func (s *Subsystem) PlanContext(ctx context.Context, old, new *config.Config) ([]apply.Action, error) {
-	newRS, err := s.build(new)
+	newRS, err := s.Build(new)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +82,7 @@ func (s *Subsystem) PlanContext(ctx context.Context, old, new *config.Config) ([
 			Detail: fmt.Sprintf("установка %d правил", countRules(newRS.IPv4)),
 		}}, nil
 	}
-	oldRS, err := s.build(old)
+	oldRS, err := s.Build(old)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +130,7 @@ func (s *Subsystem) PlanContext(ctx context.Context, old, new *config.Config) ([
 }
 
 func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
-	rs, err := s.build(cfg)
+	rs, err := s.Build(cfg)
 	if err != nil {
 		return err
 	}
@@ -275,7 +277,7 @@ func (s *Subsystem) dropBlockedClientConnections(ctx context.Context, cfg *confi
 // сбросило правила между применением и проверкой, лучше узнать об этом сразу
 // и откатиться, чем оставить роутер с политикой DROP и без разрешающих правил.
 func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
-	expected, err := s.build(cfg)
+	expected, err := s.Build(cfg)
 	if err != nil {
 		return err
 	}
