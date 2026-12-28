@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -343,6 +344,20 @@ func (s *WAN) readOwnedLNSRoutes() ([]ownedLNSRoute, error) {
 		return nil, fmt.Errorf("чтение списка маршрутов L2TP netOS: %w", err)
 	}
 	return items, nil
+}
+
+// LNSAddresses возвращает известные адреса концентраторов по интерфейсам.
+// Ошибку чтения списка сообщает сама подсистема wan.
+func (s *WAN) LNSAddresses() map[string][]string {
+	items, _ := s.readOwnedLNSRoutes()
+	out := make(map[string][]string, len(items))
+	for _, item := range items {
+		// Смена шлюза на миг оставляет две записи одного адреса.
+		if !slices.Contains(out[item.Interface], item.Destination) {
+			out[item.Interface] = append(out[item.Interface], item.Destination)
+		}
+	}
+	return out
 }
 
 func (s *WAN) writeOwnedLNSRoutes(items []ownedLNSRoute) error {

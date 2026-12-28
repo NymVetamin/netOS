@@ -649,6 +649,8 @@ func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger a
 	networkConfig.PrepareOwnership = interfaces.PrepareOwnership
 	firewallSubsystem := firewall.New(runner, stateDir)
 	firewallSubsystem.MultiWANClassifier = multiWAN.ClassifierRules
+	wanSubsystem := netiface.NewWAN(runner)
+	firewallSubsystem.LNSAddresses = wanSubsystem.LNSAddresses
 	sambaController := samba.New(runner, stateDir)
 	vpnSubsystem := vpnservers.New(runner, stateDir)
 	socksSubsystem := socks.New(runner, stateDir)
@@ -670,7 +672,7 @@ func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger a
 		firewall.NewBridgeIPv6(runner),
 		interfaces,
 		netiface.NewNetworks(runner),
-		netiface.NewWAN(runner),
+		wanSubsystem,
 		multiWAN,
 		qos.New(runner, stateDir),
 		networkConfig,

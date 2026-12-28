@@ -26,6 +26,9 @@ type Subsystem struct {
 	// nft, смешивать бэкенды нельзя, и выбор остаётся за администратором.
 	Legacy             bool
 	MultiWANClassifier func(*config.Config) string
+	// LNSAddresses возвращает адреса концентраторов L2TP по интерфейсам,
+	// сохранённые подсистемой wan.
+	LNSAddresses func() map[string][]string
 }
 
 func New(r system.Runner, stateDir string) *Subsystem {
@@ -33,6 +36,13 @@ func New(r system.Runner, stateDir string) *Subsystem {
 }
 
 func (s *Subsystem) Name() string { return "firewall" }
+
+func (s *Subsystem) build(cfg *config.Config) (*Ruleset, error) {
+	if s.LNSAddresses == nil {
+		return Build(cfg)
+	}
+	return build(cfg, s.LNSAddresses())
+}
 
 func (s *Subsystem) restoreCmd() string {
 	if s.Legacy {
@@ -56,7 +66,7 @@ func (s *Subsystem) Plan(old, new *config.Config) ([]apply.Action, error) {
 }
 
 func (s *Subsystem) PlanContext(ctx context.Context, old, new *config.Config) ([]apply.Action, error) {
-	newRS, err := Build(new)
+	newRS, err := s.build(new)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +77,7 @@ func (s *Subsystem) PlanContext(ctx context.Context, old, new *config.Config) ([
 			Detail: fmt.Sprintf("установка %d правил", countRules(newRS.IPv4)),
 		}}, nil
 	}
-	oldRS, err := Build(old)
+	oldRS, err := s.build(old)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +125,7 @@ func (s *Subsystem) PlanContext(ctx context.Context, old, new *config.Config) ([
 }
 
 func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) error {
-	rs, err := Build(cfg)
+	rs, err := s.build(cfg)
 	if err != nil {
 		return err
 	}
@@ -262,7 +272,7 @@ func (s *Subsystem) dropBlockedClientConnections(ctx context.Context, cfg *confi
 // сбросило правила между применением и проверкой, лучше узнать об этом сразу
 // и откатиться, чем оставить роутер с политикой DROP и без разрешающих правил.
 func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
-	expected, err := Build(cfg)
+	expected, err := s.build(cfg)
 	if err != nil {
 		return err
 	}

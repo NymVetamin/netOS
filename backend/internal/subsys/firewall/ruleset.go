@@ -60,10 +60,15 @@ var hooks = []hook{
 	{flow: "out", builtin: "OUTPUT", suffix: "OUT", selector: "-o"},
 }
 
-func Build(cfg *config.Config) (*Ruleset, error) {
+func Build(cfg *config.Config) (*Ruleset, error) { return build(cfg, nil) }
+
+// build дополняет правила известными адресами концентраторов L2TP по
+// интерфейсам: в конфигурации сервер может быть задан именем, а загрузка правил
+// не должна зависеть от DNS.
+func build(cfg *config.Config, lns map[string][]string) (*Ruleset, error) {
 	zones := buildZoneMap(cfg)
 
-	b := builder{localDNS: cfg.UsesLocalDNSPort()}
+	b := builder{localDNS: cfg.UsesLocalDNSPort(), lns: lns}
 	b.mangle(cfg, zones)
 	b.nat(cfg, zones)
 	b.filter(cfg, zones)
@@ -190,7 +195,8 @@ type builder struct {
 	// Classification in mangle determines whether filter needs the block chain.
 	internetBlock bool
 	portChains    int
-	xrayServers   []xrayServer        // the nat table translates to them
+	xrayServers   []xrayServer // the nat table translates to them
+	lns           map[string][]string
 	sets          map[string][]string // entries by set, only with xrayServers
 }
 
@@ -373,6 +379,7 @@ func (b *builder) filter(cfg *config.Config, zones zoneMap) {
 
 	// 2. Разбор по зонам: переход в цепочку по интерфейсу.
 	b.iptvAccess(cfg)
+	b.l2tpUplinkAccept(cfg)
 	b.line("# --- разбор по зонам ---")
 	// strongSwan 6.0.1 не всегда присваивает входящий XFRM ID трафику
 	// road-warrior. Ядро уже проверило IPsec-политику, поэтому классифицируем
@@ -557,6 +564,21 @@ func (b *builder) vpnServerAccept(cfg *config.Config, chain string) {
 				b.line("-A %s -p esp -m comment --comment %q -j ACCEPT", chain, comment)
 				b.line("-A %s -p udp --dport 1701 -m comment --comment %q -j ACCEPT", chain, comment)
 			}
+		}
+	}
+}
+
+// l2tpUplinkAccept впускает пакеты туннеля от концентратора провайдера. При
+// загрузке туннель поднимается раньше правил, и conntrack о нём не знает: без
+// этого входящие терялись бы до первого исходящего пакета роутера.
+func (b *builder) l2tpUplinkAccept(cfg *config.Config) {
+	for _, w := range cfg.WANs {
+		if !w.Enabled || w.Proto != "l2tp" {
+			continue
+		}
+		iface := cfg.InterfaceName(w.Interface)
+		for _, address := range b.lns[iface] {
+			b.line("-A INPUT -i %s -s %s -p udp --dport 1701 -m comment --comment %q -j ACCEPT", iface, address, truncate("L2TP-аплинк «"+w.Name+"»", 240))
 		}
 	}
 }
