@@ -152,6 +152,31 @@ func TestEnsureSelfSignedRotatesWhenSANIsMissing(t *testing.T) {
 	}
 }
 
+func TestRouterRenameKeepsVPNCertificateAndRotatesPanel(t *testing.T) {
+	for _, names := range [][]string{nil, {"vpn.example.test"}, {"192.0.2.1"}} {
+		dir := t.TempDir()
+		_, _, before, err := EnsureSelfSignedForNames(dir, "old", names...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, after, err := EnsureSelfSignedForNames(dir, "new", names...); err != nil || after != before {
+			t.Fatalf("names %v: renaming the router replaced the VPN certificate (%v)", names, err)
+		}
+	}
+	dir := t.TempDir()
+	_, _, before, err := EnsureSelfSigned(dir, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _, after, err := EnsureSelfSigned(dir, "new")
+	if err != nil || after == before {
+		t.Fatalf("panel certificate must follow the router name (%v)", err)
+	}
+	if err := loadCertificate(t, cert).VerifyHostname("new"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEnsureSelfSignedRepairsMismatchedOrInvalidKey(t *testing.T) {
 	for _, variant := range []string{"mismatched", "invalid"} {
 		t.Run(variant, func(t *testing.T) {

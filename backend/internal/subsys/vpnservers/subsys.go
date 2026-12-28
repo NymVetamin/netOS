@@ -725,7 +725,7 @@ func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 					return fmt.Errorf("TLS OpenConnect: %w", err)
 				}
 			} else {
-				if _, err := tlsutil.ValidatePairForNames(filepath.Join(paths.tls, "panel.crt"), filepath.Join(paths.tls, "panel.key"), cfg.System.Hostname); err != nil {
+				if _, err := tlsutil.ValidatePairForNames(filepath.Join(paths.tls, "panel.crt"), filepath.Join(paths.tls, "panel.key")); err != nil {
 					return fmt.Errorf("TLS OpenConnect: %w", err)
 				}
 			}
@@ -785,7 +785,7 @@ func (s *Subsystem) Health(ctx context.Context, cfg *config.Config) error {
 						return err
 					}
 				}
-				names := []string{cfg.System.Hostname}
+				var names []string
 				for _, item := range servers {
 					names = append(names, ikev2Identity(item, cfg))
 				}

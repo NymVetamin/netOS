@@ -31,18 +31,18 @@ import (
 // пользователю: по нему можно убедиться, что браузер соединился именно с
 // роутером, а не с кем-то посередине.
 func EnsureSelfSigned(dir, hostname string) (certPath, keyPath, fingerprint string, err error) {
-	return EnsureSelfSignedForNames(dir, hostname, "::1")
+	return EnsureSelfSignedForNames(dir, hostname, hostname, "::1")
 }
 
 // EnsureSelfSignedForNames additionally places public VPN endpoint names or
 // addresses into the certificate SAN extension. Existing certificates are
-// retained only while they cover every requested identity.
+// retained while they cover every requested name. hostname is only written into
+// a new certificate: VPN clients pin it, so renaming the router must not replace it.
 func EnsureSelfSignedForNames(dir, hostname string, names ...string) (certPath, keyPath, fingerprint string, err error) {
 	certPath = filepath.Join(dir, "panel.crt")
 	keyPath = filepath.Join(dir, "panel.key")
 
-	identities := append([]string{hostname}, names...)
-	if fp, ok := validExistingForNames(certPath, keyPath, identities); ok {
+	if fp, ok := validExistingForNames(certPath, keyPath, names); ok {
 		return certPath, keyPath, fp, nil
 	}
 
@@ -78,7 +78,7 @@ func EnsureSelfSignedForNames(dir, hostname string, names ...string) (certPath, 
 			if !ip.Equal(net.IPv6loopback) { // localAddresses always includes ::1.
 				template.IPAddresses = append(template.IPAddresses, ip)
 			}
-		} else if name != "" {
+		} else if name != "" && name != hostname { // hostname is already included.
 			template.DNSNames = append(template.DNSNames, name)
 		}
 	}

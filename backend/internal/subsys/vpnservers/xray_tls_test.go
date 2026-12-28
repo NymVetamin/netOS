@@ -48,6 +48,13 @@ func TestXrayTLSApplyRepeatAndFailure(t *testing.T) {
 			if _, err := s.applyXray(context.Background(), cfg, server, true); err != nil || restarts != 1 {
 				t.Fatalf("repeat: %v, restarts %d", err, restarts)
 			}
+			cfg.System.Hostname = "renamed-router"
+			if _, err := s.applyXray(context.Background(), cfg, server, true); err != nil || restarts != 1 {
+				t.Fatalf("router rename: %v, restarts %d", err, restarts)
+			}
+			if renamed, _ := os.ReadFile(filepath.Join(certDir, "panel.crt")); string(renamed) != string(original) {
+				t.Fatal("router rename replaced the certificate pinned by clients")
+			}
 			c, k, _, err := tlsutil.EnsureSelfSignedForNames(t.TempDir(), "vpn.example.test")
 			if err != nil {
 				t.Fatal(err)

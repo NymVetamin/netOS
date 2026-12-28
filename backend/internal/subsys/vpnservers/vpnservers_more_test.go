@@ -461,6 +461,21 @@ func TestOcservFakeServiceLifecycle(t *testing.T) {
 	if err := s.Health(context.Background(), cfg); err != nil {
 		t.Fatalf("ocserv TLS pair was not repaired: %v", err)
 	}
+	renamed := *cfg
+	renamed.System.Hostname = "renamed-router"
+	tlsBefore, err := os.ReadFile(filepath.Join(paths.tls, "panel.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Health(context.Background(), &renamed); err != nil {
+		t.Fatalf("router rename made OpenConnect unhealthy: %v", err)
+	}
+	if _, err := s.applyOcserv(context.Background(), &renamed, server, true); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(filepath.Join(paths.tls, "panel.crt")); err != nil || string(after) != string(tlsBefore) {
+		t.Fatalf("router rename replaced the OpenConnect certificate (%v)", err)
+	}
 	for _, path := range []string{paths.conf, paths.passwd, paths.users, paths.tls, paths.unit} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
@@ -558,6 +573,21 @@ func TestIKEv2FakeServiceLifecycleAndIdempotency(t *testing.T) {
 	}
 	if err := s.Health(context.Background(), cfg); err != nil {
 		t.Fatalf("IKEv2 TLS pair was not repaired: %v", err)
+	}
+	renamed := *cfg
+	renamed.System.Hostname = "renamed-router"
+	tlsBefore, err := os.ReadFile(paths.cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Health(context.Background(), &renamed); err != nil {
+		t.Fatalf("router rename made IKEv2 unhealthy: %v", err)
+	}
+	if err := s.Apply(context.Background(), &renamed); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(paths.cert); err != nil || string(after) != string(tlsBefore) {
+		t.Fatalf("router rename replaced the IKEv2 certificate (%v)", err)
 	}
 	if err := os.WriteFile(paths.daemonConf, []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
