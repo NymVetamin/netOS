@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1402,6 +1403,19 @@ func (s *WAN) Apply(ctx context.Context, cfg *config.Config) error {
 	}
 	if err := s.cleanupL2TP(ctx, l2tpWanted); err != nil {
 		return err
+	}
+	// The provider may lease the very address that was static here. Remove the
+	// static one before the DHCP client starts: later the two are the same
+	// kernel address, and removing the old would take away the fresh lease.
+	owned, err := s.readOwnedWANAddresses()
+	if err != nil {
+		return err
+	}
+	kept := slices.DeleteFunc(slices.Clone(owned), func(item ownedWANAddress) bool { return dhcpWanted[item.Interface] })
+	if len(kept) != len(owned) {
+		if err := s.syncStaticAddressOwnership(ctx, kept); err != nil {
+			return err
+		}
 	}
 	for _, w := range cfg.WANs {
 		name := ifaceName[w.Interface]

@@ -146,3 +146,65 @@ func TestWANApplyWaitsForPPPSessionBeforeDependentSubsystems(t *testing.T) {
 		})
 	}
 }
+
+// sameLeaseRunner models a provider leasing the address that was static: the
+// client configures it at once, and deleting the address removes that lease.
+type sameLeaseRunner struct {
+	wanApplyMatrixRunner
+	present bool
+}
+
+func (r *sameLeaseRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	switch command := name + " " + strings.Join(args, " "); command {
+	case "ip addr del 192.0.2.12/24 dev eth-test":
+		r.present = false
+	case "systemctl enable --now netos-dhcp-eth-test.service":
+		r.present = true
+	case "ip -4 -o addr show dev eth-test":
+		if !r.present {
+			return "", nil
+		}
+		return "2: eth-test inet 192.0.2.12/24 scope global eth-test\n", nil
+	}
+	return r.wanApplyMatrixRunner.Run(ctx, name, args...)
+}
+
+func (r *sameLeaseRunner) RunInput(ctx context.Context, _ string, name string, args ...string) (string, error) {
+	return r.Run(ctx, name, args...)
+}
+
+func TestWANApplyKeepsLeaseEqualToFormerStaticAddress(t *testing.T) {
+	newFakeNet(t, "eth-test")
+	root := t.TempDir()
+	oldScripts, oldRuntime, oldUnits, oldConfs := dhcpScriptDir, dhcpRuntimeDir, systemdUnitDir, pppoeConfDir
+	dhcpScriptDir, dhcpRuntimeDir, systemdUnitDir, pppoeConfDir = root, root, root, root
+	t.Cleanup(func() {
+		dhcpScriptDir, dhcpRuntimeDir, systemdUnitDir, pppoeConfDir = oldScripts, oldRuntime, oldUnits, oldConfs
+	})
+	runner := &sameLeaseRunner{wanApplyMatrixRunner: wanApplyMatrixRunner{active: map[string]bool{}}, present: true}
+	s := NewWAN(runner)
+	s.OwnedAddressPath, s.OwnedRoutePath, s.OwnedLNSRoutePath = filepath.Join(root, "addresses.json"), filepath.Join(root, "routes.json"), filepath.Join(root, "lns.json")
+	s.DHCPTimeout, s.DHCPPoll = 30*time.Millisecond, time.Millisecond
+	other := `{"interface":"eth-other","address":"198.51.100.2/24"}`
+	for path, text := range map[string]string{
+		filepath.Join(root, "netos-dhcp-eth-test.address"): "192.0.2.12/24\n",
+		s.OwnedAddressPath: `[{"interface":"eth-test","address":"192.0.2.12/24"},` + other + `]`,
+	} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Default()
+	cfg.Interfaces = []config.Interface{{ID: "if-test", Name: "eth-test", Type: "physical", Enabled: true}}
+	cfg.WANs = []config.WAN{{ID: "wan-test", Name: "Same address", Interface: "if-test", Enabled: true, Proto: "dhcp", Metric: 200}}
+	if err := s.Apply(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.present {
+		t.Fatal("полученный по DHCP адрес удалён")
+	}
+	commands := strings.Join(runner.commands, "\n")
+	if strings.Index(commands, "ip addr del 198.51.100.2/24") < strings.Index(commands, "enable --now netos-dhcp-eth-test") {
+		t.Fatalf("адрес другого аплинка должен сниматься в конце, как раньше:\n%s", commands)
+	}
+}
