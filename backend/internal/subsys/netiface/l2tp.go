@@ -163,8 +163,15 @@ func (s *WAN) ensureL2TP(ctx context.Context, w config.WAN, iface string, underl
 	// Маршрут до концентратора обязан идти мимо туннеля. Как только pppd
 	// поставит маршрут по умолчанию через ppp, пакеты самого туннеля пошли бы
 	// в него же — соединение схлопнулось бы на первом же переподключении.
-	if err := s.routeToLNS(apply.ForLink(ctx, apply.WANKey(w.ID)), w, iface, underlayMetric); err != nil {
-		if !apply.Tolerate(apply.ForLink(ctx, apply.WANSetupKey(w.ID)), err) {
+	setupCtx := apply.ForLink(ctx, apply.WANSetupKey(w.ID))
+	// Сокращать ожидание шлюза можно, только если без него применение
+	// продолжится: клиент DHCP мог быть только что перезапущен.
+	waitCtx := ctx
+	if apply.Tolerable(setupCtx) {
+		waitCtx = apply.ForLink(ctx, apply.WANKey(w.ID))
+	}
+	if err := s.routeToLNS(waitCtx, w, iface, underlayMetric); err != nil {
+		if !apply.Tolerate(setupCtx, err) {
 			return err
 		}
 		// Без шлюза или адреса концентратора туннель не настроить. Прежние
