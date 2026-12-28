@@ -3,6 +3,7 @@ package manage
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -52,6 +53,9 @@ func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemB
 		if err := m.run(ctx, "systemctl", "enable", "networking.service"); err != nil {
 			return true, err
 		}
+		if err := m.releaseStaticIfupdown(ctx, strings.Fields(out)); err != nil {
+			return true, err
+		}
 		if err := m.run(ctx, "systemctl", "start", "networking.service"); err != nil {
 			return true, err
 		}
@@ -99,6 +103,13 @@ func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemB
 					state.Enabled = "disabled"
 				}
 			}
+			if active && unit == "networking.service" {
+				auto, _ := m.Output(ctx, "ifquery", "--list")
+				hotplug, _ := m.Output(ctx, "ifquery", "--list", "--allow=hotplug")
+				if err := m.releaseStaticIfupdown(ctx, strings.Fields(auto+"\n"+hotplug)); err != nil {
+					return true, err
+				}
+			}
 			if err := m.restoreServiceBaseline(ctx, unit, state); err != nil {
 				return true, fmt.Errorf("%s: %w", unit, err)
 			}
@@ -127,11 +138,68 @@ func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemB
 		if !validLinkName(name) || strings.HasPrefix(name, "-") {
 			return true, fmt.Errorf("некорректный исходный интерфейс %q", name)
 		}
+		if err := m.releaseStaticIfupdown(ctx, []string{name}); err != nil {
+			return true, err
+		}
 		if err := m.run(ctx, "ifup", name); err != nil {
 			return true, fmt.Errorf("восстановление исходного интерфейса %s: %w", name, err)
 		}
 	}
 	return true, nil
+}
+
+// netOS keeps the uplink address until the original owner takes over, but
+// ifupdown sets static addresses with "ip address add", which fails on an
+// existing one and stops the whole removal. Drop exactly the addresses that the
+// original profile is about to add; networkRestoreFailure puts the uplink
+// address back if that start fails. Links that ifupdown already holds are not
+// configured again, so they keep theirs.
+func (m *Manager) releaseStaticIfupdown(ctx context.Context, names []string) error {
+	held := map[string]bool{"lo": true}
+	data, err := os.ReadFile(m.sys("/run/network/ifstate"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, line := range strings.Fields(string(data)) {
+		name, _, _ := strings.Cut(line, "=")
+		held[name] = true
+	}
+	for _, name := range names {
+		if held[name] || !validLinkName(name) {
+			continue
+		}
+		held[name] = true
+		profile, err := m.Output(ctx, "ifquery", name)
+		if err != nil {
+			continue // ifup reports a broken profile itself
+		}
+		static := map[string]bool{}
+		for _, line := range strings.Split(profile, "\n") {
+			if value, ok := strings.CutPrefix(line, "address: "); ok {
+				address, _, _ := strings.Cut(strings.TrimSpace(value), "/")
+				static[address] = true
+			}
+		}
+		if len(static) == 0 {
+			continue
+		}
+		live, err := m.Output(ctx, "ip", "-o", "addr", "show", "dev", name)
+		if err != nil {
+			continue // ifup creates the link
+		}
+		for _, line := range strings.Split(live, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 4 || (fields[2] != "inet" && fields[2] != "inet6") {
+				continue
+			}
+			if address, _, _ := strings.Cut(fields[3], "/"); static[address] {
+				if err := m.run(ctx, "ip", "addr", "del", fields[3], "dev", name); err != nil {
+					return fmt.Errorf("освобождение адреса %s: %w", name, err)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Manager) startOriginalIfupdownLinks(ctx context.Context) error {

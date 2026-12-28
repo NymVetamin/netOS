@@ -388,3 +388,57 @@ func TestRestoreHotplugWithInactiveNetworking(t *testing.T) {
 		t.Fatalf("hotplug ownership not restored: %s", joined)
 	}
 }
+
+func TestRestoreStaticIfupdownReleasesRetainedAddress(t *testing.T) {
+	for _, tc := range []struct{ name, state, profile, want string }{
+		{"retained", "lo=lo\n", "address: 192.0.2.7\nnetmask: 255.255.255.0", "ip addr del 192.0.2.7/24 dev eth0"},
+		{"prefix form", "", "address: 192.0.2.7/24", "ip addr del 192.0.2.7/24 dev eth0"},
+		{"already up", "lo=lo\neth0=eth0\n", "address: 192.0.2.7/24", ""},
+		{"dhcp", "lo=lo\n", "", ""},
+		{"another address", "lo=lo\n", "address: 192.0.2.70/24", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := testManager()
+			sandbox(t, m)
+			if err := os.MkdirAll(m.sys("/run/network"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(m.sys("/run/network/ifstate"), []byte(tc.state), 0644); err != nil {
+				t.Fatal(err)
+			}
+			m.Output = func(_ context.Context, name string, args ...string) (string, error) {
+				switch name + " " + strings.Join(args, " ") {
+				case "ifquery --list":
+					return "lo\neth0", nil
+				case "ifquery eth0":
+					return tc.profile, nil
+				case "ip -o addr show dev eth0":
+					return "2: eth0    inet 192.0.2.7/24 scope global eth0\n2: eth0    inet 198.51.100.7/24 scope global eth0", nil
+				case "systemctl show --property=LoadState --value networking.service":
+					return "loaded", nil
+				}
+				return "", nil
+			}
+			var commands []string
+			m.Run = func(_ context.Context, c command) error {
+				commands = append(commands, c.name+" "+strings.Join(c.args, " "))
+				return nil
+			}
+			b := &systemBaseline{NetworkServices: map[string]serviceBaseline{"networking.service": {Enabled: "enabled", Active: "active"}}}
+			if _, err := m.restoreOriginalNetworkServices(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(commands, "\n")
+			if tc.want == "" {
+				if strings.Contains(joined, "addr del") {
+					t.Fatalf("address dropped:\n%s", joined)
+				}
+				return
+			}
+			del := strings.Index(joined, tc.want)
+			if strings.Count(joined, "addr del") != 1 || del < 0 || del > strings.Index(joined, "systemctl start networking.service") {
+				t.Fatalf("address not released before start:\n%s", joined)
+			}
+		})
+	}
+}
