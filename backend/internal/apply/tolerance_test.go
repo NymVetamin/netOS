@@ -224,6 +224,37 @@ func TestRecoveryAndStartupWaitForDeadUplinkOnce(t *testing.T) {
 	}
 }
 
+// Программы подключения ещё нет: раннее восстановление его не ждёт, а после
+// установки полный проход ждёт полное время и не повторяет старое замечание.
+func TestStartupWaitsAfterRecoveryWithoutDaemon(t *testing.T) {
+	installed := false
+	var waited time.Duration
+	e := NewEngine(testLogger{}, false)
+	if err := e.Register(flexibleSubsystem{name: "wan", apply: func(ctx context.Context, _ *config.Config) error {
+		ctx = ForLink(ctx, WANKey("main"))
+		if !installed {
+			if err := errors.New("программа не установлена"); !Tolerate(ctx, err) {
+				return err
+			}
+			return nil
+		}
+		waited = WaitTimeout(ctx, time.Minute)
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RecoverStartupConnectivity(context.Background(), twoUplinks()); err != nil {
+		t.Fatal(err)
+	}
+	installed = true
+	if _, err := e.ApplyStartup(context.Background(), twoUplinks()); err != nil {
+		t.Fatal(err)
+	}
+	if waited != time.Minute || len(e.problems) != 0 {
+		t.Fatalf("waited %s, problems %v", waited, e.problems)
+	}
+}
+
 func TestToleranceIgnoresCancelledApply(t *testing.T) {
 	ctx, cancel := context.WithCancel(withTolerance(context.Background(), &tolerance{all: true, found: map[string]string{}}))
 	cancel()

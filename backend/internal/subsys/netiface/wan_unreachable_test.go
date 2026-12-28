@@ -5,12 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
 )
+
+// На машине с тестами pppd и xl2tpd может не быть.
+func init() { daemonMissing = func(string) bool { return false } }
 
 type silentLogger struct{}
 
@@ -82,5 +86,23 @@ func TestWANStartupToleratesUnreachableProvider(t *testing.T) {
 				t.Fatal("unreachable provider is reported ready")
 			}
 		})
+	}
+}
+
+// Без программы сессию не ждут; готовая сессия и установленная программа идут
+// прежним путём.
+func TestWaitPPPSkipsMissingDaemon(t *testing.T) {
+	old := daemonMissing
+	t.Cleanup(func() { daemonMissing = old })
+	for proto, daemon := range map[string]string{"pppoe": "/usr/sbin/pppd", "l2tp": "/usr/sbin/xl2tpd"} {
+		daemonMissing = func(path string) bool { return path == daemon }
+		s := NewWAN(&unreachableRunner{wanApplyMatrixRunner{active: map[string]bool{}}})
+		s.PPPoETimeout, s.PPPoePoll = time.Minute, time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := s.waitPPPoE(ctx, config.WAN{ID: "wan-test", Name: "Test", Proto: proto})
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), daemon) {
+			t.Fatalf("%s: %v", proto, err)
+		}
 	}
 }

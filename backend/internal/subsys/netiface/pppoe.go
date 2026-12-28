@@ -277,6 +277,17 @@ func (s *WAN) waitPPPoE(ctx context.Context, w config.WAN) error {
 		interval = time.Second
 	}
 
+	// До установки компонентов (запуск после переустановки) сессию держать
+	// нечему. Проверка идёт до WaitTimeout: иначе это ожидание засчиталось бы
+	// провайдеру, и после установки сессию уже не ждали бы.
+	daemon := "/usr/sbin/pppd"
+	if w.Proto == "l2tp" {
+		daemon = "/usr/sbin/xl2tpd"
+	}
+	if daemonMissing(daemon) && !s.pppReady(ctx, w.ID) {
+		return fmt.Errorf("аплинк %s не поднят: программа %s ещё не установлена", w.Name, daemon)
+	}
+
 	deadline := time.Now().Add(apply.WaitTimeout(ctx, timeout))
 	for {
 		if s.pppReady(ctx, w.ID) {
@@ -294,6 +305,12 @@ func (s *WAN) waitPPPoE(ctx context.Context, w config.WAN) error {
 	return fmt.Errorf(
 		"аплинк %s не поднялся за %s: проверьте логин, пароль и то, что кабель провайдера включён в нужный порт",
 		w.Name, timeout)
+}
+
+// daemonMissing подменяется в тестах.
+var daemonMissing = func(path string) bool {
+	_, err := os.Stat(path)
+	return os.IsNotExist(err)
 }
 
 // pppReady: pppd sets the address before bringing the link up (ipcp_up: sifaddr,

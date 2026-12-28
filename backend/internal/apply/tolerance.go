@@ -254,6 +254,8 @@ func (e *Engine) applyAll(ctx context.Context, runtime *config.Config, names []s
 	if t == nil {
 		t = e.newTolerance(ctx, runtime, runtime, true)
 	}
+	// Раннее восстановление могло не найти то, что полный проход уже установил.
+	t.found = map[string]string{}
 	ctx = withTolerance(ctx, t)
 	failures := map[string]error{}
 	for _, name := range names {
