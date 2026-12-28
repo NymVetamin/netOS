@@ -228,6 +228,7 @@ type Subsystem struct {
 	probeDown   map[string]bool
 	states      map[string]*channelState
 	pendingUDP  map[string]bool
+	ipsecCheck  map[string]time.Time // next allowed followL2TPRoute check
 	pausedUntil time.Time
 }
 
@@ -247,6 +248,7 @@ func New(r system.Runner, stateDir string, loggers ...Logger) *Subsystem {
 		AppArmorDir:      "/etc/apparmor.d",
 		AppArmorProfiles: "/sys/kernel/security/apparmor/profiles",
 		states:           map[string]*channelState{},
+		ipsecCheck:       map[string]time.Time{},
 	}
 	if len(loggers) > 0 {
 		s.Logger = loggers[0]

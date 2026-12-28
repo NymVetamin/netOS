@@ -92,6 +92,8 @@ func (s *Subsystem) tick(ctx context.Context, cfg *config.Config) {
 			if err := s.ensureRoutes(ctx, ch, InterfaceName(ch)); err != nil {
 				s.warnf("Канал %s: восстановление маршрута: %v", ch.Name, err)
 			}
+		} else {
+			s.followL2TPRoute(ctx, ch)
 		}
 		if !ch.Probe.Enabled {
 			continue

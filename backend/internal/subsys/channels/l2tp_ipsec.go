@@ -3,10 +3,12 @@ package channels
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/netos-router/netos/internal/config"
 )
@@ -124,6 +126,50 @@ func (s *Subsystem) stopL2TPIPsec(ctx context.Context, ch config.Channel) {
 	conf, daemon, unit := s.l2tpIPsecPaths(ch)
 	for _, p := range []string{conf, daemon, unit, s.l2tpIPsecGuardPath(ch)} {
 		_ = os.Remove(p)
+	}
+}
+
+// followL2TPRoute restarts a disconnected L2TP/IPsec channel whose SA kept the
+// address of an uplink the server is no longer reached through. strongSwan
+// ignores address changes for IKEv1 and DPD keeps the old SA alive, while
+// xl2tpd already sends from the new address, so the guard drops its packets
+// forever. Called with mu held.
+func (s *Subsystem) followL2TPRoute(ctx context.Context, ch config.Channel) {
+	now := time.Now()
+	if !ch.UsesL2TPIPsec() || now.Before(s.ipsecCheck[ch.ID]) {
+		return
+	}
+	s.ipsecCheck[ch.ID] = now.Add(5 * time.Second)
+	out, err := s.Runner.Run(ctx, "ip", "xfrm", "policy", "list", "dir", "out",
+		"proto", "udp", "sport", fmt.Sprint(L2TPLocalPort(ch)), "dport", "1701")
+	if err != nil {
+		return
+	}
+	source := ""
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 || f[0] != "src" || f[2] != "dst" {
+			continue
+		}
+		var routes []struct {
+			Source string `json:"prefsrc"`
+		}
+		route, err := s.Runner.Run(ctx, "ip", "-4", "-j", "route", "get", strings.TrimSuffix(f[3], "/32"))
+		if err != nil || json.Unmarshal([]byte(route), &routes) != nil || len(routes) != 1 || routes[0].Source == "" {
+			return
+		}
+		source = routes[0].Source
+		if strings.TrimSuffix(f[1], "/32") == source {
+			return
+		}
+	}
+	if source == "" {
+		return
+	}
+	s.ipsecCheck[ch.ID] = now.Add(30 * time.Second)
+	s.infof("Канал %s: дорога к серверу сменилась, IPsec переподключается с адреса %s", ch.Name, source)
+	if _, err := s.Runner.Run(ctx, "systemctl", "restart", "--no-block", l2tpIPsecName(ch)+".service", l2tpUnitName(ch)); err != nil {
+		s.warnf("Канал %s: перезапуск IPsec: %v", ch.Name, err)
 	}
 }
 

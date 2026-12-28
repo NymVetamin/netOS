@@ -250,6 +250,7 @@ func (s *Subsystem) waitTunnel(ctx context.Context, ch config.Channel, timeout t
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("канал %s не подключился", ch.Name)
 		}
+		s.followL2TPRoute(ctx, ch)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
