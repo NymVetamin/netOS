@@ -93,7 +93,7 @@ func (m *Manager) restoreOriginalNetworkServices(ctx context.Context, b *systemB
 					continue
 				}
 				if state.Enabled == "not-found" {
-					if err := m.run(ctx, "systemctl", "unmask", unit); err != nil {
+					if err := m.run(ctx, "systemctl", "unmask", "--no-reload", unit); err != nil {
 						return true, err
 					}
 					state.Enabled = "disabled"
