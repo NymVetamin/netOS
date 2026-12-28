@@ -287,6 +287,7 @@ func main() {
 	channelMonitor.Notify = events.Notifier("канал")
 	go multiWAN.Run(ctx, engine.Current)
 	go channelMonitor.Run(ctx, engine.Current)
+	go channelMonitor.WakeTunnels(ctx, cfg)
 	go ddnsController.Run(ctx, engine.Current)
 	go sambaController.Run(ctx, engine.Current, logger)
 	go services.NewKeaLinkMonitor(runner).Run(ctx, engine.Maintain, logger.Errorf)

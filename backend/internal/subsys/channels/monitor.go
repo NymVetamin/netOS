@@ -60,6 +60,19 @@ func (s *Subsystem) Run(ctx context.Context, current func() *config.Config) {
 	}
 }
 
+// WakeTunnels sends one packet through every tunnel that comes up at boot
+// before the firewall. conntrack does not know such a tunnel until the router
+// sends something, so incoming packets were dropped until the first probe.
+// TTL 1 keeps the packet from travelling beyond the VPN server.
+func (s *Subsystem) WakeTunnels(ctx context.Context, cfg *config.Config) {
+	for _, ch := range enabledChannels(cfg) {
+		switch ch.Type {
+		case "openconnect", "ikev2", "l2tp":
+			_, _ = s.Runner.Run(ctx, "ping", "-4", "-I", InterfaceName(ch), "-t", "1", "-c", "1", "-W", "1", "192.0.2.1")
+		}
+	}
+}
+
 func (s *Subsystem) tick(ctx context.Context, cfg *config.Config) {
 	if cfg == nil {
 		return
