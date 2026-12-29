@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/netos-router/netos/internal/config"
 )
 
 // Юнит IPsec L2TP-канала похож по имени на юнит аплинка, но принадлежит
@@ -20,11 +22,16 @@ func TestCleanupL2TPKeepsChannelIPsec(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, id := range []string{"ipsec-chat", "ipsec-ch7"} {
+		if err := os.WriteFile(filepath.Join(systemdUnitDir, l2tpUnitName(id)), []byte(l2tpUnit(config.WAN{ID: id})), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r := &wanApplyMatrixRunner{active: map[string]bool{"netos-l2tp-ipsec-ch6.service": true}}
 	if err := NewWAN(r).cleanupL2TP(context.Background(), map[string]bool{"main": true}); err != nil {
 		t.Fatal(err)
 	}
-	for unit, want := range map[string]bool{"netos-l2tp-ipsec-ch6.service": true, "netos-l2tp-main.service": true, "netos-l2tp-old.service": false} {
+	for unit, want := range map[string]bool{"netos-l2tp-ipsec-ch6.service": true, "netos-l2tp-main.service": true, "netos-l2tp-old.service": false, "netos-l2tp-ipsec-chat.service": false, "netos-l2tp-ipsec-ch7.service": false} {
 		if _, err := os.Stat(filepath.Join(systemdUnitDir, unit)); (err == nil) != want {
 			t.Errorf("%s: остался=%v, ожидалось %v", unit, err == nil, want)
 		}

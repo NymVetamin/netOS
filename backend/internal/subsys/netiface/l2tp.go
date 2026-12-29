@@ -556,9 +556,15 @@ func (s *WAN) cleanupL2TP(ctx context.Context, wanted map[string]bool) error {
 	for _, unitPath := range units {
 		base := filepath.Base(unitPath)
 		id := strings.TrimSuffix(strings.TrimPrefix(base, "netos-l2tp-"), ".service")
-		// netos-l2tp-ipsec-ch<N> — защита VPN-канала, её ведёт подсистема channels.
-		if wanted[id] || strings.HasPrefix(id, "ipsec-ch") {
+		if wanted[id] {
 			continue
+		}
+		// netos-l2tp-ipsec-ch<N> — защита VPN-канала, её ведёт подсистема channels.
+		// Аплинк с похожим ID отличается тем, что запускает xl2tpd.
+		if strings.HasPrefix(id, "ipsec-ch") {
+			if unit, _ := os.ReadFile(unitPath); !strings.Contains(string(unit), "/usr/sbin/xl2tpd") {
+				continue
+			}
 		}
 		_, stopErr := s.Runner.Run(ctx, "systemctl", "disable", "--now", base)
 		if s.unitActive(ctx, base) {
