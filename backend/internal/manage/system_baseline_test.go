@@ -394,6 +394,22 @@ func TestRestoreServiceBaselineEverySystemdState(t *testing.T) {
 	}
 }
 
+func TestRestoreHostServiceWithoutItsPackage(t *testing.T) {
+	for load, want := range map[string]int{"not-found\n": 0, "loaded\n": 2} {
+		m, _ := testManager()
+		m.Output = func(context.Context, string, ...string) (string, error) { return load, nil }
+		commands := 0
+		m.Run = func(context.Context, command) error { commands++; return nil }
+		b := &systemBaseline{Resolved: serviceBaseline{Enabled: "enabled", Active: "active"}}
+		if err := m.restoreBaselineResolved(context.Background(), b); err != nil {
+			t.Fatal(err)
+		}
+		if commands != want {
+			t.Fatalf("%q: commands=%d want=%d", load, commands, want)
+		}
+	}
+}
+
 func TestRestoreAbsentServiceBaseline(t *testing.T) {
 	probeErr := errors.New("systemd unavailable")
 	stopErr := errors.New("stop denied")

@@ -407,7 +407,8 @@ func (m *Manager) restoreBaselineSysctl(b *systemBaseline) error {
 }
 
 func (m *Manager) restoreBaselineTuned(ctx context.Context, b *systemBaseline) error {
-	return m.restoreServiceBaseline(ctx, "tuned.service", b.Tuned)
+	_, err := m.restoreHostService(ctx, "tuned.service", b.Tuned)
+	return err
 }
 
 func (m *Manager) restoreBaselineHostSettings(ctx context.Context, b *systemBaseline) error {
@@ -437,10 +438,11 @@ func (m *Manager) restoreBaselineHostSettings(ctx context.Context, b *systemBase
 	} else if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("удаление конфигурации timesyncd netOS: %w", err)
 	}
-	if err := m.restoreServiceBaseline(ctx, "systemd-timesyncd.service", b.Timesyncd); err != nil {
+	present, err := m.restoreHostService(ctx, "systemd-timesyncd.service", b.Timesyncd)
+	if err != nil {
 		return fmt.Errorf("восстановление timesyncd: %w", err)
 	}
-	if b.Timesyncd.Active == "active" {
+	if present && b.Timesyncd.Active == "active" {
 		if err := m.run(ctx, "systemctl", "restart", "systemd-timesyncd.service"); err != nil {
 			return fmt.Errorf("перечитывание восстановленной конфигурации timesyncd: %w", err)
 		}
@@ -449,7 +451,22 @@ func (m *Manager) restoreBaselineHostSettings(ctx context.Context, b *systemBase
 }
 
 func (m *Manager) restoreBaselineResolved(ctx context.Context, b *systemBaseline) error {
-	return m.restoreServiceBaseline(ctx, "systemd-resolved.service", b.Resolved)
+	_, err := m.restoreHostService(ctx, "systemd-resolved.service", b.Resolved)
+	return err
+}
+
+// restoreHostService skips a service whose package was removed after netOS was
+// installed: resolvconf replaces systemd-resolved, chrony replaces timesyncd.
+// Failing here would stop uninstall before the original network is returned.
+func (m *Manager) restoreHostService(ctx context.Context, unit string, state serviceBaseline) (present bool, err error) {
+	load, err := m.Output(ctx, "systemctl", "show", "--property=LoadState", "--value", unit)
+	if err == nil && strings.TrimSpace(load) == "not-found" {
+		if state.Enabled != "not-found" {
+			fmt.Fprintf(m.Err, "Предупреждение: %s больше не установлена, её состояние не восстанавливается\n", unit)
+		}
+		return false, nil
+	}
+	return true, m.restoreServiceBaseline(ctx, unit, state)
 }
 
 // The final daemon-reload of uninstall covers these unit file changes, and

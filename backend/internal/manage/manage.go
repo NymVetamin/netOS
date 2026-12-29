@@ -1720,6 +1720,10 @@ func (m *Manager) uninstallRun(ctx context.Context, keepData, takeBackup bool) (
 	if err := m.restoreNetworking(ctx, links, ifupdownMode, savedRoutes, baseline, needDefault, uplink); err != nil {
 		return err
 	}
+	// Только теперь известны DNS-серверы, полученные возвращённой сетью.
+	if err := services.RecoverResolverWithoutResolved(m.Root); err != nil {
+		fmt.Fprintf(m.Err, "Предупреждение: резолвер системы не восстановлен: %v\n", err)
+	}
 	if baseline != nil {
 		if err := m.restoreBaselineFirewall(ctx, baseline); err != nil {
 			_ = m.run(ctx, "systemctl", "start", "netosd")

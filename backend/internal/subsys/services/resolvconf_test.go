@@ -454,3 +454,52 @@ func TestRestoreSystemResolverWithoutStateRejectsMissingSystemDNS(t *testing.T) 
 		t.Fatalf("файл изменён без достоверного DNS: %q", content)
 	}
 }
+
+func TestRecoverResolverWithoutResolved(t *testing.T) {
+	const binary, state = "usr/lib/systemd/systemd-resolved", "run/systemd/netif/state"
+	for _, tt := range []struct {
+		name, target string
+		files        map[string]string
+		want         string // пусто — ссылка остаётся
+		wantErr      bool
+	}{
+		{"removed", "../run/systemd/resolve/stub-resolv.conf", map[string]string{state: "DNS=192.0.2.53 192.0.2.54\n"}, "nameserver 192.0.2.53\nnameserver 192.0.2.54\n", false},
+		{"installed", "../run/systemd/resolve/stub-resolv.conf", map[string]string{binary: "", state: "DNS=192.0.2.53\n"}, "", false},
+		{"foreign link", "/run/NetworkManager/resolv.conf", map[string]string{state: "DNS=192.0.2.53\n"}, "", false},
+		{"no servers", "/run/systemd/resolve/resolv.conf", nil, "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, content := range tt.files {
+				path := filepath.Join(root, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			resolv := filepath.Join(root, "etc/resolv.conf")
+			if err := os.MkdirAll(filepath.Dir(resolv), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tt.target, resolv); err != nil {
+				t.Skipf("symlink: %v", err)
+			}
+			if err := RecoverResolverWithoutResolved(root); (err != nil) != tt.wantErr {
+				t.Fatalf("err=%v", err)
+			}
+			_, linkErr := os.Readlink(resolv)
+			if tt.want == "" {
+				if linkErr != nil {
+					t.Fatal("ссылка заменена")
+				}
+				return
+			}
+			content, err := os.ReadFile(resolv)
+			if err != nil || linkErr == nil || !strings.Contains(string(content), tt.want) {
+				t.Fatalf("resolv.conf=%q err=%v", content, err)
+			}
+		})
+	}
+}

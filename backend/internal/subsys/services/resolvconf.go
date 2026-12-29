@@ -364,7 +364,27 @@ func recoverSystemResolverWithoutState(at func(string) string) error {
 	if !strings.HasPrefix(string(current), netOSResolvMark) {
 		return nil
 	}
+	return writeSystemDNS(at)
+}
 
+// RecoverResolverWithoutResolved заменяет ссылку на файлы systemd-resolved,
+// когда сам пакет уже удалён: /run очистится при перезагрузке, и машина
+// осталась бы без DNS. Вызывается после возврата сети системе — её менеджер
+// к этому времени снова знает DNS-серверы.
+func RecoverResolverWithoutResolved(root string) error {
+	at := func(p string) string { return filepath.Join(root, p) }
+	target, err := os.Readlink(at(resolvConfPath))
+	if err != nil || !strings.Contains(filepath.ToSlash(target), "run/systemd/resolve/") {
+		return nil
+	}
+	if _, err := os.Stat(at("/usr/lib/systemd/systemd-resolved")); !os.IsNotExist(err) {
+		return err
+	}
+	return writeSystemDNS(at)
+}
+
+func writeSystemDNS(at func(string) string) error {
+	path := at(resolvConfPath)
 	for _, candidate := range []string{
 		"/run/systemd/resolve/resolv.conf",
 		"/run/NetworkManager/no-stub-resolv.conf",
@@ -387,6 +407,8 @@ func recoverSystemResolverWithoutState(at func(string) string) error {
 	if err != nil {
 		return err
 	}
+	// Серверы, заданные в .network статически, есть только в общем состоянии.
+	leases = append(leases, at("/run/systemd/netif/state"))
 	var servers []string
 	seen := map[string]bool{}
 	for _, lease := range leases {
