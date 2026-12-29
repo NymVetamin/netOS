@@ -635,7 +635,7 @@ type subsystemRegistry interface {
 
 func registerSubsystems(engine subsystemRegistry, runner system.Runner, logger apply.Logger, multiWAN *multiwan.Controller, channelMonitor *channels.Subsystem, ddnsController *ddns.Controller, options ...daemonServices) error {
 	svc := services.NewManager(runner)
-	svc.Logger = logger
+	svc.Logger, svc.Resolv.Logger = logger, logger
 	componentSubsystem := components.New(runner, logger)
 	if len(options) > 0 && options[0].Components != nil {
 		componentSubsystem = options[0].Components

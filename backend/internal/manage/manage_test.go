@@ -743,10 +743,14 @@ func TestUninstallGivesResolvConfBackToSystem(t *testing.T) {
 
 	resolv := filepath.Join(m.Root, "etc/resolv.conf")
 	state := filepath.Join(m.Root, "var/lib/netos/resolv-conf.state")
-	for _, dir := range []string{filepath.Dir(resolv), filepath.Dir(state)} {
+	resolved := filepath.Join(m.Root, "usr/lib/systemd/systemd-resolved")
+	for _, dir := range []string{filepath.Dir(resolv), filepath.Dir(state), filepath.Dir(resolved)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(resolved, nil, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(resolv, []byte("nameserver 127.0.0.1\n"), 0o644); err != nil {
 		t.Fatal(err)

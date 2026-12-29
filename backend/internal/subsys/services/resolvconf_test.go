@@ -99,9 +99,23 @@ func resolvFixture(t *testing.T, r *resolvRunner) (*SystemResolver, string) {
 	if err := os.Symlink("../run/systemd/resolve/stub-resolv.conf", filepath.Join(root, "etc/resolv.conf")); err != nil {
 		t.Skipf("симлинки в этой среде недоступны: %v", err)
 	}
+	installResolved(t, root)
 	u := NewSystemResolver(r)
 	u.Root = root
 	return u, root
+}
+
+const resolvedBinary = "usr/lib/systemd/systemd-resolved"
+
+func installResolved(t *testing.T, root string) {
+	t.Helper()
+	path := filepath.Join(root, resolvedBinary)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func resolvConfig() *config.Config {
@@ -209,6 +223,43 @@ func TestSystemResolverGivesResolvConfBack(t *testing.T) {
 	}
 }
 
+// resolvconf replaces systemd-resolved: DNS must still be possible to disable,
+// with or without DNS servers known to the system.
+func TestSystemResolverReleaseWithoutResolvedPackage(t *testing.T) {
+	for _, servers := range []string{"", "DNS=192.0.2.53\n"} {
+		r := &resolvRunner{active: true, enabled: true}
+		u, root := resolvFixture(t, r)
+		if err := u.Apply(context.Background(), resolvConfig()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(root, resolvedBinary)); err != nil {
+			t.Fatal(err)
+		}
+		r.failEnable = true
+		netif := filepath.Join(root, "run/systemd/netif/state")
+		if err := os.MkdirAll(filepath.Dir(netif), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(netif, []byte(servers), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		off := resolvConfig()
+		off.DNS.Enabled = false
+		for range 2 {
+			if err := u.Apply(context.Background(), off); err != nil {
+				t.Fatal(err)
+			}
+			if err := u.Health(context.Background(), off); err != nil {
+				t.Fatal(err)
+			}
+		}
+		content, err := os.ReadFile(filepath.Join(root, "etc/resolv.conf"))
+		if servers != "" && !strings.Contains(string(content), "nameserver 192.0.2.53\n") {
+			t.Fatalf("resolv.conf=%q err=%v", content, err)
+		}
+	}
+}
+
 func TestSystemResolverReleaseFailureKeepsRetryState(t *testing.T) {
 	r := &resolvRunner{active: true, enabled: true}
 	u, root := resolvFixture(t, r)
@@ -246,6 +297,7 @@ func TestReleaseRestoresActivationSeparatelyFromEnablement(t *testing.T) {
 			r := &resolvRunner{active: tc.active, enabled: tc.enabled, enableMode: tc.mode}
 			u := NewSystemResolver(r)
 			u.Root = t.TempDir()
+			installResolved(t, u.Root)
 			for range 2 {
 				if err := u.Apply(ctx, resolvConfig()); err != nil {
 					t.Fatal(err)
@@ -276,6 +328,7 @@ func TestReleaseLegacyResolverState(t *testing.T) {
 		r := &resolvRunner{}
 		u := NewSystemResolver(r)
 		u.Root = t.TempDir()
+		installResolved(t, u.Root)
 		state := u.path(resolvStatePath)
 		if err := os.MkdirAll(filepath.Dir(state), 0700); err != nil {
 			t.Fatal(err)
@@ -400,7 +453,7 @@ func TestRestoreSystemResolverWithoutStateUsesNetworkdLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "# Восстановлено при удалении netOS из DNS, полученных системой.\n" +
+	want := "# Восстановлено netOS из DNS, полученных системой.\n" +
 		"nameserver 1.1.1.1\n" +
 		"nameserver 2001:4860:4860::8888\n" +
 		"options edns0\n"
@@ -456,7 +509,7 @@ func TestRestoreSystemResolverWithoutStateRejectsMissingSystemDNS(t *testing.T) 
 }
 
 func TestRecoverResolverWithoutResolved(t *testing.T) {
-	const binary, state = "usr/lib/systemd/systemd-resolved", "run/systemd/netif/state"
+	const binary, state = resolvedBinary, "run/systemd/netif/state"
 	for _, tt := range []struct {
 		name, target string
 		files        map[string]string

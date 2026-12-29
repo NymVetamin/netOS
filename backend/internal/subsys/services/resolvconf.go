@@ -28,6 +28,7 @@ import (
 type SystemResolver struct {
 	Runner  system.Runner
 	Systemd *system.Systemd
+	Logger  interface{ Infof(string, ...any) }
 	// Root подставляется в тестах, чтобы не трогать /etc настоящей машины.
 	Root string
 }
@@ -203,6 +204,11 @@ func (u *SystemResolver) capture(ctx context.Context) error {
 func (u *SystemResolver) Release(ctx context.Context) error {
 	_, err := restoreSystemResolverFiles(u.Root, func(state resolvState) error {
 		if !state.ResolvedEnabled {
+			// The administrator's change must not fail because the system has
+			// no DNS of its own: with systemd-resolved it would have none either.
+			if err := RecoverResolverWithoutResolved(u.Root); err != nil && u.Logger != nil {
+				u.Logger.Infof("Предупреждение: резолвер системы не восстановлен: %v", err)
+			}
 			return nil
 		}
 		args := []string{"enable"}
@@ -311,6 +317,16 @@ func restoreSystemResolverFiles(root string, restoreService func(resolvState) er
 		return false, err
 	}
 
+	// The package may have been removed after the capture: resolvconf replaces
+	// it. There is no service to return then.
+	missing, err := resolvedMissing(at)
+	if err != nil {
+		return false, err
+	}
+	if missing {
+		state.ResolvedEnabled = false
+	}
+
 	path := at(resolvConfPath)
 	switch state.Kind {
 	case "symlink":
@@ -369,18 +385,26 @@ func recoverSystemResolverWithoutState(at func(string) string) error {
 
 // RecoverResolverWithoutResolved заменяет ссылку на файлы systemd-resolved,
 // когда сам пакет уже удалён: /run очистится при перезагрузке, и машина
-// осталась бы без DNS. Вызывается после возврата сети системе — её менеджер
-// к этому времени снова знает DNS-серверы.
+// осталась бы без DNS. При удалении netOS вызывается после возврата сети
+// системе — её менеджер к этому времени снова знает DNS-серверы.
 func RecoverResolverWithoutResolved(root string) error {
 	at := func(p string) string { return filepath.Join(root, p) }
 	target, err := os.Readlink(at(resolvConfPath))
 	if err != nil || !strings.Contains(filepath.ToSlash(target), "run/systemd/resolve/") {
 		return nil
 	}
-	if _, err := os.Stat(at("/usr/lib/systemd/systemd-resolved")); !os.IsNotExist(err) {
+	if missing, err := resolvedMissing(at); err != nil || !missing {
 		return err
 	}
 	return writeSystemDNS(at)
+}
+
+func resolvedMissing(at func(string) string) (bool, error) {
+	_, err := os.Stat(at("/usr/lib/systemd/systemd-resolved"))
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	return false, err
 }
 
 func writeSystemDNS(at func(string) string) error {
@@ -437,7 +461,7 @@ func writeSystemDNS(at func(string) string) error {
 	}
 
 	var restored strings.Builder
-	restored.WriteString("# Восстановлено при удалении netOS из DNS, полученных системой.\n")
+	restored.WriteString("# Восстановлено netOS из DNS, полученных системой.\n")
 	for _, server := range servers {
 		fmt.Fprintf(&restored, "nameserver %s\n", server)
 	}

@@ -768,6 +768,7 @@ func (m *Manager) reset(ctx context.Context, yes, withBackup, noBackup bool) err
 	} else if resolvedWanted {
 		m.quiet(ctx, "systemctl", "enable", "--now", "systemd-resolved.service")
 	}
+	m.recoverResolver()
 	if len(uplink.route) != 0 {
 		if err := m.protectManagementUplink(ctx, uplink); err != nil {
 			return m.recoverReset(fmt.Errorf("сохранение аплинка перед сбросом: %w", err))
@@ -1721,9 +1722,7 @@ func (m *Manager) uninstallRun(ctx context.Context, keepData, takeBackup bool) (
 		return err
 	}
 	// Только теперь известны DNS-серверы, полученные возвращённой сетью.
-	if err := services.RecoverResolverWithoutResolved(m.Root); err != nil {
-		fmt.Fprintf(m.Err, "Предупреждение: резолвер системы не восстановлен: %v\n", err)
-	}
+	m.recoverResolver()
 	if baseline != nil {
 		if err := m.restoreBaselineFirewall(ctx, baseline); err != nil {
 			_ = m.run(ctx, "systemctl", "start", "netosd")

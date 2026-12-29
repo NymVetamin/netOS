@@ -16,5 +16,14 @@ func (m *Manager) prepareRestoreResolver(ctx context.Context) error {
 			return fmt.Errorf("запуск системного DNS перед restore: %w", err)
 		}
 	}
+	m.recoverResolver()
 	return nil
+}
+
+// recoverResolver only warns: a system without its own DNS servers is no
+// reason to stop the operation.
+func (m *Manager) recoverResolver() {
+	if err := services.RecoverResolverWithoutResolved(m.Root); err != nil {
+		fmt.Fprintf(m.Err, "Предупреждение: резолвер системы не восстановлен: %v\n", err)
+	}
 }
