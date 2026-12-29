@@ -62,11 +62,11 @@ secrets {
 charon {
   port = 0
   port_nat_t = 0
+  install_routes = no
   load_modular = yes
   plugins {
     include /etc/strongswan.d/charon/*.conf
     vici { socket = unix:///run/netos-l2tp-ipsec-ch2/charon.vici }
-    kernel-netlink { install_routes = no }
   }
 }
 include /etc/strongswan.d/*.conf

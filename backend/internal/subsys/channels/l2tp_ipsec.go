@@ -81,15 +81,18 @@ secrets {
 }
 `, ch.Index, c.Server, ch.Index, 70000+ch.Index, 20000+ch.Index, base64.StdEncoding.EncodeToString([]byte(c.PresharedKey))))
 }
+// install_routes belongs to the charon section. Without it strongSwan compares
+// routes of every table itself and may take the address of another channel; with
+// it the kernel answers which address reaches the server.
 func renderL2TPIPsecDaemon(ch config.Channel) []byte {
 	return []byte(fmt.Sprintf(`charon {
   port = 0
   port_nat_t = 0
+  install_routes = no
   load_modular = yes
   plugins {
     include /etc/strongswan.d/charon/*.conf
     vici { socket = %s }
-    kernel-netlink { install_routes = no }
   }
 }
 include /etc/strongswan.d/*.conf

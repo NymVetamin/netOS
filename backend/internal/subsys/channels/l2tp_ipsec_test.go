@@ -30,6 +30,11 @@ func TestL2TPIPsecTransportAndPlaintextGuards(t *testing.T) {
 	if strings.Index(unit, "-guard.sh") > strings.Index(unit, "--initiate") {
 		t.Fatal("guard after initiate")
 	}
+	// strongSwan reads install_routes only directly inside charon.
+	charon, _, _ := strings.Cut(string(renderL2TPIPsecDaemon(ch)), "plugins {")
+	if !strings.Contains(charon, "\n  install_routes = no\n") {
+		t.Fatal("charon picks the address from other channels' tables", charon)
+	}
 	guard := string(renderL2TPIPsecGuard(ch))
 	for _, want := range []string{"--sport 20007 -m policy --dir out --pol none -j DROP", "--dport 20007 -m policy --dir in --pol none -j DROP", "-C OUTPUT", "-I OUTPUT 1"} {
 		if !strings.Contains(guard, want) {
