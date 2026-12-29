@@ -12,7 +12,14 @@ import (
 
 func TestRememberL2TPServerKeepsLastKnownAddress(t *testing.T) {
 	s := &Subsystem{StateDir: t.TempDir()}
-	ch := config.Channel{Index: 6}
+	server := func(name string) config.Channel {
+		return config.Channel{Index: 6, Type: "l2tp", Config: map[string]any{"server": name}}
+	}
+	ch := server("vpn.example.net")
+	conf, _, _ := s.l2tpPaths(ch)
+	if err := os.WriteFile(conf, []byte(renderL2TPConf(ch, config.L2TPChannelConfig{Server: "vpn.example.net"}, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if got := s.L2TPServerAddresses(ch); len(got) != 0 {
 		t.Fatalf("без файла: %v", got)
 	}
@@ -26,6 +33,13 @@ func TestRememberL2TPServerKeepsLastKnownAddress(t *testing.T) {
 	}
 	if got := s.L2TPServerAddresses(ch); !slices.Equal(got, []string{"192.0.2.7"}) {
 		t.Fatalf("%v", got)
+	}
+	// Черновик с другим сервером не получает адрес прежнего.
+	if got := s.L2TPServerAddresses(server("203.0.113.5")); !slices.Equal(got, []string{"203.0.113.5"}) {
+		t.Fatalf("другой адрес: %v", got)
+	}
+	if got := s.L2TPServerAddresses(server("example.net")); len(got) != 0 {
+		t.Fatalf("другое имя: %v", got)
 	}
 }
 

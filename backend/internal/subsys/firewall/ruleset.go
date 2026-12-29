@@ -65,7 +65,7 @@ func Build(cfg *config.Config) (*Ruleset, error) { return build(cfg, nil, nil) }
 // build дополняет правила известными адресами серверов L2TP, аплинков по
 // интерфейсам и VPN-каналов: в конфигурации сервер может быть задан именем, а загрузка правил
 // не должна зависеть от DNS.
-func build(cfg *config.Config, lns map[string][]string, channelServers func(config.Channel) []string) (*Ruleset, error) {
+func build(cfg *config.Config, lns func(config.WAN, string) []string, channelServers func(config.Channel) []string) (*Ruleset, error) {
 	zones := buildZoneMap(cfg)
 
 	b := builder{localDNS: cfg.UsesLocalDNSPort(), lns: lns, channelServers: channelServers}
@@ -196,7 +196,7 @@ type builder struct {
 	internetBlock  bool
 	portChains     int
 	xrayServers    []xrayServer // the nat table translates to them
-	lns            map[string][]string
+	lns            func(config.WAN, string) []string
 	channelServers func(config.Channel) []string
 	sets           map[string][]string // entries by set, only with xrayServers
 }
@@ -574,11 +574,11 @@ func (b *builder) vpnServerAccept(cfg *config.Config, chain string) {
 // этого входящие терялись бы до первого исходящего пакета роутера.
 func (b *builder) l2tpClientAccept(cfg *config.Config) {
 	for _, w := range cfg.WANs {
-		if !w.Enabled || w.Proto != "l2tp" {
+		if !w.Enabled || w.Proto != "l2tp" || b.lns == nil {
 			continue
 		}
 		iface := cfg.InterfaceName(w.Interface)
-		for _, address := range b.lns[iface] {
+		for _, address := range b.lns(w, iface) {
 			b.line("-A INPUT -i %s -s %s -p udp --dport 1701 -m comment --comment %q -j ACCEPT", iface, address, truncate("L2TP-аплинк «"+w.Name+"»", 240))
 		}
 	}

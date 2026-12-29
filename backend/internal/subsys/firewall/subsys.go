@@ -26,10 +26,9 @@ type Subsystem struct {
 	// nft, смешивать бэкенды нельзя, и выбор остаётся за администратором.
 	Legacy             bool
 	MultiWANClassifier func(*config.Config) string
-	// LNSAddresses возвращает адреса концентраторов L2TP по интерфейсам,
-	// сохранённые подсистемой wan.
-	LNSAddresses func() map[string][]string
-	// L2TPChannelServers возвращает сохранённые адреса сервера L2TP-канала.
+	// LNSAddresses возвращает адреса концентратора L2TP-аплинка на интерфейсе.
+	LNSAddresses func(w config.WAN, iface string) []string
+	// L2TPChannelServers возвращает адреса сервера L2TP-канала.
 	L2TPChannelServers func(config.Channel) []string
 }
 
@@ -42,11 +41,7 @@ func (s *Subsystem) Name() string { return "firewall" }
 // Build собирает те же правила, что загружает Apply, — вместе с сохранёнными
 // адресами серверов L2TP.
 func (s *Subsystem) Build(cfg *config.Config) (*Ruleset, error) {
-	var lns map[string][]string
-	if s.LNSAddresses != nil {
-		lns = s.LNSAddresses()
-	}
-	return build(cfg, lns, s.L2TPChannelServers)
+	return build(cfg, s.LNSAddresses, s.L2TPChannelServers)
 }
 
 func (s *Subsystem) restoreCmd() string {

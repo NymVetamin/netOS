@@ -12,8 +12,8 @@ func TestL2TPUplinkAcceptsOnlyItsServer(t *testing.T) {
 	c.Interfaces = []config.Interface{{ID: "wan", Name: "eth4", Enabled: true}, {ID: "lan", Name: "eth1", Enabled: true}}
 	c.WANs = []config.WAN{{ID: "w4", Name: "L2TP", Interface: "wan", Enabled: true, Proto: "l2tp", Server: "lns.example.net"}}
 	c.Firewall.Rules = append(c.Firewall.Rules, config.FirewallRule{ID: "deny", Name: "deny-lns", Enabled: true, Zone: "global", Flow: "in", Protocol: "udp", DstPort: "1701", Action: "drop"})
-	s := &Subsystem{LNSAddresses: func() map[string][]string {
-		return map[string][]string{"eth4": {"192.0.2.1/32", "192.0.2.2/32"}, "eth1": {"192.0.2.9/32"}}
+	s := &Subsystem{LNSAddresses: func(_ config.WAN, iface string) []string {
+		return map[string][]string{"eth4": {"192.0.2.1/32", "192.0.2.2/32"}, "eth1": {"192.0.2.9/32"}}[iface]
 	}}
 	accepts := func() (out []string, text string) {
 		rs, err := s.Build(c)

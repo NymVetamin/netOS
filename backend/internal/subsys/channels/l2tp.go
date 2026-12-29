@@ -49,8 +49,20 @@ func (s *Subsystem) rememberL2TPServer(ctx context.Context, ch config.Channel, s
 	return writeFileIfChanged(s.l2tpServerPath(ch), []byte(strings.Join(slices.Compact(lines), "\n")+"\n"), 0o600)
 }
 
-// L2TPServerAddresses возвращает сохранённые адреса сервера канала.
+// L2TPServerAddresses возвращает адреса сервера канала: IP из настройки или
+// сохранённые для этого имени. У другого имени в черновике адреса ещё нет.
 func (s *Subsystem) L2TPServerAddresses(ch config.Channel) []string {
+	l2tp, err := ch.L2TPConfig()
+	if err != nil {
+		return nil
+	}
+	if ip := net.ParseIP(l2tp.Server).To4(); ip != nil {
+		return []string{ip.String()}
+	}
+	confPath, _, _ := s.l2tpPaths(ch)
+	if conf, _ := os.ReadFile(confPath); !strings.Contains(string(conf), "\nlns = "+l2tp.Server+"\n") {
+		return nil
+	}
 	data, _ := os.ReadFile(s.l2tpServerPath(ch))
 	return strings.Fields(string(data))
 }

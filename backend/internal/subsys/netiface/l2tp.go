@@ -353,18 +353,25 @@ func (s *WAN) readOwnedLNSRoutes() ([]ownedLNSRoute, error) {
 	return items, nil
 }
 
-// LNSAddresses возвращает известные адреса концентраторов по интерфейсам.
+// LNSAddresses возвращает адреса концентратора аплинка: IP из настройки или
+// сохранённые для этого имени. У другого имени в черновике адреса ещё нет.
 // Ошибку чтения списка сообщает сама подсистема wan.
-func (s *WAN) LNSAddresses() map[string][]string {
+func (s *WAN) LNSAddresses(w config.WAN, iface string) []string {
+	if ip := net.ParseIP(w.Server).To4(); ip != nil {
+		return []string{ip.String() + "/32"}
+	}
+	if conf, _ := os.ReadFile(l2tpConfPath(w.ID)); !strings.Contains(string(conf), "\nlns = "+w.Server+"\n") {
+		return nil
+	}
 	items, _ := s.readOwnedLNSRoutes()
-	out := make(map[string][]string, len(items))
+	var out []string
 	for _, item := range items {
-		// Смена шлюза на миг оставляет две записи одного адреса.
-		if !slices.Contains(out[item.Interface], item.Destination) {
-			out[item.Interface] = append(out[item.Interface], item.Destination)
+		if item.Interface == iface {
+			out = append(out, item.Destination)
 		}
 	}
-	return out
+	// Смена шлюза на миг оставляет две записи одного адреса; список упорядочен.
+	return slices.Compact(out)
 }
 
 func (s *WAN) writeOwnedLNSRoutes(items []ownedLNSRoute) error {
