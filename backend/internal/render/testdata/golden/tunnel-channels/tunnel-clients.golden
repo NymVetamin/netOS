@@ -115,6 +115,7 @@ charon {
   port = 0
   port_nat_t = 0
   install_virtual_ip_on = xfrm-ch3
+  install_routes = no
   load_modular = yes
   plugins {
     include /etc/strongswan.d/charon/*.conf
@@ -122,7 +123,6 @@ charon {
       socket = unix:///run/netos-ikev2-ch3/charon.vici
     }
     kernel-netlink {
-      install_routes = no
       install_routes_xfrmi = no
     }
     resolve {

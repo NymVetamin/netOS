@@ -75,11 +75,13 @@ secrets {
 		ch.Index, ikev2XFRMID(ch), ikev2XFRMID(ch), ch.Index, ike.Username, password))
 }
 
+// install_routes is read only directly inside charon, see renderL2TPIPsecDaemon.
 func renderIKEv2ClientDaemon(ch config.Channel) []byte {
 	return []byte(fmt.Sprintf(`charon {
   port = 0
   port_nat_t = 0
   install_virtual_ip_on = %s
+  install_routes = no
   load_modular = yes
   plugins {
     include /etc/strongswan.d/charon/*.conf
@@ -87,7 +89,6 @@ func renderIKEv2ClientDaemon(ch config.Channel) []byte {
       socket = %s
     }
     kernel-netlink {
-      install_routes = no
       install_routes_xfrmi = no
     }
     resolve {

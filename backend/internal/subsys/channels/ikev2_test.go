@@ -166,7 +166,7 @@ func TestIKEv2ClientRendersIsolatedXFRMAndEAP(t *testing.T) {
 		t.Fatal("plaintext EAP password in strongSwan config")
 	}
 	daemon := string(renderIKEv2ClientDaemon(ch))
-	if !strings.Contains(daemon, "port = 0") || !strings.Contains(daemon, "install_virtual_ip_on = xfrm-ch3") || !strings.Contains(daemon, "install_routes = no") {
+	if !strings.Contains(daemon, "port = 0") || !strings.Contains(daemon, "install_virtual_ip_on = xfrm-ch3") || !strings.Contains(strings.Split(daemon, "plugins {")[0], "\n  install_routes = no\n") {
 		t.Fatal("daemon isolation or route ownership missing")
 	}
 	unit := string(renderIKEv2ClientUnit(ch, ikev2ClientPaths{}))
