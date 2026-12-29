@@ -176,6 +176,34 @@ func TestStartupContinuesPastFailedSubsystemAndRetriesOnlyIt(t *testing.T) {
 	}
 }
 
+func TestRetryReloadsFirewallWithAddressesSavedByRetriedSubsystem(t *testing.T) {
+	broken, saved, installed, loads := errors.New("запись адреса"), "", "", 0
+	e := NewEngine(testLogger{}, false)
+	for _, s := range []Subsystem{
+		flexibleSubsystem{name: "channels", apply: func(context.Context, *config.Config) error {
+			if broken == nil {
+				saved = "192.0.2.7"
+			}
+			return broken
+		}},
+		flexibleSubsystem{name: "firewall", apply: func(context.Context, *config.Config) error { installed = saved; loads++; return nil }},
+	} {
+		if err := e.Register(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if degraded, err := e.ApplyStartup(context.Background(), twoUplinks()); err != nil || degraded == nil {
+		t.Fatalf("degraded=%v err=%v", degraded, err)
+	}
+	broken = nil
+	if attempted, unfinished := e.convergeOnce(context.Background(), true); !attempted || unfinished || installed != saved || saved == "" {
+		t.Fatalf("attempted=%v unfinished=%v saved=%q installed=%q", attempted, unfinished, saved, installed)
+	}
+	if e.convergeOnce(context.Background(), true); loads != 2 {
+		t.Fatalf("firewall загружен %d раз", loads)
+	}
+}
+
 func TestStartupWithoutFirewallIsFatal(t *testing.T) {
 	e := NewEngine(testLogger{}, false)
 	if err := e.Register(flexibleSubsystem{name: "firewall", apply: func(context.Context, *config.Config) error { return errors.New("нет правил") }}); err != nil {
