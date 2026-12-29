@@ -458,6 +458,11 @@ func (s *Subsystem) terminateRevokedIKEv2(ctx context.Context, servers []config.
 		return fmt.Errorf("чтение установленных соединений IKEv2: %w", err)
 	}
 	for _, sa := range parseIKEv2SAs(list) {
+		// A client still logging in has no user name yet. It is no revoked user:
+		// revocation restarts both services above, so it logs in anew.
+		if sa.state == "CONNECTING" {
+			continue
+		}
 		if sa.version == "1" || sa.uniqueID == "" || allowed[sa.identity] {
 			continue
 		}
@@ -477,6 +482,7 @@ type ikev2SA struct {
 	uniqueID string
 	identity string
 	version  string
+	state    string
 }
 
 // parseIKEv2SAs достаёт из машинного вывода swanctl номер соединения и то, под
@@ -514,6 +520,8 @@ func parseIKEv2SAs(raw string) []ikev2SA {
 		switch key {
 		case "version":
 			current.version = value
+		case "state":
+			current.state = value
 		case "uniqueid":
 			current.uniqueID = value
 		case "remote-eap-id", "remote-xauth-id", "remote-id":
