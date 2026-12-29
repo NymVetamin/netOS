@@ -2,6 +2,8 @@ package channels
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -24,5 +26,32 @@ func TestRememberL2TPServerKeepsLastKnownAddress(t *testing.T) {
 	}
 	if got := s.L2TPServerAddresses(ch); !slices.Equal(got, []string{"192.0.2.7"}) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// Откат канала возвращает и адрес сервера: имя в этот момент может не
+// разрешаться, а без адреса firewall не впустит пакеты туннеля.
+func TestRestoredL2TPChannelKeepsServerAddress(t *testing.T) {
+	s, _ := newTestSubsystem(t)
+	ctx, ch := context.Background(), config.Channel{Index: 6, Type: "l2tp"}
+	if err := os.MkdirAll(filepath.Join(s.SysClassNet, InterfaceName(ch)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rememberL2TPServer(ctx, ch, "192.0.2.7"); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := s.captureRemovedChannel(ctx, ownedChannel{Name: InterfaceName(ch), Index: 6, Type: "l2tp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cleanupL2TP(ctx, ch)
+	if data, err := os.ReadFile(s.l2tpServerPath(ch)); !os.IsNotExist(err) {
+		t.Fatalf("адрес остался после удаления: %q %v", data, err)
+	}
+	if err := s.restoreRemovedChannels([]removedChannelSnapshot{removed}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(s.l2tpServerPath(ch)); string(data) != "192.0.2.7\n" {
+		t.Fatalf("после восстановления: %q", data)
 	}
 }

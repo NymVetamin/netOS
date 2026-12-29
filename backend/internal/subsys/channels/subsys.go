@@ -104,7 +104,7 @@ func (s *Subsystem) captureRemovedChannel(ctx context.Context, owned ownedChanne
 	case "l2tp":
 		conf, ppp, unit := s.l2tpPaths(config.Channel{Index: owned.Index})
 		ic, id, iu := s.l2tpIPsecPaths(config.Channel{Index: owned.Index})
-		paths = []string{conf, ppp, unit, ic, id, iu, s.l2tpIPsecGuardPath(config.Channel{Index: owned.Index})}
+		paths = []string{conf, ppp, unit, ic, id, iu, s.l2tpIPsecGuardPath(config.Channel{Index: owned.Index}), s.l2tpServerPath(config.Channel{Index: owned.Index})}
 	case "ikev2":
 		p := s.ikev2Paths(config.Channel{Index: owned.Index})
 		paths = []string{p.conf, p.daemon, p.ca, p.unit, filepath.Join(p.root, "dns-update")}

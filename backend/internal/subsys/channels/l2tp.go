@@ -103,7 +103,7 @@ func (s *Subsystem) applyL2TP(ctx context.Context, ch config.Channel, wasOwned, 
 	ipsecConf, ipsecDaemon, ipsecUnit := s.l2tpIPsecPaths(ch)
 	oldUnit, _ := os.ReadFile(unitPath)
 	wasSecure := strings.Contains(string(oldUnit), l2tpIPsecName(ch)+".service")
-	snapshots, err := captureChannelFiles(confPath, pppPath, unitPath, ipsecConf, ipsecDaemon, ipsecUnit, s.l2tpIPsecGuardPath(ch))
+	snapshots, err := captureChannelFiles(confPath, pppPath, unitPath, ipsecConf, ipsecDaemon, ipsecUnit, s.l2tpIPsecGuardPath(ch), s.l2tpServerPath(ch))
 	if err != nil {
 		return false, err
 	}
