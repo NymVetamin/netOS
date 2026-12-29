@@ -517,6 +517,7 @@ func (s *Subsystem) Apply(ctx context.Context, cfg *config.Config) (retErr error
 		return rollbackRemoved(err)
 	}
 	s.states = map[string]*channelState{}
+	clear(s.ipsecCheck)
 	s.pausedUntil = time.Now().Add(15 * time.Second)
 	if err := errors.Join(failures...); err != nil {
 		return err

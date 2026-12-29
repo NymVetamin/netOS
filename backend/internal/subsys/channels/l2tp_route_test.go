@@ -87,4 +87,9 @@ func TestTickChecksL2TPRouteOnlyWhileDisconnected(t *testing.T) {
 	if r.calls != 1 {
 		t.Fatalf("команд: %d", r.calls)
 	}
+	// Записи удалённых каналов не копятся.
+	cfg.Channels = nil
+	if err := s.Apply(context.Background(), cfg); err != nil || len(s.ipsecCheck) != 0 {
+		t.Fatalf("осталось записей: %d, %v", len(s.ipsecCheck), err)
+	}
 }
