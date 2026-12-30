@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ func (f netifaceRunnerFunc) Run(ctx context.Context, name string, args ...string
 
 type netifaceServiceRunner struct {
 	active   map[string]bool
+	output   map[string]string
 	commands []string
 }
 
@@ -41,7 +43,7 @@ func (r *netifaceServiceRunner) Run(_ context.Context, name string, args ...stri
 			r.active[unit] = false
 		}
 	}
-	return "", nil
+	return r.output[command], nil
 }
 
 func (r *netifaceServiceRunner) RunInput(ctx context.Context, _ string, name string, args ...string) (string, error) {
@@ -700,7 +702,10 @@ func TestL2TPFakeServiceLifecycleIsIdempotentAndCleans(t *testing.T) {
 	oldUnits, oldConfs := systemdUnitDir, pppoeConfDir
 	systemdUnitDir, pppoeConfDir = filepath.Join(root, "units"), filepath.Join(root, "state")
 	t.Cleanup(func() { systemdUnitDir, pppoeConfDir = oldUnits, oldConfs })
-	runner := &netifaceServiceRunner{active: map[string]bool{}}
+	runner := &netifaceServiceRunner{active: map[string]bool{}, output: map[string]string{
+		"ip -4 -o addr show dev eth-test": "3: eth-test inet 192.0.2.2/24 scope global eth-test\n",
+		"ip -4 rule show":                 "30002:\tfrom 192.0.2.2 lookup 3002\n",
+	}}
 	s := NewWAN(runner)
 	s.OwnedLNSRoutePath = filepath.Join(root, "owned-lns.json")
 	s.lnsRouteWanted = map[string]ownedLNSRoute{}
@@ -713,6 +718,11 @@ func TestL2TPFakeServiceLifecycleIsIdempotentAndCleans(t *testing.T) {
 	unit := l2tpUnitName(w.ID)
 	if !runner.active[unit] {
 		t.Fatal("L2TP unit was not started")
+	}
+	// Правило прежнего аплинка с тем же адресом снимается до запуска туннеля.
+	released := slices.Index(runner.commands, "ip -4 rule del from 192.0.2.2 priority 30002 lookup 3002")
+	if started := slices.Index(runner.commands, "systemctl restart "+unit); released < 0 || released > started {
+		t.Fatalf("правило адреса под туннелем: %v", runner.commands)
 	}
 	runner.commands = nil
 	if err := s.ensureL2TP(context.Background(), w, "eth-test", 40); err != nil {

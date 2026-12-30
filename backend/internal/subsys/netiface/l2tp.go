@@ -16,6 +16,7 @@ import (
 
 	"github.com/netos-router/netos/internal/apply"
 	"github.com/netos-router/netos/internal/config"
+	"github.com/netos-router/netos/internal/subsys/multiwan"
 	"github.com/netos-router/netos/internal/system"
 )
 
@@ -216,6 +217,20 @@ func (s *WAN) ensureL2TP(ctx context.Context, w config.WAN, iface string, underl
 	// секунды и меняет внешний адрес.
 	if !changed && s.unitActive(ctx, unitName) {
 		return nil
+	}
+	// Адрес под туннелем мог остаться от прежнего аплинка вместе с его правилом
+	// Multi-WAN: пакеты до концентратора ушли бы в опустевшую таблицу.
+	addresses, err := addressesOf(ctx, s.Runner, iface)
+	if err != nil {
+		return err
+	}
+	sources := map[string]bool{}
+	for address := range addresses {
+		ip, _, _ := strings.Cut(address, "/")
+		sources[ip] = true
+	}
+	if err := multiwan.ReleaseSources(ctx, s.Runner, sources); err != nil {
+		return fmt.Errorf("правило Multi-WAN адреса под L2TP: %w", err)
 	}
 	if _, err := s.Runner.Run(ctx, "systemctl", "restart", unitName); err != nil {
 		return fmt.Errorf("запуск L2TP до %s: %w", w.Server, err)

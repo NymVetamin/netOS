@@ -1281,6 +1281,31 @@ func (c *Controller) deleteRuleGroup(ctx context.Context, rules, priority string
 	return nil
 }
 
+// ReleaseSources removes the source rules of addresses that no longer belong to
+// an uplink of their own but carry its tunnel. Multi-WAN itself is applied after
+// the tunnel is up, and until then the rule leads to a table where the kernel
+// has left only the blackhole.
+func ReleaseSources(ctx context.Context, r system.Runner, addresses map[string]bool) error {
+	rules, err := r.Run(ctx, "ip", "-4", "rule", "show")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(rules, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 5 || fields[1] != "from" || !addresses[strings.TrimSuffix(fields[2], "/32")] || fields[3] != "lookup" {
+			continue
+		}
+		priority, err := strconv.Atoi(strings.TrimSuffix(fields[0], ":"))
+		if err != nil || priority < priorityBase || priority > priorityBase+999 || fields[4] != fmt.Sprint(tableBase+priority-priorityBase) {
+			continue
+		}
+		if _, err := r.Run(ctx, "ip", "-4", "rule", "del", "from", fields[2], "priority", fmt.Sprint(priority), "lookup", fields[4]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func hasSourceRule(rules, priority, source, table string) bool {
 	for _, line := range strings.Split(rules, "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(line), priority+":") {
