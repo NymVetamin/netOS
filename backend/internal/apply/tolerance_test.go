@@ -204,6 +204,30 @@ func TestRetryReloadsFirewallWithAddressesSavedByRetriedSubsystem(t *testing.T) 
 	}
 }
 
+func TestRetryOfUnrelatedSubsystemLeavesFirewallAlone(t *testing.T) {
+	loads := 0
+	e := NewEngine(testLogger{}, false)
+	for _, s := range []Subsystem{
+		flexibleSubsystem{name: "samba", apply: func(context.Context, *config.Config) error { return errors.New("samba") }},
+		flexibleSubsystem{name: "firewall", apply: func(context.Context, *config.Config) error { loads++; return nil }},
+	} {
+		if err := e.Register(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.ApplyStartup(context.Background(), twoUplinks()); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if attempted, _ := e.convergeOnce(context.Background(), true); !attempted {
+			t.Fatal("нет повтора")
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("firewall загружен %d раз", loads)
+	}
+}
+
 func TestStartupWithoutFirewallIsFatal(t *testing.T) {
 	e := NewEngine(testLogger{}, false)
 	if err := e.Register(flexibleSubsystem{name: "firewall", apply: func(context.Context, *config.Config) error { return errors.New("нет правил") }}); err != nil {

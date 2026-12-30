@@ -362,7 +362,7 @@ func (e *Engine) convergeOnce(ctx context.Context, due bool) (attempted, unfinis
 	}
 	runtime := current.RuntimeNetworkConfig()
 	names := failed
-	if len(failed) > 0 {
+	if slices.Contains(failed, "wan") || slices.Contains(failed, "channels") {
 		// Правила firewall строятся по адресам, которые сохраняют wan и channels.
 		names = append(slices.Clip(failed), "firewall")
 	}
