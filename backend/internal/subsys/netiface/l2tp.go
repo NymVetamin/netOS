@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/netos-router/netos/internal/apply"
@@ -353,25 +354,29 @@ func (s *WAN) readOwnedLNSRoutes() ([]ownedLNSRoute, error) {
 	return items, nil
 }
 
-// LNSAddresses возвращает адреса концентратора аплинка: IP из настройки или
-// сохранённые для этого имени. У другого имени в черновике адреса ещё нет.
-// Ошибку чтения списка сообщает сама подсистема wan.
-func (s *WAN) LNSAddresses(w config.WAN, iface string) []string {
-	if ip := net.ParseIP(w.Server).To4(); ip != nil {
-		return []string{ip.String() + "/32"}
-	}
-	if conf, _ := os.ReadFile(l2tpConfPath(w.ID)); !strings.Contains(string(conf), "\nlns = "+w.Server+"\n") {
-		return nil
-	}
-	items, _ := s.readOwnedLNSRoutes()
-	var out []string
-	for _, item := range items {
-		if item.Interface == iface {
-			out = append(out, item.Destination)
+// LNSAddresses готовит поиск адресов концентратора для одной сборки правил: IP
+// из настройки или сохранённые для этого имени. У другого имени в черновике
+// адреса ещё нет. Общий список читается не больше одного раза; ошибку его
+// чтения сообщает сама подсистема wan.
+func (s *WAN) LNSAddresses() func(w config.WAN, iface string) []string {
+	saved := sync.OnceValue(func() map[string][]string {
+		items, _ := s.readOwnedLNSRoutes()
+		out := map[string][]string{}
+		for _, item := range items {
+			out[item.Interface] = append(out[item.Interface], item.Destination)
 		}
+		return out
+	})
+	return func(w config.WAN, iface string) []string {
+		if ip := net.ParseIP(w.Server).To4(); ip != nil {
+			return []string{ip.String() + "/32"}
+		}
+		if conf, _ := os.ReadFile(l2tpConfPath(w.ID)); !strings.Contains(string(conf), "\nlns = "+w.Server+"\n") {
+			return nil
+		}
+		// Смена шлюза на миг оставляет две записи одного адреса; список упорядочен.
+		return slices.Compact(slices.Clone(saved()[iface]))
 	}
-	// Смена шлюза на миг оставляет две записи одного адреса; список упорядочен.
-	return slices.Compact(out)
 }
 
 func (s *WAN) writeOwnedLNSRoutes(items []ownedLNSRoute) error {
